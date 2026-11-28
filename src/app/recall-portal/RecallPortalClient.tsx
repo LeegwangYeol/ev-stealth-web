@@ -94,7 +94,7 @@ const PAGE_SIZE_RECALLS = 10;
  */
 function normalizeSearchText(text?: string | null): string {
   if (!text || typeof text !== 'string') return '';
-  return text.toLowerCase().replace(/[\s\-_\/()+[\],.*&]/g, '');
+  return text.normalize('NFC').toLowerCase().replace(/[\s\-_\/()+[\],.*&]/g, '');
 }
 
 /**
@@ -123,22 +123,27 @@ function resolveBrand(inputBrand: string, availableBrands: string[]): string | u
   if (!inputBrand || typeof inputBrand !== 'string' || !Array.isArray(availableBrands)) {
     return undefined;
   }
-  const normalized = inputBrand.trim().toLowerCase().slice(0, 100);
+  const normalized = inputBrand.trim().normalize('NFC').toLowerCase().slice(0, 100);
   if (!normalized) return undefined;
 
-  const direct = availableBrands.find((b) => b && typeof b === 'string' && b.toLowerCase() === normalized);
+  const direct = availableBrands.find((b) => b && typeof b === 'string' && b.normalize('NFC').toLowerCase() === normalized);
   if (direct) return direct;
 
   const synonym = Object.prototype.hasOwnProperty.call(BRAND_SYNONYMS, normalized)
     ? BRAND_SYNONYMS[normalized]
     : undefined;
   if (typeof synonym === 'string') {
-    const synonymMatch = availableBrands.find((b) => b && typeof b === 'string' && b.toLowerCase() === synonym.toLowerCase());
+    const synonymMatch = availableBrands.find(
+      (b) => b && typeof b === 'string' && b.normalize('NFC').toLowerCase() === synonym.normalize('NFC').toLowerCase()
+    );
     if (synonymMatch) return synonymMatch;
   }
 
   const partial = availableBrands.find(
-    (b) => b && typeof b === 'string' && (b.toLowerCase().includes(normalized) || normalized.includes(b.toLowerCase()))
+    (b) =>
+      b &&
+      typeof b === 'string' &&
+      (b.normalize('NFC').toLowerCase().includes(normalized) || normalized.includes(b.normalize('NFC').toLowerCase()))
   );
   if (partial) return partial;
 
@@ -158,7 +163,7 @@ function resolveModelAndBrand(
   let resolvedModel: string | undefined;
 
   if (modelParam) {
-    const cleanModel = modelParam.trim().slice(0, 200);
+    const cleanModel = modelParam.trim().normalize('NFC').slice(0, 200);
     const cleanLower = cleanModel.toLowerCase();
     const withoutParens = cleanLower.replace(/\([^)]*\)/g, '').trim();
 
@@ -715,10 +720,10 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           const modelStr = typeof profile.model_name === 'string' ? profile.model_name : '';
           const supplierStr = typeof profile.cell_supplier === 'string' ? profile.cell_supplier : '';
           const chemStr = typeof profile.cell_chemistry === 'string' ? profile.cell_chemistry : '';
-          const combinedRaw = `${brandStr} ${modelStr} ${supplierStr} ${chemStr}`.toLowerCase();
+          const combinedRaw = `${brandStr} ${modelStr} ${supplierStr} ${chemStr}`.normalize('NFC').toLowerCase();
           return {
             profile,
-            supplierLower: supplierStr.toLowerCase(),
+            supplierLower: supplierStr.normalize('NFC').toLowerCase(),
             combinedRaw,
             combinedNorm: normalizeSearchText(combinedRaw),
           };
@@ -728,11 +733,11 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
   // Filtered Battery Safety Profiles (deferred search with multi-token & special char resilience)
   const filteredBatteryProfiles = useMemo(() => {
-    const rawQ = deferredBatterySearch.trim().toLowerCase();
+    const rawQ = deferredBatterySearch.trim().normalize('NFC').toLowerCase();
     const normQ = normalizeSearchText(rawQ);
     const tokens = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
     const normTokens = tokens.map((tok) => normalizeSearchText(tok));
-    const supplierFilterLower = selectedSupplierFilter.toLowerCase();
+    const supplierFilterLower = selectedSupplierFilter.normalize('NFC').toLowerCase();
 
     const matched: BatterySafetyProfile[] = [];
     for (const entry of indexedBatteryProfiles) {
@@ -777,18 +782,18 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
       .map((recall) => {
         const canonicalBrand = normalizeManufacturer(recall.brand);
         const targetModelStr = typeof recall.target_model === 'string' ? recall.target_model : '';
-        const targetModelLower = targetModelStr.toLowerCase();
+        const targetModelLower = targetModelStr.normalize('NFC').toLowerCase();
         const campaignNoStr = typeof recall.campaign_no === 'string' ? recall.campaign_no : '';
         const brandStr = typeof recall.brand === 'string' ? recall.brand : '';
         const defectTitleStr = typeof recall.defect_title === 'string' ? recall.defect_title : '';
         const defectDetailStr = typeof recall.defect_detail === 'string' ? recall.defect_detail : '';
         const riskLevelKoStr = typeof recall.risk_level_ko === 'string' ? recall.risk_level_ko : '';
         const remedyTypeKoStr = typeof recall.remedy_type_ko === 'string' ? recall.remedy_type_ko : '';
-        const combinedRaw = `${campaignNoStr} ${brandStr} ${targetModelStr} ${defectTitleStr} ${defectDetailStr} ${riskLevelKoStr} ${remedyTypeKoStr}`.toLowerCase();
+        const combinedRaw = `${campaignNoStr} ${brandStr} ${targetModelStr} ${defectTitleStr} ${defectDetailStr} ${riskLevelKoStr} ${remedyTypeKoStr}`.normalize('NFC').toLowerCase();
         return {
           recall,
           canonicalBrand,
-          brandLower: brandStr.toLowerCase(),
+          brandLower: brandStr.normalize('NFC').toLowerCase(),
           mentionsGenesis:
             canonicalBrand === '현대자동차' &&
             (targetModelLower.includes('제네시스') || targetModelLower.includes('genesis')),
@@ -800,11 +805,11 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
   // Filtered Recalls (deferred search with multi-token & special char resilience)
   const filteredRecalls = useMemo(() => {
-    const rawQ = deferredRecallSearch.trim().toLowerCase();
+    const rawQ = deferredRecallSearch.trim().normalize('NFC').toLowerCase();
     const normQ = normalizeSearchText(rawQ);
     const tokens = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
     const normTokens = tokens.map((tok) => normalizeSearchText(tok));
-    const brandFilterLower = selectedRecallBrandFilter.toLowerCase();
+    const brandFilterLower = selectedRecallBrandFilter.normalize('NFC').toLowerCase();
 
     const matched: OfficialRecallCampaign[] = [];
     for (const entry of indexedSortedRecalls) {

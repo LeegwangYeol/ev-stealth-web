@@ -186,19 +186,19 @@ def _iter_open_tags(
         pos = gt_idx + 1
 
 
-def _extract_balanced_from_masked(
+def _extract_balanced_elements_from_masked(
     orig_html: str,
     masked_html: str,
     tag_names: Union[str, Tuple[str, ...]],
     attr_predicate: Callable[[str], bool],
     find_all: bool = False,
-) -> List[str]:
-    """Extract inner HTML of balanced container(s) matching attr_predicate in strict O(N) time."""
+) -> List[Tuple[str, str]]:
+    """Extract (attrs, inner_html) pairs of balanced container(s) matching attr_predicate in strict O(N) time."""
     if not orig_html or not masked_html:
         return []
     tags_alt = re.escape(tag_names) if isinstance(tag_names, str) else "|".join(re.escape(t) for t in tag_names)
     open_re = re.compile(rf"<({tags_alt})(?=[\s>/])", re.IGNORECASE)
-    results: List[str] = []
+    results: List[Tuple[str, str]] = []
     pos = 0
     n = len(masked_html)
 
@@ -239,12 +239,28 @@ def _extract_balanced_from_masked(
             elif not t_attrs.rstrip().endswith("/"):
                 depth += 1
 
-        results.append(orig_html[body_start:end_idx])
+        results.append((attrs, orig_html[body_start:end_idx]))
         if not find_all:
             return results
         pos = next_pos
 
     return results
+
+
+def _extract_balanced_from_masked(
+    orig_html: str,
+    masked_html: str,
+    tag_names: Union[str, Tuple[str, ...]],
+    attr_predicate: Callable[[str], bool],
+    find_all: bool = False,
+) -> List[str]:
+    """Extract inner HTML of balanced container(s) matching attr_predicate in strict O(N) time."""
+    return [
+        inner
+        for _, inner in _extract_balanced_elements_from_masked(
+            orig_html, masked_html, tag_names, attr_predicate, find_all=find_all
+        )
+    ]
 
 
 def _iter_tag_elements(

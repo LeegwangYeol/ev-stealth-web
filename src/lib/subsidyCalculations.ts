@@ -303,7 +303,7 @@ const COMMA_RE = /,/g;
 const CURRENCY_STRIP_RE = /krw|[,원₩\s]/gi;
 
 const KO_COLLATOR = new Intl.Collator('ko');
-const DEFAULT_COLLATOR = new Intl.Collator();
+const DEFAULT_COLLATOR = new Intl.Collator('en');
 
 interface RegionLookupIndex {
   length: number;

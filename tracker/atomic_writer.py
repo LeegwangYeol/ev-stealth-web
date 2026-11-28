@@ -309,28 +309,131 @@ class FileLock:
                         if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
                             raise
 
+                        try:
+                            inspected_stat = os.fstat(self.fd)
+                        except OSError:
+                            inspected_stat = None
+
                         # Check for stale lock from dead PID or expired timeout
                         should_break, holder_pid, is_dead_holder, lock_age = self._inspect_stale_lock()
 
                         if should_break:
-                            logger.warning(
-                                "Breaking stale lock on %s (holder pid=%s alive=%s, age=%.1fs > %.1fs)",
-                                self.lock_path,
-                                holder_pid,
-                                holder_pid is not None and not is_dead_holder,
-                                lock_age,
-                                self.stale_timeout,
-                            )
+                            digest = hashlib.sha256(self.lock_path.encode("utf-8")).hexdigest()[:16]
+                            coord_path = os.path.join(tempfile.gettempdir(), f".ev_atomic_break_{digest}.coord")
+                            coord_fd: Optional[int] = None
+                            coord_locked = False
                             try:
-                                os.close(self.fd)
-                            except OSError:
-                                pass
-                            self.fd = None
-                            unlink_ok = True
+                                coord_fd = os.open(coord_path, flags, 0o644)
+                                fcntl.flock(coord_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                coord_locked = True
+                            except (BlockingIOError, OSError):
+                                if coord_fd is not None:
+                                    try:
+                                        os.close(coord_fd)
+                                    except OSError:
+                                        pass
+                                    coord_fd = None
+                                coord_locked = False
+
+                            if not coord_locked:
+                                try:
+                                    os.close(self.fd)
+                                except OSError:
+                                    pass
+                                self.fd = None
+                                if (time.monotonic() - start_time) >= self.timeout:
+                                    if self.fail_on_timeout:
+                                        raise TimeoutError(
+                                            f"Timeout ({self.timeout:.1f}s) acquiring lock on {self.lock_path}"
+                                        )
+                                    logger.warning(
+                                        "Timeout (%.1fs) acquiring lock on %s. Proceeding defensively.",
+                                        self.timeout,
+                                        self.lock_path,
+                                    )
+                                    self.acquired = False
+                                    self._release_thread_lock()
+                                    break
+                                self._sleep_bounded(start_time)
+                                self.fd = os.open(self.lock_path, flags, 0o644)
+                                continue
+
+                            broke_and_acquired = False
+                            unlink_ok = False
                             try:
-                                os.unlink(self.lock_path)
-                            except OSError:
-                                unlink_ok = False
+                                # Re-verify under coordination lock that lock_path still points to the same stale inode
+                                inode_matches = False
+                                if inspected_stat is not None:
+                                    try:
+                                        cur_stat = os.stat(self.lock_path)
+                                        inode_matches = (
+                                            cur_stat.st_dev == inspected_stat.st_dev
+                                            and (inspected_stat.st_ino == 0 or cur_stat.st_ino == inspected_stat.st_ino)
+                                        )
+                                    except OSError:
+                                        inode_matches = False
+                                if inode_matches:
+                                    should_break, holder_pid, is_dead_holder, lock_age = self._inspect_stale_lock()
+                                if inode_matches and should_break:
+                                    logger.warning(
+                                        "Breaking stale lock on %s (holder pid=%s alive=%s, age=%.1fs > %.1fs)",
+                                        self.lock_path,
+                                        holder_pid,
+                                        holder_pid is not None and not is_dead_holder,
+                                        lock_age,
+                                        self.stale_timeout,
+                                    )
+                                    try:
+                                        os.close(self.fd)
+                                    except OSError:
+                                        pass
+                                    self.fd = None
+                                    try:
+                                        os.unlink(self.lock_path)
+                                        unlink_ok = True
+                                    except OSError:
+                                        unlink_ok = False
+                                    self.fd = os.open(self.lock_path, flags, 0o644)
+                                    # Acquire flock and write fresh metadata before releasing coordination lock
+                                    try:
+                                        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                        f_stat = os.fstat(self.fd)
+                                        p_stat = os.stat(self.lock_path)
+                                        new_inode_ok = f_stat.st_nlink > 0 and (
+                                            f_stat.st_ino == 0
+                                            or (f_stat.st_ino == p_stat.st_ino and f_stat.st_dev == p_stat.st_dev)
+                                        )
+                                        if new_inode_ok:
+                                            self.acquired = True
+                                            try:
+                                                os.lseek(self.fd, 0, os.SEEK_SET)
+                                                meta_bytes = f"pid={os.getpid()}\ntime={time.time()}\n".encode("utf-8")
+                                                os.write(self.fd, meta_bytes)
+                                                os.ftruncate(self.fd, len(meta_bytes))
+                                            except OSError:
+                                                pass
+                                            broke_and_acquired = True
+                                    except (BlockingIOError, OSError):
+                                        pass
+                            finally:
+                                try:
+                                    fcntl.flock(coord_fd, fcntl.LOCK_UN)
+                                except OSError:
+                                    pass
+                                try:
+                                    os.close(coord_fd)
+                                except OSError:
+                                    pass
+
+                            if broke_and_acquired:
+                                break
+
+                            if self.fd is not None:
+                                try:
+                                    os.close(self.fd)
+                                except OSError:
+                                    pass
+                                self.fd = None
                             if stale_breaks > 0 or not unlink_ok:
                                 if (time.monotonic() - start_time) >= self.timeout:
                                     if self.fail_on_timeout:
@@ -872,33 +975,33 @@ def quarantine_corrupted_file(
 
 
 def _decimal_to_finite_float(val: Decimal) -> float:
-    """Convert a Decimal to a finite float, clamping NaN, Inf, and float-overflow to 0.0."""
+    """Convert a Decimal to a finite float, clamping NaN, Inf, float-overflow, and -0.0 to 0.0."""
     if val.is_nan() or val.is_infinite():
         return 0.0
     try:
         f_val = float(val)
     except (ValueError, TypeError, OverflowError):
         return 0.0
-    if math.isnan(f_val) or math.isinf(f_val):
+    if math.isnan(f_val) or math.isinf(f_val) or f_val == 0.0:
         return 0.0
     return f_val
 
 
 def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
-    """Recursively convert float/Decimal NaN and Inf to 0.0 to guarantee RFC 8259 JSON compliance.
+    """Recursively convert float/Decimal NaN, Inf, and -0.0 to finite RFC 8259 JSON values.
 
     Guards against circular reference cycles, non-string keys, complex numbers,
     UUIDs, dates, and frozensets.
     """
     if isinstance(obj, float):
-        if math.isnan(obj) or math.isinf(obj):
+        if math.isnan(obj) or math.isinf(obj) or obj == 0.0:
             return 0.0
         return obj
     elif isinstance(obj, Decimal):
         return _decimal_to_finite_float(obj)
     elif isinstance(obj, complex):
-        real_val = 0.0 if (math.isnan(obj.real) or math.isinf(obj.real)) else float(obj.real)
-        imag_val = 0.0 if (math.isnan(obj.imag) or math.isinf(obj.imag)) else float(obj.imag)
+        real_val = 0.0 if (math.isnan(obj.real) or math.isinf(obj.real) or obj.real == 0.0) else float(obj.real)
+        imag_val = 0.0 if (math.isnan(obj.imag) or math.isinf(obj.imag) or obj.imag == 0.0) else float(obj.imag)
         return {"real": real_val, "imag": imag_val}
     elif isinstance(obj, (bytes, bytearray)):
         return obj.decode("utf-8", errors="replace")
@@ -921,10 +1024,10 @@ def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
         try:
             res = {}
             for k, v in obj.items():
-                if isinstance(k, float) and (math.isnan(k) or math.isinf(k)):
-                    sanitized_k = "0.0"
+                if isinstance(k, float):
+                    sanitized_k = "0.0" if (math.isnan(k) or math.isinf(k) or k == 0.0) else k
                 elif isinstance(k, Decimal):
-                    sanitized_k = "0.0" if (k.is_nan() or k.is_infinite()) else str(k)
+                    sanitized_k = "0.0" if (k.is_nan() or k.is_infinite() or k == 0) else str(k)
                 elif isinstance(k, (date, datetime)):
                     sanitized_k = k.isoformat()
                 elif isinstance(k, Enum):
@@ -972,8 +1075,8 @@ def _json_default(obj: Any) -> Any:
     if isinstance(obj, Decimal):
         return _decimal_to_finite_float(obj)
     if isinstance(obj, complex):
-        real_val = 0.0 if (math.isnan(obj.real) or math.isinf(obj.real)) else float(obj.real)
-        imag_val = 0.0 if (math.isnan(obj.imag) or math.isinf(obj.imag)) else float(obj.imag)
+        real_val = 0.0 if (math.isnan(obj.real) or math.isinf(obj.real) or obj.real == 0.0) else float(obj.real)
+        imag_val = 0.0 if (math.isnan(obj.imag) or math.isinf(obj.imag) or obj.imag == 0.0) else float(obj.imag)
         return {"real": real_val, "imag": imag_val}
     if isinstance(obj, (bytes, bytearray)):
         return obj.decode("utf-8", errors="replace")

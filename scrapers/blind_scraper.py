@@ -33,7 +33,9 @@ from scrapers.common_utils import (
     extract_defect_topic,
     extract_meta_content,
     extract_slang_terms,
+    has_meaningful_post_content,
     is_allowed_domain_url,
+    is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
     polite_delay,
@@ -45,6 +47,20 @@ from scrapers.common_utils import (
 )
 
 logger = logging.getLogger("BlindScraper")
+
+
+def _is_deleted_next_post(obj: Dict[str, Any]) -> bool:
+    """Return True if a Blind __NEXT_DATA__ article/post dict indicates deletion or removal."""
+    for key in ("isDeleted", "deleted", "is_deleted", "is_delete"):
+        val = obj.get(key)
+        if isinstance(val, bool) and val:
+            return True
+        if isinstance(val, (int, float)) and val != 0:
+            return True
+        if isinstance(val, str) and val.strip().lower() in ("1", "y", "yes", "true"):
+            return True
+    status = str(obj.get("status") or obj.get("articleStatus") or "").strip().lower()
+    return status in ("deleted", "removed", "blocked")
 
 BLIND_BASE_URL = "https://www.teamblind.com"
 BLIND_KR_URL = "https://www.teamblind.com/kr"
@@ -258,10 +274,14 @@ class BlindScraper:
                 for p in posts_list:
                     if not isinstance(p, dict):
                         continue
+                    if _is_deleted_next_post(p):
+                        continue
                     post_id = str(p.get("id") or p.get("article_id") or "")
                     if post_id and post_id in seen_ids:
                         continue
                     title = clean_html_text(str(p.get("title") or ""))
+                    if not title or len(title) < 2:
+                        continue
                     slug = str(p.get("slug") or "")
                     if slug.lower().startswith(("http://", "https://")) or slug.startswith("/"):
                         raw_url = slug
@@ -348,9 +368,13 @@ class BlindScraper:
 
         try:
             detail = self.parse_post_detail(text, norm_url)
-            if detail:
+            if has_meaningful_post_content(detail):
                 bounded_cache_set(self.post_cache, norm_url, detail)
-            return detail
+                return detail
+            if norm_url in self.post_cache:
+                logger.warning(f"Parsed empty/deleted Blind post detail for {norm_url}; falling back to cached post.")
+                return self.post_cache[norm_url]
+            return {}
         except Exception as e:
             logger.warning(f"Error parsing Blind post detail ({norm_url}): {e}")
             if norm_url in self.post_cache:
@@ -376,6 +400,8 @@ class BlindScraper:
                 post = page_props.get("article") or page_props.get("post") or {}
 
                 if isinstance(post, dict) and post:
+                    if _is_deleted_next_post(post):
+                        return {}
                     title = str(post.get("title") or "")
                     body = str(post.get("body") or post.get("content") or "")
                     raw_user = post.get("user") if isinstance(post.get("user"), dict) else post.get("author")
@@ -392,6 +418,8 @@ class BlindScraper:
                     for c in raw_comments:
                         if not isinstance(c, dict):
                             continue
+                        if _is_deleted_next_post(c):
+                            continue
                         c_body = str(c.get("body") or c.get("content") or "")
                         raw_cu = c.get("user") if isinstance(c.get("user"), dict) else c.get("author")
                         c_user = raw_cu if isinstance(raw_cu, dict) else {}
@@ -401,15 +429,20 @@ class BlindScraper:
                             prefix = f"[{c_comp}] " if c_comp else ""
                             comments.append(f"{prefix}{cleaned_c}")
 
+                    clean_title = clean_html_text(title)
+                    clean_body = clean_html_text(body)
+                    if not clean_title and not clean_body and not comments:
+                        return {}
+
                     return {
                         "url": post_url,
-                        "title": clean_html_text(title),
+                        "title": clean_title,
                         "company": company,
                         "author_badge": company,
                         "published_at": published_at,
                         "view_count": view_count,
                         "upvote_count": upvote_count,
-                        "body": clean_html_text(body),
+                        "body": clean_body,
                         "comments": comments
                     }
             except Exception as e:
@@ -476,9 +509,10 @@ class BlindScraper:
             if not cm:
                 break
             c_inner = extract_balanced_tag_content(
-                body_html_region[cm.start() :],
-                comment_item_re.pattern,
+                body_html_region,
+                comment_item_re,
                 tag_name="div",
+                start_pos=cm.start(),
             )
             if c_inner:
                 comment_matches.append(c_inner)
@@ -496,6 +530,11 @@ class BlindScraper:
             cleaned_c = clean_html_text(c_html)
             if cleaned_c and len(cleaned_c) > 5:
                 comments.append(cleaned_c)
+
+        if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body.strip()) > 50 or comments)):
+            return {}
+        if not str(title or "").strip() and not str(body or "").strip() and not comments:
+            return {}
 
         return {
             "url": post_url,
@@ -522,9 +561,11 @@ class BlindScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "")
-        title = str(post_data.get("title") or "")
-        body = str(post_data.get("body") or "")
+        url = str(post_data.get("url") or "").strip()
+        title = str(post_data.get("title") or "").strip()
+        body = str(post_data.get("body") or "").strip()
+        if not url or not title:
+            return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
         company = str(post_data.get("company") or "블라인드 재직자")
@@ -538,7 +579,7 @@ class BlindScraper:
             rec_id = f"BLIND_{cat.upper()[:4]}_{int(hashlib.sha256(url.encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
             severity = self._determine_severity(cat, combined_post)
             topic = self._extract_defect_topic(cat, combined_post)
-            records.append(ComplaintRecord(
+            rec = ComplaintRecord(
                 id=rec_id,
                 platform="blind",
                 board_name=board_name,
@@ -558,22 +599,26 @@ class BlindScraper:
                     "comment_count": len(comments),
                     "published_at": published_at,
                 }
-            ))
+            )
+            valid, _ = rec.validate()
+            if valid:
+                records.append(rec)
 
         # Check individual comments
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            c_veh, c_cat = self.classify_text(comment)
-            if c_cat and len(comment) >= 15:
+            comment_clean = comment.strip()
+            c_veh, c_cat = self.classify_text(comment_clean)
+            if c_cat and len(comment_clean) >= 15:
                 # Extract commenter company if prefixed e.g. [LG에너지솔루션]
-                c_comp_match = re.match(r"^\[([^\]]+)\]\s*(.*)", comment, re.DOTALL)
+                c_comp_match = re.match(r"^\[([^\]]+)\]\s*(.*)", comment_clean, re.DOTALL)
                 if c_comp_match:
-                    c_badge = c_comp_match.group(1)
+                    c_badge = c_comp_match.group(1).strip() or "블라인드 직장인"
                     c_text = c_comp_match.group(2).strip()
                 else:
                     c_badge = "블라인드 직장인"
-                    c_text = comment.strip()
+                    c_text = comment_clean
                 if len(c_text) < 5:
                     continue
 
@@ -581,7 +626,7 @@ class BlindScraper:
                 rec_id = f"BLIND_{c_cat.upper()[:4]}_{int(hashlib.sha256((url + str(idx)).encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
                 severity = self._determine_severity(c_cat, c_text)
                 topic = self._extract_defect_topic(c_cat, c_text)
-                records.append(ComplaintRecord(
+                rec = ComplaintRecord(
                     id=rec_id,
                     platform="blind",
                     board_name=board_name,
@@ -601,7 +646,10 @@ class BlindScraper:
                         "comment_count": 0,
                         "published_at": published_at,
                     }
-                ))
+                )
+                valid, _ = rec.validate()
+                if valid:
+                    records.append(rec)
 
         return records
 

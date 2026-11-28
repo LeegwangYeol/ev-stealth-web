@@ -706,6 +706,15 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   const filteredModels = useMemo(() => {
     const q = deferredSearchQuery.trim().normalize('NFC').toLowerCase().slice(0, 200);
     const qSpaceless = q.replace(/\s+/g, '');
+    const queryTokens = q
+      ? q
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((tok) => ({
+            tok,
+            cleanTok: tok.replace(/^#+/, ''),
+          }))
+      : [];
 
     return allModels.filter((model) => {
       // Brand filter
@@ -728,13 +737,23 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
       if (selectedYearRange === 'MID' && !model._hasMidYear) return false;
       if (selectedYearRange === 'LATE' && !model._hasLateYear) return false;
 
-      // Deferred Search query (single substring check with Korean spacing tolerance)
-      if (
-        q &&
-        !model._searchIndex.includes(q) &&
-        !(qSpaceless && model._spacelessIndex.includes(qSpaceless))
-      ) {
-        return false;
+      // Deferred Search query (multi-token search with Korean spacing tolerance)
+      if (queryTokens.length > 0) {
+        const directMatch =
+          model._searchIndex.includes(q) ||
+          (Boolean(qSpaceless) && model._spacelessIndex.includes(qSpaceless));
+        const tokenMatch =
+          directMatch ||
+          queryTokens.every(
+            ({ tok, cleanTok }) =>
+              model._searchIndex.includes(tok) ||
+              model._spacelessIndex.includes(tok) ||
+              (Boolean(cleanTok) &&
+                (model._searchIndex.includes(cleanTok) || model._spacelessIndex.includes(cleanTok)))
+          );
+        if (!tokenMatch) {
+          return false;
+        }
       }
 
       return true;

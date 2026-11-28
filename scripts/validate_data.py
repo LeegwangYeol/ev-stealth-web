@@ -717,7 +717,7 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
             categories_set.add(str(r["defect_category"]))
         raw_sev = r.get("severity")
         sev = str(raw_sev).strip().upper() if raw_sev is not None else ""
-        valid_sevs = {"LOW", "MEDIUM", "HIGH", "CRITICAL", "HEALTHY", "CAUTION", "WARNING", "DEPLETED"}
+        valid_sevs = {"LOW", "MEDIUM", "HIGH", "CRITICAL", "HEALTHY", "CAUTION", "WARNING", "DEPLETED", "INFO"}
         if "severity" in r and (not sev or sev not in valid_sevs):
             errors.append(f"{prefix} Unknown severity '{raw_sev}'")
         if sev == "CRITICAL":

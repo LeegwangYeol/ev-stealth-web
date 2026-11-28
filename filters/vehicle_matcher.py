@@ -219,9 +219,9 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     (re.compile(r"(폴스타\s*3|polestar\s*3)(?![0-9])", re.IGNORECASE), "폴스타 3", BRAND_OTHER),
     (re.compile(r"(폴스타\s*5|polestar\s*5)(?![0-9])", re.IGNORECASE), "폴스타 5", BRAND_OTHER),
     (re.compile(r"(폴스타|polestar)" + PARTICLE_LOOKAHEAD, re.IGNORECASE), "폴스타", BRAND_OTHER),
-    (re.compile(r"(?:벤츠\s*|mercedes(?:\s*-?\s*benz)?\s*)?(?<![a-zA-Z0-9])(eqe\s*(?:350\+?|53|suv)?)(?![a-zA-Z0-9])", re.IGNORECASE), "EQE", BRAND_OTHER),
-    (re.compile(r"(?:벤츠\s*|mercedes(?:\s*-?\s*benz)?\s*)?(?<![a-zA-Z0-9])(eqs\s*(?:450\+?|580|suv)?)(?![a-zA-Z0-9])", re.IGNORECASE), "EQS", BRAND_OTHER),
-    (re.compile(r"(?:벤츠\s*|mercedes(?:\s*-?\s*benz)?\s*)?(?<![a-zA-Z0-9])(eqa|eqb|eqc)(?![a-zA-Z0-9])", re.IGNORECASE), "EQ Series", BRAND_OTHER),
+    (re.compile(r"(?:벤츠\s*|mercedes\s*(?:-\s*benz\s*|benz\s*)?)?(?<![a-zA-Z0-9])(eqe\s*(?:350\+?|53|suv)?)(?![a-zA-Z0-9])", re.IGNORECASE), "EQE", BRAND_OTHER),
+    (re.compile(r"(?:벤츠\s*|mercedes\s*(?:-\s*benz\s*|benz\s*)?)?(?<![a-zA-Z0-9])(eqs\s*(?:450\+?|580|suv)?)(?![a-zA-Z0-9])", re.IGNORECASE), "EQS", BRAND_OTHER),
+    (re.compile(r"(?:벤츠\s*|mercedes\s*(?:-\s*benz\s*|benz\s*)?)?(?<![a-zA-Z0-9])(eqa|eqb|eqc)(?![a-zA-Z0-9])", re.IGNORECASE), "EQ Series", BRAND_OTHER),
     (re.compile(r"(?:bmw\s*|비엠\s*)?(?<![a-zA-Z0-9])(i4\s*m50|i4)(?![a-zA-Z0-9])", re.IGNORECASE), "BMW i4", BRAND_OTHER),
     (re.compile(r"(?:bmw\s*|비엠\s*)?(?<![a-zA-Z0-9])(ix3)(?![a-zA-Z0-9])", re.IGNORECASE), "BMW iX3", BRAND_OTHER),
     (re.compile(

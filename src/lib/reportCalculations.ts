@@ -724,7 +724,7 @@ export function normalizeReport(raw: Record<string, unknown>, index: number): De
     }
   }
   if (!safeDate) {
-    safeDate = new Date().toISOString().split('T')[0];
+    safeDate = '2026-01-01';
   }
 
   const rawCatKo = firstSafeString(raw.defect_category_ko);
@@ -868,7 +868,7 @@ export const calculateReportStatistics = calculateKPIs;
  */
 export function getFallbackReportData(): DailyReportData {
   return {
-    generated_at: new Date().toISOString(),
+    generated_at: '2026-01-01T00:00:00.000Z',
     pipeline_version: '1.0.0',
     statistics: {
       total_scraped: 0,
@@ -997,7 +997,7 @@ export function getFallbackMockReportData(): DailyReportData {
     }));
 
   return {
-    generated_at: new Date().toISOString(),
+    generated_at: '2026-01-01T00:00:00.000Z',
     pipeline_version: '1.0.0-mock',
     statistics,
     total_complaints_today: reports.length,

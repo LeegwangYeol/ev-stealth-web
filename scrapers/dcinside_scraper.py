@@ -35,7 +35,9 @@ from scrapers.common_utils import (
     extract_defect_topic,
     extract_meta_content,
     extract_slang_terms,
+    has_meaningful_post_content,
     is_allowed_domain_url,
+    is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
     polite_delay,
@@ -118,6 +120,7 @@ class DCInsideScraper:
         self.slang_dict = self._load_slang_dict()
         self.post_cache: Dict[str, Dict[str, Any]] = {}
         self._warmed_up = False
+        self._last_search_failed = False
 
     def close(self, force: bool = False) -> None:
         """Release HTTP client resources if owned by this scraper."""
@@ -178,6 +181,7 @@ class DCInsideScraper:
         Supports both major and minor galleries.
         """
         self.ensure_warm_up()
+        self._last_search_failed = False
         gid_clean = str(gallery_id or "").strip()
         if not gid_clean:
             return []
@@ -210,6 +214,7 @@ class DCInsideScraper:
 
             if status != 200 or not text:
                 logger.warning(f"Search request failed on DC Inside [{gid_clean}] page {page}")
+                self._last_search_failed = True
                 break
 
             items = self.parse_gallery_list(text, gid_clean)
@@ -401,8 +406,9 @@ class DCInsideScraper:
                         ajax_comments = self.fetch_comments_ajax(gid_clean, pid_clean, e_s_n_o=e_s_n_o, is_minor=is_minor)
                         if ajax_comments:
                             post_data["comments"] = ajax_comments
-                    bounded_cache_set(self.post_cache, cache_key, post_data)
-                    return post_data
+                    if has_meaningful_post_content(post_data):
+                        bounded_cache_set(self.post_cache, cache_key, post_data)
+                        return post_data
         except Exception as e:
             logger.warning(f"Error fetching DC desktop post ({desktop_url}): {e}")
 
@@ -425,7 +431,7 @@ class DCInsideScraper:
             if status == 200 and text:
                 try:
                     res = self.parse_post_detail(text, mobile_url, gid_clean, pid_clean, is_desktop=False)
-                    if res:
+                    if has_meaningful_post_content(res):
                         bounded_cache_set(self.post_cache, cache_key, res)
                         return res
                 except Exception as e:
@@ -608,6 +614,9 @@ class DCInsideScraper:
             if cleaned_c and len(cleaned_c) > 5 and not cleaned_c.startswith(("보이스리플", "[보이스리플]")):
                 comments.append(cleaned_c)
 
+        if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body_text.strip()) > 50 or comments)):
+            return {}
+
         return {
             "url": post_url,
             "gallery_id": gallery_id,
@@ -636,9 +645,11 @@ class DCInsideScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "")
-        title = str(post_data.get("title") or "")
-        body = str(post_data.get("body") or "")
+        url = str(post_data.get("url") or "").strip()
+        title = str(post_data.get("title") or "").strip()
+        body = str(post_data.get("body") or "").strip()
+        if not url or not title:
+            return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
         gallery_id = str(post_data.get("gallery_id") or "electriccar")
@@ -655,7 +666,7 @@ class DCInsideScraper:
             rec_id = f"DC_{cat.upper()[:4]}_{int(hashlib.sha256(url.encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
             severity = self._determine_severity(cat, combined_post)
             topic = self._extract_defect_topic(cat, combined_post)
-            records.append(ComplaintRecord(
+            rec = ComplaintRecord(
                 id=rec_id,
                 platform="dcinside",
                 board_name=b_name,
@@ -675,19 +686,23 @@ class DCInsideScraper:
                     "comment_count": len(comments),
                     "published_at": published_at,
                 }
-            ))
+            )
+            valid, _ = rec.validate()
+            if valid:
+                records.append(rec)
 
         # Check individual comments
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            c_veh, c_cat = self.classify_text(comment)
-            if c_cat and len(comment) >= 15:
-                c_slang = extract_slang_terms(comment, self.slang_dict)
+            comment_clean = comment.strip()
+            c_veh, c_cat = self.classify_text(comment_clean)
+            if c_cat and len(comment_clean) >= 15:
+                c_slang = extract_slang_terms(comment_clean, self.slang_dict)
                 rec_id = f"DC_{c_cat.upper()[:4]}_{int(hashlib.sha256((url + str(idx)).encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
-                severity = self._determine_severity(c_cat, comment)
-                topic = self._extract_defect_topic(c_cat, comment)
-                records.append(ComplaintRecord(
+                severity = self._determine_severity(c_cat, comment_clean)
+                topic = self._extract_defect_topic(c_cat, comment_clean)
+                rec = ComplaintRecord(
                     id=rec_id,
                     platform="dcinside",
                     board_name=b_name,
@@ -696,7 +711,7 @@ class DCInsideScraper:
                     target_vehicle=c_veh if c_veh != "BYD EV General" else veh,
                     category=c_cat,
                     defect_topic=topic,
-                    raw_quote=comment,
+                    raw_quote=comment_clean,
                     slang_terms=c_slang,
                     severity=severity,
                     platform_metadata={
@@ -707,7 +722,10 @@ class DCInsideScraper:
                         "comment_count": 0,
                         "published_at": published_at,
                     }
-                ))
+                )
+                valid, _ = rec.validate()
+                if valid:
+                    records.append(rec)
 
         return records
 
@@ -761,7 +779,10 @@ def main():
                     if scraper.client.is_circuit_open(DC_BASE_URL):
                         consecutive_failures = 5
                         break
-                    consecutive_failures += 1
+                    if getattr(scraper, "_last_search_failed", False):
+                        consecutive_failures += 1
+                    else:
+                        consecutive_failures = 0
                 else:
                     consecutive_failures = 0
                 for item in items[:eff_limit]:

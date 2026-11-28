@@ -34,7 +34,9 @@ from scrapers.common_utils import (
     extract_defect_topic,
     extract_meta_content,
     extract_slang_terms,
+    has_meaningful_post_content,
     is_allowed_domain_url,
+    is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
     polite_delay,
@@ -108,6 +110,7 @@ class BobaedreamScraper:
         self.slang_dict = self._load_slang_dict()
         self.post_cache: Dict[str, Dict[str, Any]] = {}
         self._warmed_up = False
+        self._last_search_failed = False
 
     def close(self, force: bool = False) -> None:
         """Release HTTP client resources if owned by this scraper."""
@@ -169,6 +172,7 @@ class BobaedreamScraper:
         URL: https://www.bobaedream.co.kr/list?code={board_code}&s_cate=&s_key={s_key}&search={encoded_kw}&page={page}
         """
         self.ensure_warm_up()
+        self._last_search_failed = False
         results = []
         kw_str = str(keyword or "")
         safe_code = urllib.parse.quote(str(board_code or "national").strip(), safe="")
@@ -199,6 +203,7 @@ class BobaedreamScraper:
 
             if status != 200 or not text:
                 logger.warning(f"Board search request failed for [{board_code}] keyword '{keyword}' on page {page}")
+                self._last_search_failed = True
                 break
 
             items = self.parse_board_list(text, board_code)
@@ -265,6 +270,7 @@ class BobaedreamScraper:
         Returns list of found article items.
         """
         self.ensure_warm_up()
+        self._last_search_failed = False
         results = []
         kw_str = str(keyword or "")
         try:
@@ -294,6 +300,7 @@ class BobaedreamScraper:
 
             if status != 200 or not text:
                 logger.warning(f"Search request failed for keyword '{keyword}' on page {page}")
+                self._last_search_failed = True
                 break
 
             items = self.parse_search_results(text)
@@ -378,9 +385,13 @@ class BobaedreamScraper:
 
         try:
             detail = self.parse_post_detail(text, norm_url)
-            if detail:
+            if has_meaningful_post_content(detail):
                 bounded_cache_set(self.post_cache, norm_url, detail)
-            return detail
+                return detail
+            if norm_url in self.post_cache:
+                logger.warning(f"Parsed empty/deleted Bobaedream post detail for {norm_url}; falling back to cached post.")
+                return self.post_cache[norm_url]
+            return {}
         except Exception as e:
             logger.warning(f"Error parsing Bobaedream post detail ({norm_url}): {e}")
             if norm_url in self.post_cache:
@@ -510,6 +521,11 @@ class BobaedreamScraper:
             if cleaned_c and len(cleaned_c) > 5 and not cleaned_c.startswith("신고"):
                 comments.append(cleaned_c)
 
+        if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body_text.strip()) > 50 or comments)):
+            return {}
+        if not str(title or "").strip() and not str(body_text or "").strip() and not comments:
+            return {}
+
         return {
             "url": post_url,
             "title": title,
@@ -540,9 +556,11 @@ class BobaedreamScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "")
-        title = str(post_data.get("title") or "")
-        body = str(post_data.get("body") or "")
+        url = str(post_data.get("url") or "").strip()
+        title = str(post_data.get("title") or "").strip()
+        body = str(post_data.get("body") or "").strip()
+        if not url or not title:
+            return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
         b_name = board_name or "보배드림 커뮤니티"
@@ -557,7 +575,7 @@ class BobaedreamScraper:
             rec_id = f"BOBAE_{cat.upper()[:4]}_{int(hashlib.sha256(url.encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
             severity = self._determine_severity(cat, combined_post)
             topic = self._extract_defect_topic(cat, combined_post)
-            records.append(ComplaintRecord(
+            rec = ComplaintRecord(
                 id=rec_id,
                 platform="bobaedream",
                 board_name=b_name,
@@ -577,19 +595,23 @@ class BobaedreamScraper:
                     "comment_count": len(comments),
                     "published_at": published_at,
                 }
-            ))
+            )
+            valid, _ = rec.validate()
+            if valid:
+                records.append(rec)
 
         # Check individual comments
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            c_veh, c_cat = self.classify_text(comment)
-            if c_cat and len(comment) >= 15:
-                c_slang = extract_slang_terms(comment, self.slang_dict)
+            comment_clean = comment.strip()
+            c_veh, c_cat = self.classify_text(comment_clean)
+            if c_cat and len(comment_clean) >= 15:
+                c_slang = extract_slang_terms(comment_clean, self.slang_dict)
                 rec_id = f"BOBAE_{c_cat.upper()[:4]}_{int(hashlib.sha256((url + str(idx)).encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"
-                severity = self._determine_severity(c_cat, comment)
-                topic = self._extract_defect_topic(c_cat, comment)
-                records.append(ComplaintRecord(
+                severity = self._determine_severity(c_cat, comment_clean)
+                topic = self._extract_defect_topic(c_cat, comment_clean)
+                rec = ComplaintRecord(
                     id=rec_id,
                     platform="bobaedream",
                     board_name=b_name,
@@ -598,7 +620,7 @@ class BobaedreamScraper:
                     target_vehicle=c_veh if c_veh != "BYD EV General" else veh,
                     category=c_cat,
                     defect_topic=topic,
-                    raw_quote=comment,
+                    raw_quote=comment_clean,
                     slang_terms=c_slang,
                     severity=severity,
                     platform_metadata={
@@ -609,7 +631,10 @@ class BobaedreamScraper:
                         "comment_count": 0,
                         "published_at": published_at,
                     }
-                ))
+                )
+                valid, _ = rec.validate()
+                if valid:
+                    records.append(rec)
 
         return records
 
@@ -664,7 +689,10 @@ def main():
                     if scraper.client.is_circuit_open(BOBAE_BASE_URL):
                         consecutive_failures = 5
                         break
-                    consecutive_failures += 1
+                    if getattr(scraper, "_last_search_failed", False):
+                        consecutive_failures += 1
+                    else:
+                        consecutive_failures = 0
                 else:
                     consecutive_failures = 0
                 for item in items[:eff_limit]:

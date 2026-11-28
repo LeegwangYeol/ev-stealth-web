@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from crawlers.base_crawler import (
     BaseCrawler,
     _extract_attr_value,
+    _extract_balanced_elements_from_masked,
     _extract_balanced_from_masked,
     _extract_meta_content,
     _has_class_token,
@@ -99,6 +100,12 @@ RE_ESNO_INPUT = re.compile(
 
 _RE_TD_OPEN = re.compile(r"<td(?=[\s>/])", re.IGNORECASE)
 _RE_TD_CLOSE = re.compile(r"</td\s*>", re.IGNORECASE)
+_RE_FALLBACK_VIEW_PATH = re.compile(r"(?:^|/)view/?$", re.IGNORECASE)
+_RE_FALLBACK_QUERY_NO = re.compile(r"(?:^|&)no=(\d+)", re.IGNORECASE)
+_RE_FALLBACK_PATH_NO = re.compile(
+    r"(?:/(?:board|mgallery(?:/board)?|mini(?:/board)?)/[\w\-]+/|/view/)(\d+)",
+    re.IGNORECASE,
+)
 
 
 def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]:
@@ -614,12 +621,16 @@ class DCInsideCrawler(BaseCrawler):
         items: List[Dict[str, Any]] = []
         seen_nos = set()
 
-        # Scan all <tr> rows having ub-content class in strict O(N) time
+        # Scan top-level <tr> rows having ub-content class non-overlappingly in strict O(N) time
         matches: List[Tuple[str, str]] = []
         if tr_scan_html:
-            for _, tr_attrs, row_html in _iter_tag_elements(tr_scan_html, tr_scan_html, "tr", allow_nesting=True):
-                if re.search(r'(?:^|[\s"\'])ub-content(?=$|[\s"\'])', tr_attrs, re.IGNORECASE):
-                    matches.append((tr_attrs, row_html))
+            matches = _extract_balanced_elements_from_masked(
+                tr_scan_html,
+                tr_scan_html,
+                "tr",
+                lambda attrs: _has_class_token(attrs, "ub-content"),
+                find_all=True,
+            )
 
         for tr_attrs, row_html in matches:
             no_m = re.search(r'\bdata-no=["\']?(\d+)["\']?', tr_attrs, re.IGNORECASE)
@@ -746,19 +757,16 @@ class DCInsideCrawler(BaseCrawler):
         if not items and not matches:
             a_scan_html = _slice_to_last_close_tag(scan_html, "</a")
             if a_scan_html:
-                alt_no_re = re.compile(
-                    r'(?:view/?(?=\?)[^\s"\'>]*?[?&]no=|/(?:board|mgallery(?:/board)?|mini(?:/board)?)/[\w\-]+/|/view/)(\d+)',
-                    re.IGNORECASE,
-                )
                 for _, a_attrs, raw_title in _iter_tag_elements(a_scan_html, a_scan_html, "a", allow_nesting=False):
                     raw_attr_href = _extract_attr_value(a_attrs, "href") or ""
                     full_href = _unescape_url_entities(raw_attr_href.strip()).strip()
                     if not full_href or any(ord(c) < 32 or ord(c) == 127 for c in full_href):
                         continue
                     try:
-                        alt_scheme = urllib.parse.urlsplit(full_href).scheme.lower()
+                        parsed_href = urllib.parse.urlsplit(full_href)
                     except ValueError:
                         continue
+                    alt_scheme = parsed_href.scheme.lower()
                     if alt_scheme and alt_scheme not in ("http", "https"):
                         continue
                     if full_href.startswith("//") or full_href.lower().startswith(("http://", "https://")):
@@ -772,7 +780,11 @@ class DCInsideCrawler(BaseCrawler):
                         alt_host = (parsed_alt.hostname or "").lower().rstrip(".")
                         if not (alt_host == "dcinside.com" or alt_host.endswith(".dcinside.com")):
                             continue
-                    no_m = alt_no_re.search(full_href)
+                    no_m = None
+                    if parsed_href.query and _RE_FALLBACK_VIEW_PATH.search(parsed_href.path):
+                        no_m = _RE_FALLBACK_QUERY_NO.search(parsed_href.query)
+                    if not no_m and parsed_href.path:
+                        no_m = _RE_FALLBACK_PATH_NO.search(parsed_href.path)
                     if not no_m:
                         continue
                     post_no = no_m.group(1)
@@ -1052,17 +1064,14 @@ class DCInsideCrawler(BaseCrawler):
                 title = candidate
                 break
         if not title and "title_headtext" in masked_html.lower():
-            headtext_re = re.compile(
-                r'<(?P<htag>span|div|h[1-6]|p)\b[^>]*?(?<=\s)class=["\']?[^"\'>]*\btitle_headtext\b[^>]*>',
-                re.IGNORECASE,
-            )
-            hm = headtext_re.search(masked_html)
-            if hm:
-                htag = hm.group("htag")
-                close_m = re.search(rf"</{re.escape(htag)}\s*>", masked_html[hm.end() :], re.IGNORECASE)
+            sib_open_re = re.compile(r"\s*<(span|div|h[1-6]|p)(?=[\s>])", re.IGNORECASE)
+            for htag, _, body_start, attrs in _iter_open_tags(masked_html, title_tags):
+                if attrs.rstrip().endswith("/") or not _has_class_token(attrs, "title_headtext"):
+                    continue
+                close_m = re.compile(rf"</{re.escape(htag)}\s*>", re.IGNORECASE).search(masked_html, body_start)
                 if close_m:
-                    after_head = hm.end() + close_m.end()
-                    sib_m = re.match(r"\s*<(span|div|h[1-6]|p)(?=[\s>])", masked_html[after_head:], re.IGNORECASE)
+                    after_head = close_m.end()
+                    sib_m = sib_open_re.match(masked_html, after_head)
                     if sib_m:
                         sib_slice_orig = html_content[after_head:]
                         sib_slice_masked = masked_html[after_head:]
@@ -1073,6 +1082,7 @@ class DCInsideCrawler(BaseCrawler):
                             candidate = clean_html_text(sib_cands[0])
                             if candidate:
                                 title = candidate
+                break
         if not title:
             for raw_cand in _extract_balanced_from_masked(
                 html_content,

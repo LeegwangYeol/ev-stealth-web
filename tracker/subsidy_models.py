@@ -8,7 +8,7 @@ popular vehicle price/subsidy matrices.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, localcontext
 from enum import Enum
 import math
 import re
@@ -136,6 +136,8 @@ def _safe_rate_percent(numerator: Any, denominator: Any) -> float:
             if (
                 (math.isinf(num) and isinstance(clean_num, str) and clean_num.lstrip("+-").lower() not in ("inf", "infinity"))
                 or (math.isinf(den) and isinstance(clean_den, str) and clean_den.lstrip("+-").lower() not in ("inf", "infinity"))
+                or (num == 0.0 and isinstance(clean_num, str))
+                or (den == 0.0 and isinstance(clean_den, str))
             ):
                 use_decimal = True
         except OverflowError:
@@ -151,9 +153,9 @@ def _safe_rate_percent(numerator: Any, denominator: Any) -> float:
         try:
             with localcontext() as ctx:
                 ctx.prec = 34
-                raw_dec = (d_num * Decimal(100)) / d_den
+                raw_dec = (d_num / d_den) * Decimal(100)
             raw = float(raw_dec)
-        except (InvalidOperation, ZeroDivisionError, OverflowError):
+        except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
             return 0.0
         if math.isnan(raw) or math.isinf(raw):
             return 0.0

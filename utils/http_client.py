@@ -179,6 +179,8 @@ def is_safe_url(
 
     if "\\" in (parsed.netloc or ""):
         return False, "SSRF blocked: Backslash in URL authority"
+    if any(ch.isspace() for ch in (parsed.netloc or "")):
+        return False, "SSRF blocked: Whitespace in URL authority"
     if parsed.username is not None or parsed.password is not None:
         return False, "SSRF blocked: Userinfo credentials not allowed in URL"
 
@@ -190,8 +192,15 @@ def is_safe_url(
     host_lower = hostname.lower().strip().rstrip(".")
     if not host_lower:
         return False, "Missing hostname in URL"
-    if any(ch.isspace() for ch in host_lower):
-        return False, "SSRF blocked: Whitespace in hostname"
+
+    # 3. Port validation (validate port bounds and explicit allowed_ports even when allow_private_ips=True)
+    try:
+        port = parsed.port
+    except ValueError as e:
+        return False, f"SSRF blocked: Invalid port in URL ({e})"
+    effective_port = port if port is not None else (443 if scheme == "https" else 80)
+    if allowed_ports is not None and effective_port not in allowed_ports:
+        return False, f"SSRF blocked: Disallowed port {effective_port}"
 
     if allow_private_ips:
         return True, "Private IPs allowed by configuration"
@@ -208,7 +217,7 @@ def is_safe_url(
         if not host_lower:
             return False, "Missing hostname in URL"
 
-    # 3. Check disallowed hostnames & suffixes
+    # 4. Check disallowed hostnames & suffixes
     if host_lower in DISALLOWED_HOSTS:
         return False, f"SSRF blocked: Disallowed hostname '{host_lower}'"
 
@@ -216,13 +225,8 @@ def is_safe_url(
         if host_lower.endswith(suffix):
             return False, f"SSRF blocked: Hostname '{host_lower}' matches disallowed internal suffix '{suffix}'"
 
-    # 4. Port validation (accessing parsed.port raises ValueError on invalid/out-of-range ports)
+    # 5. Standard safe port validation
     ports_set = allowed_ports if allowed_ports is not None else STANDARD_SAFE_PORTS
-    try:
-        port = parsed.port
-    except ValueError as e:
-        return False, f"SSRF blocked: Invalid port in URL ({e})"
-    effective_port = port if port is not None else (443 if scheme == "https" else 80)
     if effective_port not in ports_set:
         return False, f"SSRF blocked: Disallowed port {effective_port}"
 
@@ -250,6 +254,8 @@ def is_safe_url(
         addr_info = socket.getaddrinfo(host_lower, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
         if addr_info:
             for family, socktype, proto, canonname, sockaddr in addr_info:
+                if isinstance(sockaddr, tuple) and len(sockaddr) >= 4 and sockaddr[3]:
+                    return False, f"SSRF blocked: Domain '{host_lower}' resolved to scoped IPv6 address"
                 ip_str = sockaddr[0]
                 try:
                     resolved_ip = ipaddress.ip_address(ip_str)
@@ -451,6 +457,8 @@ def _create_safe_connection(
     host, port = address
     addr_list = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
     for _, _, _, _, sockaddr in addr_list:
+        if isinstance(sockaddr, tuple) and len(sockaddr) >= 4 and sockaddr[3]:
+            raise OSError(f"SSRF blocked: Domain '{host}' resolved to scoped IPv6 address")
         ip_str = sockaddr[0]
         try:
             resolved_ip = ipaddress.ip_address(ip_str)
@@ -1353,8 +1361,17 @@ class SafeHttpClient:
         if should_clear_cookies:
             self.clear_cookies()
 
-        min_d = max(0.0, float(min(self.min_delay, self.max_delay)))
-        max_d = max(0.0, float(max(self.min_delay, self.max_delay)))
+        try:
+            raw_min = float(self.min_delay) if not isinstance(self.min_delay, bool) else 0.0
+            raw_max = float(self.max_delay) if not isinstance(self.max_delay, bool) else 0.0
+        except (ValueError, TypeError, OverflowError):
+            raw_min, raw_max = 0.0, 0.0
+        if not math.isfinite(raw_min) or raw_min < 0:
+            raw_min = 0.0
+        if not math.isfinite(raw_max) or raw_max < 0:
+            raw_max = 0.0
+        min_d = min(raw_min, raw_max)
+        max_d = max(raw_min, raw_max)
 
         if not self.enable_jitter or max_d <= 0:
             with self._rate_lock:
@@ -1378,7 +1395,7 @@ class SafeHttpClient:
                 logger.info(f"Rate protection cooldown after {self.request_count} requests. Sleeping {extra_cooldown:.2f}s...")
                 sleep_for += extra_cooldown
 
-            elapsed = (now + sleep_for) - self.last_request_time
+            elapsed = max(0.0, (now + sleep_for) - self.last_request_time)
             target_delay = random.uniform(min_d, max_d)
             if elapsed < target_delay:
                 sleep_for += target_delay - elapsed

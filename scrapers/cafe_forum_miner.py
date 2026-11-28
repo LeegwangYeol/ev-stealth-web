@@ -97,6 +97,7 @@ class CafeForumMiner:
         self.slang_dict = self._load_slang_dict()
         self.post_cache: Dict[str, Dict[str, Any]] = {}
         self._warmed_up_hosts: Set[str] = set()
+        self._last_search_failed = False
 
     def close(self, force: bool = False) -> None:
         """Release HTTP client resources if owned by this miner."""
@@ -150,6 +151,7 @@ class CafeForumMiner:
         Search Pomppu car forum using EUC-KR encoding.
         """
         self._ensure_warm_up(POMPPU_BASE_URL)
+        self._last_search_failed = False
         results = []
         seen_keys: Set[str] = set()
         kw_str = str(keyword or "")
@@ -177,6 +179,7 @@ class CafeForumMiner:
             )
 
             if status != 200 or not text:
+                self._last_search_failed = True
                 break
 
             items = self.parse_pomppu_list(text)
@@ -239,6 +242,7 @@ class CafeForumMiner:
     def mine_clien(self, keyword: str, max_pages: int = 1) -> List[Dict[str, Any]]:
         """Search Clien Allpark/Car board."""
         self._ensure_warm_up(CLIEN_BASE_URL)
+        self._last_search_failed = False
         results = []
         seen_keys: Set[str] = set()
         kw_str = str(keyword or "")
@@ -262,6 +266,7 @@ class CafeForumMiner:
             )
 
             if status != 200 or not text:
+                self._last_search_failed = True
                 break
 
             items = self.parse_clien_list(text)
@@ -455,7 +460,10 @@ def main():
                 if miner.client.is_circuit_open(POMPPU_BASE_URL):
                     consecutive_failures = 5
                     break
-                consecutive_failures += 1
+                if getattr(miner, "_last_search_failed", False):
+                    consecutive_failures += 1
+                else:
+                    consecutive_failures = 0
             else:
                 consecutive_failures = 0
             pomppu_items.extend(items)

@@ -1350,9 +1350,9 @@ export function calculateSubsidyClawback(
     nationalClawbackKrw = 0; // 국비는 국내 운행 유지 시 환수 면제
     explanation = `타 지자체 관외 이전: 매도인이 수령한 지자체 지방비 보조금(${Math.round(
       safeLocalSubsidy
-    ).toLocaleString()}원)에 대해 사용기간별 회수요율(${(statutoryRate * 100).toFixed(
+    ).toLocaleString('ko-KR')}원)에 대해 사용기간별 회수요율(${(statutoryRate * 100).toFixed(
       0
-    )}%)이 적용되어 ${localClawbackKrw.toLocaleString()}원이 환수 고지됩니다 (국비는 면제).`;
+    )}%)이 적용되어 ${localClawbackKrw.toLocaleString('ko-KR')}원이 환수 고지됩니다 (국비는 면제).`;
   } else if (transferType === 'export') {
     isExempt = false;
     effectiveRate = statutoryRate;

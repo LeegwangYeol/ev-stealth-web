@@ -266,6 +266,7 @@ class DefectTracker:
         self._cached_reports_sig: Optional[Tuple[int, int]] = None
         self._cached_reports_path: Optional[Path] = None
         self._cached_is_primary: bool = False
+        self._cached_strict_json: bool = False
         self._cached_reports: Optional[List[Dict[str, Any]]] = None
         self._cached_full_data: Optional[Dict[str, Any]] = None
         self._category_index: Dict[str, List[Dict[str, Any]]] = {}
@@ -466,6 +467,7 @@ class DefectTracker:
             self._cached_reports_sig = None
             self._cached_reports_path = None
             self._cached_is_primary = False
+            self._cached_strict_json = False
             self._cached_reports = None
             self._cached_full_data = None
             self._category_index.clear()
@@ -504,7 +506,12 @@ class DefectTracker:
         # Fast stat-only cache hit check for primary path before any JSON parsing
         if can_fast_primary:
             with self._cache_lock:
-                cached_path = self._cached_reports_path if (self._cached_reports is not None and self._cached_is_primary) else None
+                strict_ok = (not strict_json) or self._cached_strict_json
+                cached_path = (
+                    self._cached_reports_path
+                    if (self._cached_reports is not None and self._cached_is_primary and strict_ok)
+                    else None
+                )
                 cached_mtime = self._cached_reports_mtime
                 cached_sig = self._cached_reports_sig
             if cached_path is not None:
@@ -535,6 +542,7 @@ class DefectTracker:
                                         and self._cached_reports_path == cached_path
                                         and self._cached_reports_mtime == cached_mtime
                                         and self._cached_reports_sig == cached_sig
+                                        and (not strict_json or self._cached_strict_json)
                                     ):
                                         return [_to_record_dict(r) for r in self._cached_reports] if copy_dicts else None
                         except (OSError, ValueError):
@@ -575,6 +583,7 @@ class DefectTracker:
                         and self._cached_reports_path == target
                         and self._cached_reports_mtime == current_mtime
                         and self._cached_reports_sig == current_sig
+                        and (not strict_json or self._cached_strict_json)
                     ):
                         if is_primary:
                             self._cached_is_primary = True
@@ -627,6 +636,7 @@ class DefectTracker:
                 self._cached_reports_path = None
                 self._cached_is_primary = False
 
+            self._cached_strict_json = True if preloaded_data is not None else bool(strict_json)
             self._cached_reports = reports
             self._cached_full_data = data
             self._build_category_index(reports)
@@ -725,7 +735,7 @@ class DefectTracker:
                     (resolved_req_path is not None and self._cached_reports_path != resolved_req_path)
                     or (resolved_req_path is None and not self._cached_is_primary)
                 )
-                if self._cached_reports is None or target_mismatch:
+                if self._cached_reports is None or not self._cached_strict_json or target_mismatch:
                     use_cache = False
                 else:
                     cache_key = (
@@ -861,7 +871,7 @@ class DefectTracker:
                 with self._cache_lock:
                     target_mismatch = (
                         (resolved_req_path is not None and self._cached_reports_path != resolved_req_path)
-                        or (resolved_req_path is None and not self._cached_is_primary)
+                        or (resolved_req_path is None and (not self._cached_is_primary or not self._cached_strict_json))
                     )
                     if not target_mismatch:
                         full_data = self._cached_full_data
@@ -904,7 +914,8 @@ class DefectTracker:
                     try:
                         f_v = float(v)
                         if not (math.isnan(f_v) or math.isinf(f_v)):
-                            coerced[str(k)] = int(f_v)
+                            cat_key = _norm_text(k).strip() or "UNKNOWN"
+                            coerced[cat_key] = coerced.get(cat_key, 0) + int(f_v)
                     except (ValueError, TypeError, OverflowError):
                         pass
                 return coerced
@@ -1118,7 +1129,14 @@ class DefectTracker:
             cleanup_stale_lock_files(web_path.parent, prefix=(".sync_",), max_age_seconds=stale_timeout)
 
         try:
-            with FileLock(sync_lock_path, timeout=lock_timeout, stale_timeout=stale_timeout):
+            with FileLock(sync_lock_path, timeout=lock_timeout, stale_timeout=stale_timeout) as lock:
+                if not lock.acquired:
+                    logger.warning(
+                        "DefectTracker sync aborted: failed to acquire lock %s within %.1fs.",
+                        sync_lock_path,
+                        lock_timeout,
+                    )
+                    return []
                 if run_crawler and self.pipeline:
                     try:
                         res = self.pipeline.run(

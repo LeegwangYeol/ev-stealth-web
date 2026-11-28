@@ -7,7 +7,7 @@ nationwide aggregations, fallback resilience, and atomic persistence.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_CEILING, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, localcontext
 from fractions import Fraction
 import http.client
 import ipaddress
@@ -570,6 +570,8 @@ def calculate_depletion_rate(
                 if (
                     (math.isinf(quota_val) and isinstance(clean_quota, str) and clean_quota.lstrip("+-").lower() not in ("inf", "infinity"))
                     or (math.isinf(applied_val) and isinstance(clean_applied, str) and clean_applied.lstrip("+-").lower() not in ("inf", "infinity"))
+                    or (quota_val == 0.0 and isinstance(clean_quota, str))
+                    or (applied_val == 0.0 and isinstance(clean_applied, str))
                 ):
                     use_decimal = True
             except OverflowError:
@@ -583,9 +585,9 @@ def calculate_depletion_rate(
             try:
                 with localcontext() as ctx:
                     ctx.prec = 34
-                    raw_dec = (d_applied * Decimal(100)) / d_quota
+                    raw_dec = (d_applied / d_quota) * Decimal(100)
                 raw_rate = float(raw_dec)
-            except (InvalidOperation, ZeroDivisionError, OverflowError):
+            except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
                 raw_rate = float("inf")
             if math.isnan(raw_rate):
                 return 0.0
@@ -624,7 +626,7 @@ def calculate_depletion_rate(
             except (ValueError, TypeError, OverflowError):
                 pass
         return max(0.0, rate)
-    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+    except (DecimalException, TypeError, ValueError, ZeroDivisionError, OverflowError):
         return 0.0
 
 
@@ -783,12 +785,15 @@ def calculate_depletion_velocity(
             if d_days <= 0:
                 return 0.0
             needed_prec = max(28, min(1000, max(abs(d_start.adjusted()), abs(d_end.adjusted()), abs(d_days.adjusted())) + 16))
-            with localcontext() as ctx:
-                ctx.prec = needed_prec
-                d_diff = d_end - d_start
-                if d_diff <= 0:
-                    return 0.0
-                velocity = round(float(d_diff / d_days), 2)
+            try:
+                with localcontext() as ctx:
+                    ctx.prec = needed_prec
+                    d_diff = d_end - d_start
+                    if d_diff <= 0:
+                        return 0.0
+                    velocity = round(float(d_diff / d_days), 2)
+            except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
+                return 0.0
             if math.isnan(velocity) or math.isinf(velocity):
                 return 0.0
             return max(0.0, velocity)
@@ -806,7 +811,7 @@ def calculate_depletion_velocity(
         if math.isnan(velocity) or math.isinf(velocity):
             return 0.0
         return max(0.0, velocity)
-    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+    except (DecimalException, TypeError, ValueError, ZeroDivisionError, OverflowError):
         return 0.0
 
 
@@ -868,10 +873,10 @@ def predict_exhaustion_days(
             else:
                 days_dec = (dec_rem / dec_vel).to_integral_value(rounding=ROUND_CEILING)
                 days = int(days_dec)
-        except (InvalidOperation, ZeroDivisionError, OverflowError, ValueError):
+        except (DecimalException, ZeroDivisionError, OverflowError, ValueError):
             days = int(math.ceil(f_rem / f_vel))
         return max(0, days)
-    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+    except (DecimalException, TypeError, ValueError, ZeroDivisionError, OverflowError):
         return None
 
 
@@ -1009,6 +1014,8 @@ def group_regions_by_type(
     }
 
     for r in regions:
+        if r is None:
+            continue
         grp = classify_region_group(r)
         if grp == REGIONAL_GROUP_METROPOLITAN:
             grouped[REGIONAL_GROUP_METROPOLITAN].append(r)
@@ -1308,20 +1315,21 @@ class SubsidyTracker:
                 or (isinstance(r, dict) and ("overall_depletion_rate" in r or "depletion_rate" in r))
                 or hasattr(r, "overall_depletion_rate")
             ):
-                raw_rate = _metric_val(r, "overall_depletion_rate", None)
-                if raw_rate is None and isinstance(r, dict):
-                    raw_rate = r.get("depletion_rate")
-                if raw_rate is not None and not isinstance(raw_rate, bool):
-                    try:
-                        f_rate = float(_clean_num(raw_rate))
-                        if not math.isnan(f_rate) and not math.isinf(f_rate):
-                            st_key = self.evaluate_status(max(0.0, f_rate)).value.lower()
-                    except (ValueError, TypeError, OverflowError):
-                        pass
-                if st_key not in alert_counts and r_cats:
+                if r_cats:
                     r_ann = sum(max(0, _safe_int_metric(_metric_val(c, "announced_units", 0), 0)) for c in r_cats.values())
                     r_app = sum(max(0, _safe_int_metric(_metric_val(c, "applied_units", 0), 0)) for c in r_cats.values())
                     st_key = self.evaluate_status(calculate_depletion_rate(r_app, r_ann)).value.lower()
+                else:
+                    raw_rate = _metric_val(r, "overall_depletion_rate", None)
+                    if raw_rate is None and isinstance(r, dict):
+                        raw_rate = r.get("depletion_rate")
+                    if raw_rate is not None and not isinstance(raw_rate, bool):
+                        try:
+                            f_rate = float(_clean_num(raw_rate))
+                            if not math.isnan(f_rate) and not math.isinf(f_rate):
+                                st_key = self.evaluate_status(max(0.0, f_rate)).value.lower()
+                        except (ValueError, TypeError, OverflowError):
+                            pass
 
             if st_key in alert_counts:
                 alert_counts[st_key] += 1
@@ -1564,6 +1572,32 @@ class SubsidyTracker:
             logger.warning("Failed to discard corrupted cache file %s: %s", p, exc)
             return False
 
+    @staticmethod
+    def _validate_regions_schema(raw_regions: Any, label: str = "cache") -> None:
+        """Validate region list length (>= 17) and non-corrupt dict category structures."""
+        if not isinstance(raw_regions, list) or len(raw_regions) < 17:
+            raise ValueError(
+                f"Invalid {label} schema: expected >= 17 regions, found {len(raw_regions) if isinstance(raw_regions, list) else 0}"
+            )
+        for idx, raw_r in enumerate(raw_regions):
+            if isinstance(raw_r, RegionRecord):
+                raw_cats = raw_r.categories
+            elif isinstance(raw_r, dict):
+                raw_cats = raw_r.get("categories")
+            else:
+                raise ValueError(
+                    f"Corrupted region record at index {idx}: expected dict, got {type(raw_r).__name__}"
+                )
+            if raw_cats is None or not isinstance(raw_cats, dict):
+                raise ValueError(
+                    f"Corrupted region record at index {idx}: missing categories dictionary"
+                )
+            for cat_name, cat_val in raw_cats.items():
+                if not isinstance(cat_val, (dict, CategoryMetrics)):
+                    raise ValueError(
+                        f"Corrupted category '{cat_name}' at region index {idx}: expected dict, got {type(cat_val).__name__}"
+                    )
+
     def load_cached_payload(
         self,
         cache_path: Optional[Union[str, Path]] = None,
@@ -1625,34 +1659,12 @@ class SubsidyTracker:
                 raw_regions = cached_dict.get("regions")
                 if raw_regions is None:
                     raw_regions = cached_dict.get("regional_subsidies")
-                if not isinstance(raw_regions, list) or len(raw_regions) < 17:
-                    raise ValueError(
-                        f"Invalid cache schema: expected >= 17 regions, found {len(raw_regions) if isinstance(raw_regions, list) else 0}"
-                    )
-                for idx, raw_r in enumerate(raw_regions):
-                    if not isinstance(raw_r, dict):
-                        raise ValueError(
-                            f"Corrupted region record at index {idx}: expected dict, got {type(raw_r).__name__}"
-                        )
-                    raw_cats = raw_r.get("categories")
-                    if raw_cats is None or not isinstance(raw_cats, dict):
-                        raise ValueError(
-                            f"Corrupted region record at index {idx}: missing categories dictionary"
-                        )
+                self._validate_regions_schema(raw_regions, label="cache")
 
             payload = SubsidyPayload.from_dict(cached_dict)
 
             if validate:
-                if not payload.regions or len(payload.regions) < 17:
-                    raise ValueError(
-                        f"Invalid cache schema: expected >= 17 regions, found {len(payload.regions) if payload.regions else 0}"
-                    )
-                for idx, r in enumerate(payload.regions):
-                    r_cats = r.get("categories") if isinstance(r, dict) else getattr(r, "categories", None)
-                    if r_cats is None or not isinstance(r_cats, dict):
-                        raise ValueError(
-                            f"Corrupted region record at index {idx}: missing categories dictionary"
-                        )
+                self._validate_regions_schema(payload.regions, label="cache")
 
             return payload
         except Exception as e:
@@ -1721,6 +1733,7 @@ class SubsidyTracker:
         # If live_data exists and contains valid payload, use it
         if isinstance(live_data, dict) and "regions" in live_data:
             try:
+                self._validate_regions_schema(live_data.get("regions"), label="live data")
                 payload = SubsidyPayload.from_dict(live_data)
                 if not payload.regions or len(payload.regions) < 17:
                     raise ValueError(
@@ -1948,12 +1961,11 @@ class SubsidyTracker:
         grouped = self.group_regions(regions)
         summaries: Dict[str, Dict[str, Any]] = {}
         for group_name, reg_list in grouped.items():
+            valid_regs = [r for r in reg_list if r is not None]
             tot_ann = 0
             tot_app = 0
             tot_del = 0
-            for r in reg_list:
-                if r is None:
-                    continue
+            for r in valid_regs:
                 cats = (r.get("categories") if isinstance(r, dict) else getattr(r, "categories", None)) or {}
                 if not isinstance(cats, dict):
                     cats = {}
@@ -1967,7 +1979,7 @@ class SubsidyTracker:
             pending_del = calculate_pending_deliveries(tot_app, tot_del)
             waitlist = calculate_waitlist_units(tot_app, tot_ann)
             summaries[group_name] = {
-                "region_count": len(reg_list),
+                "region_count": len(valid_regs),
                 "total_announced_units": tot_ann,
                 "total_applied_units": tot_app,
                 "total_delivered_units": tot_del,
@@ -1979,7 +1991,7 @@ class SubsidyTracker:
                 "status": self.evaluate_status(rate).value,
                 "regions": [
                     _metric_val(r, "name_ko", "") or _metric_val(r, "region_id", "")
-                    for r in reg_list
+                    for r in valid_regs
                 ],
             }
         return summaries

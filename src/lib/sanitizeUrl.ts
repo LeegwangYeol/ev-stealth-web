@@ -765,6 +765,7 @@ function stripExecutableBlocks(str: string): string {
 
   const openRe = new RegExp(`<(${EXECUTABLE_TAG_GROUP})\\b`, 'gi');
   const boundaryRe = new RegExp(`^<(${EXECUTABLE_TAG_GROUP})\\b`, 'i');
+  const missingCloseTags = new Set<string>();
   let result = '';
   let cursor = 0;
 
@@ -775,8 +776,11 @@ function stripExecutableBlocks(str: string): string {
 
     const tagName = openMatch[1].toLowerCase();
     const afterOpen = openMatch.index + openMatch[0].length;
-    const closeEnd = findMatchingCloseEnd(str, tagName, afterOpen);
+    const closeEnd = missingCloseTags.has(tagName)
+      ? -1
+      : findMatchingCloseEnd(str, tagName, afterOpen);
     if (closeEnd === -1) {
+      missingCloseTags.add(tagName);
       result += str.slice(cursor, afterOpen);
       cursor = afterOpen;
       continue;
@@ -803,8 +807,12 @@ function stripExecutableBlocks(str: string): string {
       if (consumedFromCursor <= 0) break;
 
       const rewoundTag = boundaryMatch[1].toLowerCase();
+      if (missingCloseTags.has(rewoundTag)) break;
       const nextCloseEnd = findMatchingCloseEnd(str, rewoundTag, cursor + consumedFromCursor);
-      if (nextCloseEnd === -1) break;
+      if (nextCloseEnd === -1) {
+        missingCloseTags.add(rewoundTag);
+        break;
+      }
 
       result = result.slice(0, tailStart + ltOffset);
       cursor = nextCloseEnd;

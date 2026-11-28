@@ -1651,8 +1651,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         </div>
 
         {/* Screen Reader Accessible Summary Table for Defect Reports (always present for screen readers) */}
-        <div className={viewMode === 'table' ? 'overflow-x-auto table-scroll-container rounded-2xl border border-slate-200 bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : 'sr-only focus-within:not-sr-only focus-within:overflow-x-auto focus-within:bg-white focus-within:p-2 focus-within:rounded-2xl focus-within:border focus-within:border-slate-200'} tabIndex={viewMode === 'table' ? 0 : undefined} role={viewMode === 'table' ? 'region' : undefined} aria-label={viewMode === 'table' ? '결함 제보 요약 데이터 테이블' : undefined}>
-          {viewMode === 'table' && (
+        <div className={viewMode === 'table' && filteredReports.length > 0 ? 'overflow-x-auto table-scroll-container rounded-2xl border border-slate-200 bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : 'sr-only focus-within:not-sr-only focus-within:overflow-x-auto focus-within:bg-white focus-within:p-2 focus-within:rounded-2xl focus-within:border focus-within:border-slate-200'} tabIndex={viewMode === 'table' && filteredReports.length > 0 ? 0 : undefined} role={viewMode === 'table' && filteredReports.length > 0 ? 'region' : undefined} aria-label={viewMode === 'table' && filteredReports.length > 0 ? '결함 제보 요약 데이터 테이블' : undefined}>
+          {viewMode === 'table' && filteredReports.length > 0 && (
             <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 전체 제보 내역 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
           )}
           <table aria-label="수집된 전기차 결함 제보 데이터 요약 표" className="w-full min-w-[760px] text-left text-xs text-slate-800 border-collapse">
@@ -1681,7 +1681,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               {paginatedReports.length === 0 ? (
                 <tr>
                   <td colSpan={viewMode === 'table' ? 10 : 9} className="text-center py-8 text-slate-700 text-sm">
-                    일치하는 결함 제보 데이터가 없습니다. (원문 링크 없음)
+                    일치하는 결함 제보 데이터가 없습니다.
                   </td>
                 </tr>
               ) : (

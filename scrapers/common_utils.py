@@ -1352,7 +1352,7 @@ class SafeHttpClient:
                     status = int(data.get("status", 200))
                     text = str(data.get("text", ""))
                     raw_hex = data.get("raw_hex", "")
-                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8")
+                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8", errors="replace")
                     with self._cache_lock:
                         self._memory_cache[key] = {
                             "status": status,
@@ -1911,7 +1911,7 @@ class SafeHttpClient:
                             if not chunk or not isinstance(chunk, (bytes, bytearray, memoryview, str)):
                                 break
                             if isinstance(chunk, str):
-                                chunk = chunk.encode("utf-8")
+                                chunk = chunk.encode("utf-8", errors="replace")
                             elif isinstance(chunk, (bytearray, memoryview)):
                                 chunk = bytes(chunk)
                             chunks.append(chunk)
@@ -2012,7 +2012,7 @@ class SafeHttpClient:
                                 if raw_bytes is None:
                                     raw_bytes = b""
                                 elif isinstance(raw_bytes, str):
-                                    raw_bytes = raw_bytes.encode("utf-8")
+                                    raw_bytes = raw_bytes.encode("utf-8", errors="replace")
                                 elif isinstance(raw_bytes, (bytearray, memoryview)):
                                     raw_bytes = bytes(raw_bytes)
                                 if self.max_response_size > 0 and len(raw_bytes) > self.max_response_size:
@@ -2214,13 +2214,17 @@ def robust_decode(raw_bytes: Union[bytes, bytearray, memoryview, str, None], dec
 
 def extract_balanced_tag_content(
     html_content: str,
-    open_tag_pattern: str,
+    open_tag_pattern: Union[str, re.Pattern],
     tag_name: str = "div",
+    start_pos: int = 0,
 ) -> str:
     """Extract inner HTML of a balanced container tag matched by open_tag_pattern."""
     if not html_content or not isinstance(html_content, str):
         return ""
-    m = re.search(open_tag_pattern, html_content, re.IGNORECASE | re.DOTALL)
+    if isinstance(open_tag_pattern, re.Pattern):
+        m = open_tag_pattern.search(html_content, start_pos)
+    else:
+        m = re.compile(open_tag_pattern, re.IGNORECASE | re.DOTALL).search(html_content, start_pos)
     if not m:
         return ""
     if m.group(0).rstrip().endswith("/>"):
@@ -2244,9 +2248,9 @@ def extract_balanced_tag_content(
         elif not token.rstrip().endswith("/>"):
             depth += 1
     # Unclosed tag fallback: up to first closing tag or end
-    close_m = re.search(rf"</{esc_tag}\s*>", html_content[start:], re.IGNORECASE)
+    close_m = re.compile(rf"</{esc_tag}\s*>", re.IGNORECASE).search(html_content, start)
     if close_m:
-        return html_content[start : start + close_m.start()]
+        return html_content[start : close_m.start()]
     return html_content[start:]
 
 
@@ -2299,6 +2303,52 @@ _RE_TRAILING_TAG = re.compile(r"<[a-zA-Z/][^<]*$")
 _RE_HORIZONTAL_WS = re.compile(r"[ \t]+")
 
 
+def _strip_lone_surrogates(text: str) -> str:
+    """Replace lone UTF-16 surrogates so strings serialize cleanly to strict UTF-8."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def has_meaningful_post_content(post_data: Optional[Dict[str, Any]]) -> bool:
+    """Return True when parsed post data holds non-empty title, body/content, or comments."""
+    if not isinstance(post_data, dict) or not post_data:
+        return False
+    if post_data.get("is_deleted") or post_data.get("is_restricted"):
+        return False
+    return bool(
+        str(post_data.get("title") or "").strip()
+        or str(post_data.get("body") or "").strip()
+        or str(post_data.get("content") or "").strip()
+        or post_data.get("comments")
+    )
+
+
+_RE_BLOCKED_OR_DELETED_ALERT = re.compile(
+    r"alert\s*\(\s*['\"][^'\"]*(?:삭제된\s*(?:게시물|글)|존재하지\s*않는\s*게시물|삭제되었거나\s*존재하지\s*않는|해당\s*게시물이\s*(?:없|삭제)|게시글이\s*삭제|비밀글입니다)",
+    re.IGNORECASE,
+)
+_RE_BLOCKED_CHALLENGE = re.compile(
+    r"<title>\s*Just a moment\.\.\.\s*</title>|cf-browser-verification|__cf_chl_|challenges\.cloudflare\.com",
+    re.IGNORECASE,
+)
+_RE_DELETED_NOTICE_TEXT = re.compile(
+    r"삭제된\s*게시물입니다|존재하지\s*않는\s*게시물입니다|삭제되었거나\s*없는\s*게시물입니다|해당\s*게시물이\s*없습니다|요청하신\s*게시물을\s*찾을\s*수\s*없습니다|관리자에\s*의해\s*삭제된\s*게시글|작성자에\s*의해\s*삭제된\s*게시글",
+    re.IGNORECASE,
+)
+
+
+def is_deleted_or_blocked_post_html(html_content: str, has_body_or_comments: bool = False) -> bool:
+    """Detect Cloudflare/anti-bot challenge or deleted-post pages without false positives on real posts."""
+    if not html_content or not isinstance(html_content, str):
+        return True
+    if _RE_BLOCKED_CHALLENGE.search(html_content):
+        return True
+    if _RE_BLOCKED_OR_DELETED_ALERT.search(html_content):
+        return True
+    if not has_body_or_comments and _RE_DELETED_NOTICE_TEXT.search(strip_non_body_html(html_content)):
+        return True
+    return False
+
+
 def clean_html_text(raw_html: Union[str, bytes, bytearray, memoryview, Any]) -> str:
     """Remove HTML tags, script/style blocks, decode entities, and normalize whitespace."""
     if raw_html is None:
@@ -2324,6 +2374,7 @@ def clean_html_text(raw_html: Union[str, bytes, bytearray, memoryview, Any]) -> 
         .replace("\ufeff", "")
         .replace("\u3000", " ")
     )
+    cleaned = _strip_lone_surrogates(cleaned)
     lines = [_RE_HORIZONTAL_WS.sub(" ", line).strip() for line in cleaned.splitlines()]
     return "\n".join([line for line in lines if line])
 
@@ -2569,13 +2620,15 @@ def extract_slang_terms(text: str, slang_dictionary: Dict[str, Any]) -> List[str
 
 
 def _sanitize_json_value(value: Any) -> Any:
-    """Recursively normalize non-finite floats (NaN/Inf/-0.0) so JSON output is strictly RFC-8259 compliant."""
+    """Recursively normalize non-finite floats and lone UTF-16 surrogates for strict RFC-8259 UTF-8 JSON."""
+    if isinstance(value, str):
+        return _strip_lone_surrogates(value)
     if isinstance(value, float):
         if not math.isfinite(value):
             return None
         return 0.0 if value == 0.0 else value
     if isinstance(value, dict):
-        return {str(k): _sanitize_json_value(v) for k, v in value.items()}
+        return {_strip_lone_surrogates(str(k)): _sanitize_json_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_sanitize_json_value(v) for v in value]
     return value

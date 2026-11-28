@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 import math
 import re
 from typing import Any, Dict, List, Optional, Union
+import unicodedata
 
 from tracker.subsidy_models import AlertSeverity, PopularModelEntry, RegionRecord, SubsidyPayload
 
@@ -101,6 +102,27 @@ def _metric_val(metric: Any, key: str, default: Any = 0) -> Any:
     """Safely extract metric attribute or dict key, supporting dict and dataclass instances."""
     val = _get_field(metric, key, default)
     return default if val is None else val
+
+
+def _norm_text(val: Any) -> str:
+    """Unwrap Enum values and normalize non-ASCII text (e.g. Hangul NFD/NFC) to NFC."""
+    unwrapped = getattr(val, "value", val)
+    if unwrapped is None:
+        return ""
+    text = unwrapped if isinstance(unwrapped, str) else str(unwrapped)
+    return text if text.isascii() else unicodedata.normalize("NFC", text)
+
+
+def _first_non_blank(item: Any, *keys: str) -> str:
+    """Return the first non-None, non-whitespace-only normalized text value across candidate keys."""
+    for key in keys:
+        val = _get_field(item, key)
+        if val is None:
+            continue
+        text = _norm_text(val)
+        if text.strip():
+            return text
+    return ""
 
 
 _REGION_NAMES: Dict[str, str] = {
@@ -533,8 +555,8 @@ class ReportGenerator:
         # Category aggregation
         category_counts: Dict[str, int] = {}
         for r in reports:
-            raw_cat = _get_field(r, "defect_category") or _get_field(r, "category")
-            cat = str(raw_cat).replace("\n", " ").replace("\r", " ").strip() if (raw_cat and str(raw_cat).strip()) else "UNKNOWN"
+            raw_cat = _first_non_blank(r, "defect_category", "category")
+            cat = raw_cat.replace("\n", " ").replace("\r", " ").strip() or "UNKNOWN"
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
         top_categories = sorted(category_counts.items(), key=lambda x: (-x[1], x[0]))
@@ -564,10 +586,10 @@ class ReportGenerator:
         critical_reports = [(r, sev) for r, sev in sev_pairs if sev >= 7.0][:5]
         if critical_reports:
             for r, dsi in critical_reports:
-                brand = _get_field(r, "vehicle_brand", "") or ""
-                model = _get_field(r, "vehicle_model", "") or ""
+                brand = _norm_text(_get_field(r, "vehicle_brand", "")).strip()
+                model = _norm_text(_get_field(r, "vehicle_model", "")).strip()
                 v_model = (f"{brand} {model}".strip() or "차종 미상").replace("\n", " ").replace("\r", " ")
-                topic = str(_get_field(r, "defect_topic") or _get_field(r, "title") or "상세 없음").replace("\n", " ").replace("\r", " ")
+                topic = (_first_non_blank(r, "defect_topic", "title").strip() or "상세 없음").replace("\n", " ").replace("\r", " ")
                 lines.append(f"- 🔴 **[{v_model}]** {topic} (심각도 DSI: {dsi:.1f})")
         else:
             lines.append("- 현재 긴급 심각도(DSI >= 7.0) 결함 사례 없음.")
@@ -598,16 +620,13 @@ class ReportGenerator:
 
         severity_scores: List[float] = []
         for rec in records:
-            raw_brand = _get_field(rec, "vehicle_brand")
-            brand = (str(raw_brand).strip() if raw_brand is not None else "") or "기타/미지정"
+            brand = _first_non_blank(rec, "vehicle_brand").strip() or "기타/미지정"
             brand_counts[brand] = brand_counts.get(brand, 0) + 1
 
-            raw_plat = _get_field(rec, "source") or _get_field(rec, "platform")
-            plat = (str(raw_plat).strip() if raw_plat is not None else "") or "커뮤니티"
+            plat = _first_non_blank(rec, "source", "platform").strip() or "커뮤니티"
             platform_counts[plat] = platform_counts.get(plat, 0) + 1
 
-            raw_cat = _get_field(rec, "defect_category") or _get_field(rec, "category")
-            cat = (str(raw_cat).strip() if raw_cat is not None else "") or "기타"
+            cat = _first_non_blank(rec, "defect_category", "category").strip() or "기타"
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
             dsi = _get_field(rec, "severity_index")
@@ -628,6 +647,9 @@ class ReportGenerator:
             if math.isnan(avg_dsi) or math.isinf(avg_dsi):
                 avg_dsi = 0.0
         else:
+            avg_dsi = 0.0
+        avg_dsi = max(0.0, avg_dsi)
+        if abs(round(avg_dsi, 2)) == 0.0:
             avg_dsi = 0.0
 
         lines = [

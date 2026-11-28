@@ -342,6 +342,7 @@ _MALFUNCTION_VERBS: Tuple[str, ...] = (
     "뽑히", "뽑혀", "뽑힘", "뽑힌",
     "닦이", "닦여", "닦임", "닦인",
     "들어오", "들어와", "들어옴", "들어온", "들어왔",
+    "들어", "들고", "들지", "듦", "든다",
     "움직이", "움직여", "움직임", "움직인", "움직였",
 )
 _MULTI_CHAR_NEGATORS: Tuple[str, ...] = tuple(
@@ -555,17 +556,36 @@ class DefectClassifier:
                 "matched_terms": [],
             }
 
-        # Split into sentences or clauses using pre-compiled regex
+        # Split into sentences or clauses using pre-compiled regex and mid-clause concessives
         clauses = RE_CLAUSE_SPLIT.split(text_str, maxsplit=100)[:100]
+        expanded_clauses = self._expand_clauses(clauses)
 
         is_sarcastic = self._detect_sarcasm(text_str, _pre_sanitized=True)
 
-        tokens = RE_TOKENS.findall(text_str)
-        if len(tokens) > 500:
-            tokens = tokens[:500]
+        # Evaluate negation per clause so negators do not bleed across clause boundaries,
+        # and only mark a defect globally negated if it is never affirmed in any clause.
+        clause_negated_list: List[Set[str]] = []
+        all_negated: List[str] = []
+        seen_negated: Set[str] = set()
+        all_affirmed: Set[str] = set()
+        token_budget = 500
+        for clause in expanded_clauses:
+            clause_tokens = RE_TOKENS.findall(clause)
+            if token_budget <= 0:
+                clause_negated_list.append(set())
+                continue
+            if len(clause_tokens) > token_budget:
+                clause_tokens = clause_tokens[:token_budget]
+            token_budget -= len(clause_tokens)
+            c_neg, c_aff = self._detect_negated_defects_in_clause(clause_tokens, text_str=clause)
+            clause_negated_list.append(c_neg)
+            for dw in c_neg:
+                if dw not in seen_negated:
+                    seen_negated.add(dw)
+                    all_negated.append(dw)
+            all_affirmed.update(c_aff)
 
-        # Check for global praise / negated defects (e.g. "단차 전혀 없고 잡소리도 1도 안 납니다")
-        negated_defects = self._detect_negated_defects(tokens, text_str=text_str)
+        negated_defects = [dw for dw in all_negated if dw not in all_affirmed]
 
         # If every sarcasm-triggering defect noun in the text was explicitly negated,
         # treat it as genuine owner praise rather than sarcastic inversion.
@@ -585,6 +605,8 @@ class DefectClassifier:
             negated_defects,
             text_str=text_str,
             slang_matches=slang_matches,
+            clause_negated_list=clause_negated_list,
+            expanded_clauses=expanded_clauses,
         )
 
         return {
@@ -674,7 +696,7 @@ class DefectClassifier:
                 and not w_strip.startswith(("안나가", "안나감", "안나간", "안나갔"))
                 and not w_strip.endswith(("다더니", "다는데", "다지만", "다니", "대서"))
                 and (
-                    w_strip.startswith(("안들", "안보", "안느껴"))
+                    w_strip.startswith(("안들려", "안들림", "안들리", "안들렸", "안들음", "안보", "안느껴"))
                     or w_strip.startswith(_UNSPACED_AN_NA_PERCEPTION)
                 )
             ):
@@ -695,10 +717,16 @@ class DefectClassifier:
 
         return False
 
-    def _detect_negated_defects(self, tokens: List[str], text_str: Optional[str] = None) -> List[str]:
-        """Check if defect terms are negated by following negators."""
+    def _detect_negated_defects_in_clause(
+        self, tokens: List[str], text_str: Optional[str] = None
+    ) -> Tuple[Set[str], Set[str]]:
+        """Check per-clause defect occurrences and return (negated_terms, affirmed_terms).
+
+        A term is only considered negated in the clause if at least one occurrence is
+        negated and no occurrence in the same clause is affirmed/non-negated.
+        """
         if not tokens:
-            return []
+            return set(), set()
 
         if len(tokens) > 500:
             tokens = tokens[:500]
@@ -708,19 +736,23 @@ class DefectClassifier:
         text_lower = text_str.lower()
         tokens_lower = [t.lower() for t in tokens]
 
-        negated: List[str] = []
+        negated: Set[str] = set()
+        affirmed: Set[str] = set()
         non_negatable_terms = {"깜빡이", "v2l", "dsm", "mcu", "tcam", "hud", "아이오닉", "이븨", "이브이", "모델와이"}
         affirmative_occurrences = (
             "돼서", "됐다", "됨", "터져서", "터짐", "났음", "났다", "생겨서", "생김", "생겼", "심해서", "심함", "터져", "터졌",
             "발생", "발생해", "발생함", "발생했다", "나타나", "나타남", "나타났다", "시작", "시작됨",
             "심하", "심해요", "심한", "개심함", "개판", "난리", "오지", "폭발",
             "떴는데", "떴음", "떴다", "떠서", "뜨고", "뜸",
+            "있음", "있고", "있다", "있어", "있는데", "있네요", "있습니다", "있어요",
         )
 
         for dw in _SINGLE_PART_DEFECT_TERMS:
             dw_lower = dw.lower()
             if dw_lower in non_negatable_terms or dw_lower not in text_lower:
                 continue
+            saw_negated = False
+            saw_affirmed = False
             for i, tok_lower in enumerate(tokens_lower):
                 if dw_lower == "하자":
                     if not tok_lower.startswith("하자") or tok_lower.startswith(("하자마자", "하자고", "하자면")):
@@ -752,12 +784,17 @@ class DefectClassifier:
 
                 after_slice = tokens[i + 1:min(len(tokens), i + 4)]
                 if any(any(t.startswith(aff) for aff in affirmative_occurrences) for t in after_slice):
+                    saw_affirmed = True
                     continue
                 window_end = min(len(tokens), i + 5)
                 window = tokens[i:window_end]
                 if self._is_negator_in_window(window, allow_emission_negation=(dw_lower in _SYMPTOM_EMISSION_DEFECTS)):
-                    negated.append(dw)
-                    break
+                    saw_negated = True
+
+            if saw_negated and not saw_affirmed:
+                negated.add(dw)
+            if saw_affirmed:
+                affirmed.add(dw)
 
         for parts, dw in _MULTI_PART_DEFECT_TERMS:
             dw_lower = dw.lower()
@@ -765,6 +802,8 @@ class DefectClassifier:
             if dw_lower in non_negatable_terms or parts_lower[0] not in text_lower:
                 continue
             m = len(parts_lower)
+            saw_negated = False
+            saw_affirmed = False
             for i in range(len(tokens_lower) - m + 1):
                 if (tokens_lower[i] == parts_lower[0] or parts_lower[0] in tokens_lower[i]) and all(
                     tokens_lower[i + k].startswith(parts_lower[k]) or parts_lower[k] in tokens_lower[i + k]
@@ -772,14 +811,24 @@ class DefectClassifier:
                 ):
                     after_slice = tokens[i + m:min(len(tokens), i + m + 4)]
                     if any(any(t.startswith(aff) for aff in affirmative_occurrences) for t in after_slice):
+                        saw_affirmed = True
                         continue
                     window_end = min(len(tokens), i + m + 5)
                     window = tokens[i:window_end]
                     if self._is_negator_in_window(window, allow_emission_negation=(dw_lower in _SYMPTOM_EMISSION_DEFECTS)):
-                        negated.append(dw)
-                        break
+                        saw_negated = True
 
-        return list(set(negated))
+            if saw_negated and not saw_affirmed:
+                negated.add(dw)
+            if saw_affirmed:
+                affirmed.add(dw)
+
+        return negated, affirmed
+
+    def _detect_negated_defects(self, tokens: List[str], text_str: Optional[str] = None) -> List[str]:
+        """Check if defect terms are negated by following negators."""
+        negated, _ = self._detect_negated_defects_in_clause(tokens, text_str=text_str)
+        return list(negated)
 
     @staticmethod
     def _is_positive_negated_in_clause(pos_word: str, clause_tokens: List[str]) -> bool:
@@ -804,47 +853,8 @@ class DefectClassifier:
                     return True
         return False
 
-    def _calculate_polarity(
-        self,
-        clauses: List[str],
-        is_sarcastic: bool,
-        negated_defects: List[str],
-        text_str: Optional[str] = None,
-        slang_matches: Optional[List[SlangEntry]] = None,
-    ) -> Tuple[float, List[str]]:
-        """Calculate weighted polarity across clauses."""
-        if is_sarcastic:
-            return -0.95, ["sarcasm_inversion"]
-
-        total_score = 0.0
-        total_weight = 0.0
-        matched_terms: List[str] = []
-
-        # Pre-filter lexicon entries once at document level so per-clause scans only check relevant terms
-        if slang_matches is not None:
-            matched_slang_terms = {e.term for e in slang_matches}
-            doc_slang_pairs = tuple(
-                p for p in _SLANG_TERM_LOWER_PAIRS if p[0].term in matched_slang_terms
-            )
-        elif text_str is not None:
-            doc_lower = text_str.lower()
-            doc_slang_pairs = tuple(
-                p
-                for p in _SLANG_TERM_LOWER_PAIRS
-                if (p[0].term in ("씰", "밥솥") and p[2] in doc_lower)
-                or matches_slang_entry(p[0], text_str, doc_lower, term_lower=p[2])
-            )
-        else:
-            doc_slang_pairs = _SLANG_TERM_LOWER_PAIRS
-
-        if text_str is not None:
-            doc_neg_words = tuple(w for w in _SORTED_NEGATIVE_WORDS if w in text_str)
-            doc_pos_words = tuple(w for w in _SORTED_POSITIVE_WORDS if w in text_str)
-        else:
-            doc_neg_words = _SORTED_NEGATIVE_WORDS
-            doc_pos_words = _SORTED_POSITIVE_WORDS
-
-        # Split clauses at mid-clause concessive connectives when trailing text exists
+    def _expand_clauses(self, clauses: List[str]) -> List[str]:
+        """Split clauses at mid-clause concessive connectives when trailing text exists."""
         expanded_clauses: List[str] = []
         sorted_concs = (
             self._sorted_concessives
@@ -878,13 +888,68 @@ class DefectClassifier:
                     break
             if len(expanded_clauses) >= 200:
                 break
+        return expanded_clauses
 
+    def _calculate_polarity(
+        self,
+        clauses: List[str],
+        is_sarcastic: bool,
+        negated_defects: List[str],
+        text_str: Optional[str] = None,
+        slang_matches: Optional[List[SlangEntry]] = None,
+        clause_negated_list: Optional[List[Set[str]]] = None,
+        expanded_clauses: Optional[List[str]] = None,
+    ) -> Tuple[float, List[str]]:
+        """Calculate weighted polarity across clauses."""
+        if is_sarcastic:
+            return -0.95, ["sarcasm_inversion"]
+
+        total_score = 0.0
+        total_weight = 0.0
+        matched_terms: List[str] = []
+
+        # Pre-filter lexicon entries once at document level so per-clause scans only check relevant terms
+        if slang_matches is not None:
+            matched_slang_terms = {e.term for e in slang_matches}
+            doc_slang_pairs = tuple(
+                p for p in _SLANG_TERM_LOWER_PAIRS if p[0].term in matched_slang_terms
+            )
+        elif text_str is not None:
+            doc_lower = text_str.lower()
+            doc_slang_pairs = tuple(
+                p
+                for p in _SLANG_TERM_LOWER_PAIRS
+                if (p[0].term in ("씰", "밥솥") and p[2] in doc_lower)
+                or matches_slang_entry(p[0], text_str, doc_lower, term_lower=p[2])
+            )
+        else:
+            doc_slang_pairs = _SLANG_TERM_LOWER_PAIRS
+
+        if text_str is not None:
+            doc_neg_words = tuple(w for w in _SORTED_NEGATIVE_WORDS if w in text_str)
+            doc_pos_words = tuple(w for w in _SORTED_POSITIVE_WORDS if w in text_str)
+        else:
+            doc_neg_words = _SORTED_NEGATIVE_WORDS
+            doc_pos_words = _SORTED_POSITIVE_WORDS
+
+        if expanded_clauses is None:
+            expanded_clauses = self._expand_clauses(clauses)
+
+        use_clause_negation = (
+            clause_negated_list is not None and len(clause_negated_list) == len(expanded_clauses)
+        )
         is_post_concessive = False
 
-        for clause in expanded_clauses:
+        for clause_idx, clause in enumerate(expanded_clauses):
             clause = clause.strip()
             if not clause:
                 continue
+
+            active_negated = (
+                (clause_negated_list[clause_idx] | set(negated_defects))
+                if use_clause_negation and clause_negated_list is not None
+                else negated_defects
+            )
 
             starts_with_conc = any(clause.startswith(conc) for conc in self.concessives)
             has_conc = starts_with_conc or any(
@@ -909,7 +974,7 @@ class DefectClassifier:
 
                 is_term_negated = any(
                     (dw == term if dw == "이상" else (dw in term or term in dw))
-                    for dw in negated_defects
+                    for dw in active_negated
                 )
                 if is_term_negated:
                     term_polarity = -slang_entry.default_polarity * 0.85
@@ -935,7 +1000,7 @@ class DefectClassifier:
                             continue
                         matched_clause_negs.append(neg_word)
                         base_val = NEGATIVE_LEXICON[neg_word]
-                        if any(dw in neg_word or neg_word in dw for dw in negated_defects):
+                        if any(dw in neg_word or neg_word in dw for dw in active_negated):
                             term_polarity = 0.70
                         else:
                             term_polarity = base_val
@@ -1163,7 +1228,34 @@ class DefectClassifier:
 
         # False-positive suppression penalties
         if negated_defects:
-            confidence -= 0.40
+            detected_defect_terms = {
+                e.term for e in actionable_slang if e.defect_category is not None
+            }
+            for bw in _BASE_DEFECT_WORDS:
+                if bw == "하자":
+                    if _RE_DEFECT_HAJA.search(text_lower) is not None:
+                        detected_defect_terms.add(bw)
+                elif bw == "고장":
+                    if _RE_DEFECT_GOJANG.search(text_lower) is not None:
+                        detected_defect_terms.add(bw)
+                elif bw == "이음":
+                    if _RE_DEFECT_IEUM.search(text_lower) is not None:
+                        detected_defect_terms.add(bw)
+                elif bw in text_lower:
+                    detected_defect_terms.add(bw)
+            if detected_defect_terms:
+                negated_count = sum(
+                    1
+                    for t in detected_defect_terms
+                    if any(
+                        (dw == t if dw == "이상" else (dw in t or t in dw))
+                        for dw in negated_defects
+                    )
+                )
+                neg_ratio = min(1.0, negated_count / len(detected_defect_terms)) if negated_count > 0 else 1.0
+            else:
+                neg_ratio = 1.0
+            confidence -= 0.40 * neg_ratio
         if safe_polarity > 0.0:
             confidence -= 0.30 * safe_polarity
         if len(text_str) < 25:
