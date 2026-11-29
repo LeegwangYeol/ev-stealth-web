@@ -295,13 +295,30 @@ _RE_OPERATIONAL_MALFUNCTION: re.Pattern[str] = re.compile(
 )
 
 
+_RICE_COOKER_ACOUSTIC_CUES: Tuple[str, ...] = (
+    "소리", "취사소리", "이음", "고주파", "모터", "인버터", "잡소리",
+)
+
+
+def _matches_symptom_predicate(symptom: str, text_str: str) -> bool:
+    """Check a single SYMPTOM_PREDICATES term with water-leak and rice-cooker appliance guards."""
+    if symptom in _WATER_SYMPTOM_KEYS:
+        return _RE_WATER_LEAK.search(text_str) is not None
+    if symptom == "밥솥":
+        if "밥솥" not in text_str:
+            return False
+        if _RE_RICE_COOKER_APP.search(text_str) and not any(
+            cue in text_str for cue in _RICE_COOKER_ACOUSTIC_CUES
+        ):
+            return False
+        return True
+    return symptom in text_str
+
+
 def _has_symptom_predicate(text_str: str) -> bool:
-    """Check SYMPTOM_PREDICATES against text_str with boundary safety for water-leak terms."""
+    """Check SYMPTOM_PREDICATES against text_str with boundary safety for water-leak and rice-cooker terms."""
     for symptom in SYMPTOM_PREDICATES:
-        if symptom in _WATER_SYMPTOM_KEYS:
-            if _RE_WATER_LEAK.search(text_str) is not None:
-                return True
-        elif symptom in text_str:
+        if _matches_symptom_predicate(symptom, text_str):
             return True
     return _RE_OPERATIONAL_MALFUNCTION.search(text_str) is not None
 _SPACED_EOPDA_SUBJECTS: Tuple[str, ...] = (
@@ -346,7 +363,27 @@ _MALFUNCTION_VERBS: Tuple[str, ...] = (
     "움직이", "움직여", "움직임", "움직인", "움직였",
 )
 _MULTI_CHAR_NEGATORS: Tuple[str, ...] = tuple(
-    neg for neg in NEGATORS if neg not in ("안", "못", "없", "불가")
+    neg for neg in NEGATORS if neg not in ("안", "못", "없", "불가") and not neg.startswith("없")
+)
+_RE_NEG_1DO: re.Pattern[str] = re.compile(r"(?<!\d)1도")
+_ANHAM_OPERATIONAL_PREFIXES: Tuple[str, ...] = (
+    "작동", "동작", "해결", "수리", "개선", "조치", "처리",
+    "반응", "충전", "인식", "연결", "교체", "업데이트",
+)
+_BECOME_VERBS: Tuple[str, ...] = ("되고", "된다", "돼서", "됨", "돼", "되", "됐")
+_PURE_DEFECT_NOUNS: Tuple[str, ...] = (
+    "누수", "고장", "결함", "단차", "방전", "화재", "에러", "오작동",
+    "불량", "하자", "소음", "잡소리", "이음", "떨림", "흔들림", "진동",
+    "먹통", "벽돌", "블랙아웃", "급발진", "롤백", "피시테일", "피쉬테일",
+    "열폭주", "전손", "통교체", "경고등", "문제", "이상", "풍절음",
+    "파손", "꺼짐", "찌걱",
+)
+_OPERATIONAL_OR_REMEDIATION_NOUNS: Tuple[str, ...] = (
+    "충전", "작동", "동작", "시동", "브레이크", "제동", "가속", "회생제동",
+    "오토홀드", "연결", "인식", "업데이트", "조향", "핸들", "도어", "손잡이",
+    "도어캐치", "캐치", "창문", "트렁크", "히터", "에어컨", "와이퍼",
+    "깜빡이", "v2l", "수리", "해결", "조치", "처리", "개선", "교체",
+    "입고", "대차", "a/s",
 )
 _SLANG_TERM_LOWER_PAIRS: Tuple[Tuple[SlangEntry, str, str], ...] = tuple(
     (entry, unicodedata.normalize("NFC", entry.term), unicodedata.normalize("NFC", entry.term).lower())
@@ -472,7 +509,7 @@ class DefectClassifier:
         text_lower = text_str.lower()
         if "깜빡이" in text_str and not any(mc in text_lower for mc in MALFUNCTION_CUES):
             has_symptom = any(
-                (_RE_WATER_LEAK.search(text_str) is not None) if symptom in _WATER_SYMPTOM_KEYS else (symptom in text_str)
+                _matches_symptom_predicate(symptom, text_str)
                 for symptom in SYMPTOM_PREDICATES
                 if symptom != "깜빡이"
             )
@@ -655,6 +692,21 @@ class DefectClassifier:
                         and not any(any(noun in prev for noun in _EXPECTED_OUTPUT_NOUNS) for prev in window[1:j])
                     ):
                         return True
+                    if nxt.startswith(_BECOME_VERBS):
+                        prefix_tokens = [tok.lower() for tok in window[:j]]
+                        has_pure_defect = any(
+                            dn in tok for tok in prefix_tokens for dn in _PURE_DEFECT_NOUNS
+                        )
+                        has_operational = any(
+                            (
+                                op in tok
+                                or (op == "as" and RE_AS_KEYWORD.search(tok) is not None)
+                            )
+                            for tok in prefix_tokens
+                            for op in (*_OPERATIONAL_OR_REMEDIATION_NOUNS, "as")
+                        )
+                        if has_pure_defect and not has_operational:
+                            return True
                     if any(nxt.startswith(mv) for mv in _MALFUNCTION_VERBS):
                         continue
                     return True
@@ -710,9 +762,21 @@ class DefectClassifier:
                     return True
                 continue
 
-            # 3. Multi-character negators from NEGATORS
+            # 3. Multi-character negators from NEGATORS with boundary guards
             for neg in _MULTI_CHAR_NEGATORS:
-                if neg in w_strip:
+                if neg == "1도":
+                    if _RE_NEG_1DO.search(w_strip):
+                        return True
+                elif neg == "아니":
+                    if "아니" in w_strip and "아니라" not in w_strip and "아니나" not in w_strip:
+                        return True
+                elif neg == "안함":
+                    if w_strip == "안함":
+                        if j == 0 or not any(p in window[j - 1].lower() for p in _ANHAM_OPERATIONAL_PREFIXES):
+                            return True
+                    elif w_strip.endswith("안함") and not any(p in w_strip.lower() for p in _ANHAM_OPERATIONAL_PREFIXES):
+                        return True
+                elif neg in w_strip:
                     return True
 
         return False

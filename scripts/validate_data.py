@@ -910,6 +910,7 @@ def validate_all_datasets(
     dry_run: bool = False,
     custom_complaints: Optional[Union[str, Path]] = None,
     custom_slang: Optional[Union[str, Path]] = None,
+    strict: bool = False,
 ) -> Tuple[bool, List[str], Dict[str, Any]]:
     """
     Comprehensive validator executing data integrity and parity checks across all modules.
@@ -931,7 +932,29 @@ def validate_all_datasets(
         web_pub_data = root / "ev-stealth-web" / "public" / "data"
 
     all_errors: List[str] = []
-    summary_stats: Dict[str, Any] = {}
+    summary_stats: Dict[str, Any] = {"strict": bool(strict)}
+
+    extra_dirs = []
+    known_resolved = {p.resolve() for p in (root_data, web_src_data, web_pub_data) if p.exists()}
+    web_data = root / "ev-stealth-web" / "data"
+    if web_data.is_dir() and web_data.resolve() not in known_resolved:
+        extra_dirs.append(("web_data", web_data))
+        known_resolved.add(web_data.resolve())
+    root_public = root / "public" / "data"
+    if root_public.is_dir() and root_public.resolve() not in known_resolved:
+        extra_dirs.append(("root_public", root_public))
+
+    should_repair = bool(sync_web and not dry_run)
+    if should_repair:
+        # Repair mirror disparities before schema validation so healed root_data files are validated cleanly
+        v6, e6, s6 = validate_data_parity(
+            root_data,
+            web_src_data,
+            web_pub_data,
+            repair=True,
+            extra_dirs=extra_dirs,
+        )
+        summary_stats["parity"] = s6
 
     # 1. Complaints & Slang
     complaints_file = str(custom_complaints) if custom_complaints else str(root_data / "compiled_complaints.json")
@@ -964,26 +987,66 @@ def validate_all_datasets(
     summary_stats["daily_reports"] = s5
     all_errors.extend(e5)
 
-    # 6. Triple Directory Mirror Parity
-    extra_dirs = []
-    known_resolved = {p.resolve() for p in (root_data, web_src_data, web_pub_data) if p.exists()}
-    web_data = root / "ev-stealth-web" / "data"
-    if web_data.is_dir() and web_data.resolve() not in known_resolved:
-        extra_dirs.append(("web_data", web_data))
-        known_resolved.add(web_data.resolve())
-    root_public = root / "public" / "data"
-    if root_public.is_dir() and root_public.resolve() not in known_resolved:
-        extra_dirs.append(("root_public", root_public))
-
-    v6, e6, s6 = validate_data_parity(
-        root_data,
-        web_src_data,
-        web_pub_data,
-        repair=(sync_web and not dry_run),
-        extra_dirs=extra_dirs,
-    )
-    summary_stats["parity"] = s6
+    # 6. Triple Directory Mirror Parity (when not already run in repair-first mode)
+    if not should_repair:
+        v6, e6, s6 = validate_data_parity(
+            root_data,
+            web_src_data,
+            web_pub_data,
+            repair=False,
+            extra_dirs=extra_dirs,
+        )
+        summary_stats["parity"] = s6
     all_errors.extend(e6)
+
+    if strict:
+        strict_subsidy_errors: List[str] = []
+        if v2 and s2.get("total_regions", 0) != 17:
+            strict_subsidy_errors.append(
+                f"Strict mode: ev_subsidy_data.json must contain exactly 17 regions, got {s2.get('total_regions', 0)}"
+            )
+        if v2 and s2.get("popular_models_count", 0) == 0:
+            strict_subsidy_errors.append(
+                "Strict mode: ev_subsidy_data.json popular_models_matrix must be non-empty"
+            )
+        if v3 and s3.get("total_regions", 0) != 17:
+            strict_subsidy_errors.append(
+                f"Strict mode: subsidy_depletion_data.json must contain exactly 17 regions, got {s3.get('total_regions', 0)}"
+            )
+        if strict_subsidy_errors:
+            v2 = False
+            all_errors.extend(strict_subsidy_errors)
+
+        if v5 and reports_file.is_file():
+            try:
+                with open(reports_file, "r", encoding="utf-8-sig") as rf:
+                    rep_payload = json.load(rf, parse_constant=_reject_json_constant)
+                rep_list = rep_payload.get("reports", []) if isinstance(rep_payload, dict) else []
+                rep_stats = rep_payload.get("statistics", {}) if isinstance(rep_payload, dict) else {}
+                strict_rep_errors: List[str] = []
+                if len(rep_list) == 0:
+                    strict_rep_errors.append("Strict mode: daily_reports.json contains 0 reports")
+                if rep_stats.get("total_filtered_defects") != len(rep_list):
+                    strict_rep_errors.append(
+                        f"Strict mode: daily_reports.json statistics.total_filtered_defects "
+                        f"({rep_stats.get('total_filtered_defects')}) != len(reports) ({len(rep_list)})"
+                    )
+                if _is_finite_number(rep_stats.get("total_scraped")) and rep_stats["total_scraped"] < len(rep_list):
+                    strict_rep_errors.append(
+                        f"Strict mode: daily_reports.json statistics.total_scraped "
+                        f"({rep_stats.get('total_scraped')}) < len(reports) ({len(rep_list)})"
+                    )
+                if rep_stats.get("critical_defect_count") != s5.get("critical_reports"):
+                    strict_rep_errors.append(
+                        f"Strict mode: daily_reports.json statistics.critical_defect_count "
+                        f"({rep_stats.get('critical_defect_count')}) != actual critical count ({s5.get('critical_reports')})"
+                    )
+                if strict_rep_errors:
+                    v5 = False
+                    all_errors.extend(strict_rep_errors)
+            except Exception as strict_exc:
+                v5 = False
+                all_errors.append(f"Strict mode: failed daily_reports.json strict check: {strict_exc}")
 
     summary_stats["module_status"] = {
         "complaints": v1,
@@ -1077,6 +1140,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             dry_run=args.dry_run,
             custom_complaints=args.complaints,
             custom_slang=args.slang,
+            strict=args.strict,
         )
 
         result_payload = {

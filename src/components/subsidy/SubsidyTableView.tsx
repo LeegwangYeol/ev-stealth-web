@@ -195,10 +195,10 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
             {muni.name_ko || '세부 지자체'}
           </th>
           <td className="p-2 text-right font-mono text-slate-300">
-            {((muniLocalSubsidy) / 10000).toLocaleString()}만 원
+            {((muniLocalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
           </td>
           <td className="p-2 text-right font-mono font-bold text-emerald-400">
-            {muniRemaining.toLocaleString()}대
+            {muniRemaining.toLocaleString('ko-KR')}대
           </td>
           <td className="p-2 text-center font-mono text-amber-300 font-semibold">
             {muniDepletion.toFixed(1)}%
@@ -238,13 +238,13 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
 
         {/* Quota Numbers */}
         <td className="p-3.5 text-right font-mono text-slate-200">
-          {announced.toLocaleString()}대
+          {announced.toLocaleString('ko-KR')}대
         </td>
         <td className="p-3.5 text-right font-mono text-blue-400">
-          {applied.toLocaleString()}대
+          {applied.toLocaleString('ko-KR')}대
         </td>
         <td className="p-3.5 text-right font-mono font-bold text-emerald-400">
-          {remaining.toLocaleString()}대
+          {remaining.toLocaleString('ko-KR')}대
         </td>
 
         {/* Depletion Rate & Mini Progress Bar */}
@@ -271,7 +271,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-label={`${regionName} ${categoryLabel} 소진율`}
-              aria-valuetext={`소진율 ${depletionRate.toFixed(1)}% (${cleanStatus}), 잔여 ${remaining.toLocaleString()}대`}
+              aria-valuetext={`소진율 ${depletionRate.toFixed(1)}% (${cleanStatus}), 잔여 ${remaining.toLocaleString('ko-KR')}대`}
               className="w-24 bg-slate-900 rounded-full h-2 overflow-hidden flex border border-slate-500"
             >
               <div
@@ -295,10 +295,10 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
 
         {/* Subsidies */}
         <td className="p-3.5 text-right font-mono font-medium text-slate-200">
-          {((maxLocalSubsidy) / 10000).toLocaleString()}만 원
+          {((maxLocalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
         </td>
         <td className="p-3.5 text-right font-mono font-bold text-amber-400">
-          {((maxTotalSubsidy) / 10000).toLocaleString()}만 원
+          {((maxTotalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
         </td>
 
         {/* Alert Status */}

@@ -850,12 +850,32 @@ export default function DepreciationCalculatorClient({
   const safeResidualPctForAnnouncement = safeFiniteNumber(depResult.adjustedResidualPct, 0);
   const rawLiveSummary = `${selectedModel.brand_name_ko} ${selectedModel.model_name} ${holdingYears}년 보유 기준 예상 잔존 시세는 ${formatNonNegativeManWon(depResult.estimatedResidualPriceKrw).toLocaleString('ko-KR')}만 원(잔존율 ${safeResidualPctForAnnouncement}%), 배터리 잔여 수명은 ${safeSohPct.toFixed(1)}%, ${holdingYears}개년 누적 절감액은 ${formatSignedManWon(tcoResult.totalCumulativeSavingsKrw ?? 0)}만 원입니다.`;
   const [liveSummaryAnnouncement, setLiveSummaryAnnouncement] = useState<string>(rawLiveSummary);
+  const [debouncedChartYear, setDebouncedChartYear] = useState<number>(Math.round(holdingYears));
   useEffect(() => {
     const timer = setTimeout(() => {
       setLiveSummaryAnnouncement(rawLiveSummary);
+      setDebouncedChartYear(Math.round(holdingYears));
     }, 300);
     return () => clearTimeout(timer);
-  }, [rawLiveSummary]);
+  }, [rawLiveSummary, holdingYears]);
+
+  const iceBenchmarkResidualKrw = useMemo(() => {
+    return Math.round((currentPurchasePrice * currentIceBenchmark) / 100);
+  }, [currentPurchasePrice, currentIceBenchmark]);
+
+  const resaleValueDiffVsIceKrw = useMemo(() => {
+    const evResidual = Number.isFinite(depResult?.estimatedResidualPriceKrw)
+      ? depResult.estimatedResidualPriceKrw
+      : 0;
+    return evResidual - iceBenchmarkResidualKrw;
+  }, [depResult?.estimatedResidualPriceKrw, iceBenchmarkResidualKrw]);
+
+  const netEconomicAdvantageKrw = useMemo(() => {
+    const tcoSavings = Number.isFinite(tcoResult?.totalCumulativeSavingsKrw)
+      ? tcoResult.totalCumulativeSavingsKrw
+      : 0;
+    return resaleValueDiffVsIceKrw + tcoSavings;
+  }, [resaleValueDiffVsIceKrw, tcoResult?.totalCumulativeSavingsKrw]);
 
   // ----------------------------------------------------
   // 4. PRESET SCENARIO HANDLERS
@@ -1546,7 +1566,7 @@ export default function DepreciationCalculatorClient({
 
           {/* SVG Chart */}
           <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-            {`차트 표시 단위: ${chartViewMode === 'price' ? '예상 시세 (만 원)' : '잔존가치율 (%)'}, ${selectedModel.model_name} ${Math.round(holdingYears)}년차 강조`}
+            {`차트 표시 단위: ${chartViewMode === 'price' ? '예상 시세 (만 원)' : '잔존가치율 (%)'}, ${selectedModel.model_name} ${debouncedChartYear}년차 강조`}
           </div>
           <div
             tabIndex={0}
@@ -2230,7 +2250,7 @@ export default function DepreciationCalculatorClient({
                     inputMode="numeric"
                     min="0"
                     max="100000000"
-                    step="100000"
+                    step="1"
                     value={customNationalSubsidyInput !== null ? customNationalSubsidyInput : effectiveNationalSubsidy}
                     onChange={(e) => setCustomNationalSubsidyInput(e.target.value)}
                     onBlur={() => {
@@ -2266,7 +2286,7 @@ export default function DepreciationCalculatorClient({
                     inputMode="numeric"
                     min="0"
                     max="100000000"
-                    step="100000"
+                    step="1"
                     value={customLocalSubsidyInput !== null ? customLocalSubsidyInput : effectiveLocalSubsidy}
                     onChange={(e) => setCustomLocalSubsidyInput(e.target.value)}
                     onBlur={() => {
@@ -2550,12 +2570,12 @@ export default function DepreciationCalculatorClient({
               <span aria-hidden="true">💡</span> {holdingYears}년 종합 경제성 최종 판정:
             </span>
             <p className="text-slate-700">
-              신차 구입가 대비 감가 손실 차액에 {holdingYears}개년 누적 운행비 절감액을 합산한 최종 실질 비용 평가입니다.
+              동급 내연기관 대비 감가 손실 차액({formatSignedManWon(resaleValueDiffVsIceKrw)}만 원)에 {holdingYears}개년 누적 운행비 절감액을 합산한 최종 실질 비용 평가입니다 (운행비 절감: {formatSignedManWon(tcoResult.totalCumulativeSavingsKrw)}만 원).
             </p>
           </div>
 
           <div className="bg-white px-4 py-2 rounded-lg border border-slate-300 font-extrabold text-slate-900 text-sm whitespace-normal sm:whitespace-nowrap break-keep text-center sm:text-right">
-            순 경제적 이점: <span className={tcoResult.totalCumulativeSavingsKrw < 0 ? 'text-rose-700' : 'text-blue-700'}>{formatSignedManWon(tcoResult.totalCumulativeSavingsKrw)}만 원</span>
+            순 경제적 이점: <span className={netEconomicAdvantageKrw < 0 ? 'text-rose-700' : 'text-blue-700'}>{formatSignedManWon(netEconomicAdvantageKrw)}만 원</span>
           </div>
         </div>
       </section>

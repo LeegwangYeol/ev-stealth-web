@@ -488,7 +488,10 @@ export function validateRecallDatabaseSchema(raw: unknown): {
   const database: RecallDatabase = {
     metadata: {
       version: typeof db.metadata?.version === 'string' && db.metadata.version.trim() ? db.metadata.version : '1.0.0',
-      updated_at: typeof db.metadata?.updated_at === 'string' && db.metadata.updated_at.trim() ? db.metadata.updated_at : new Date().toISOString(),
+      updated_at:
+        typeof db.metadata?.updated_at === 'string' && db.metadata.updated_at.trim()
+          ? db.metadata.updated_at
+          : DEFAULT_RECALL_METADATA.updated_at,
       ...(typeof db.metadata?.last_updated === 'string' && db.metadata.last_updated.trim()
         ? { last_updated: db.metadata.last_updated }
         : {}),
@@ -553,6 +556,17 @@ export function normalizeManufacturer(brand?: string | null): string {
 
 let cachedRecallDatabase: RecallDatabase | null = null;
 
+function createFallbackRecallDatabase(): RecallDatabase {
+  return {
+    metadata: {
+      ...DEFAULT_RECALL_METADATA,
+    },
+    vin_prefixes: [],
+    battery_profiles: [],
+    recalls: [],
+  };
+}
+
 /**
  * Main safe loader for the EV Recall Database with strict schema validation
  * and defensive defaults. Caches validated static JSON payload for high-throughput reuse.
@@ -575,34 +589,10 @@ export function getRecallDatabase(): RecallDatabase {
       };
       return cachedRecallDatabase;
     }
-    return {
-      metadata: {
-        version: '1.0.0',
-        updated_at: new Date().toISOString(),
-        total_campaigns: 0,
-        total_affected_vehicles_kdm: 0,
-        active_fire_campaigns: 0,
-        ota_remedy_rate_pct: 0,
-      },
-      vin_prefixes: [],
-      battery_profiles: [],
-      recalls: [],
-    };
+    return createFallbackRecallDatabase();
   } catch (error) {
     console.error('Failed to load ev_recall_database.json, returning defensive fallback:', error);
-    return {
-      metadata: {
-        version: '1.0.0',
-        updated_at: new Date().toISOString(),
-        total_campaigns: 0,
-        total_affected_vehicles_kdm: 0,
-        active_fire_campaigns: 0,
-        ota_remedy_rate_pct: 0,
-      },
-      vin_prefixes: [],
-      battery_profiles: [],
-      recalls: [],
-    };
+    return createFallbackRecallDatabase();
   }
 }
 

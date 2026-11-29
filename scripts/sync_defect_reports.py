@@ -87,6 +87,7 @@ try:
     from tracker.atomic_writer import (
         FileLock,
         cleanup_stale_lock_files,
+        durable_fsync,
         is_corrupted_or_quarantined_filename,
         quarantine_corrupted_file,
     )
@@ -94,6 +95,7 @@ except ImportError:
     # Standalone fallback if tracker is not in python path
     FileLock = None  # type: ignore
     cleanup_stale_lock_files = None  # type: ignore
+    durable_fsync = os.fsync  # type: ignore
     is_corrupted_or_quarantined_filename = lambda p: False  # type: ignore
     quarantine_corrupted_file = lambda p: p  # type: ignore
 
@@ -960,8 +962,9 @@ def sync_defect_reports(
                 quarantine_corrupted_file(cand)
 
         if not valid_sources:
-            logger.error("No valid candidate defect report files found among %s. Aborting sync.", existing_candidates)
-            return []
+            msg = f"No valid candidate defect report files found among {existing_candidates}. Aborting sync."
+            logger.error(msg)
+            raise FileNotFoundError(msg)
 
         # Sort candidate sources by report count (descending) and mtime (descending)
         def _source_weight(path: Path) -> Tuple[int, float]:
@@ -1025,6 +1028,7 @@ def sync_defect_reports(
 
         # Atomically write canonical payload to all destinations
         source_mtime = primary_source.stat().st_mtime if primary_source.exists() else time.time()
+        failed_writes: List[Tuple[Path, Exception]] = []
         for dst in destinations_to_write:
             temp_name = None
             try:
@@ -1033,7 +1037,7 @@ def sync_defect_reports(
                     temp_name = tf.name
                     tf.write(canonical_json_bytes)
                     tf.flush()
-                    os.fsync(tf.fileno())
+                    durable_fsync(tf.fileno())
 
                 try:
                     os.chmod(temp_name, 0o644)
@@ -1054,7 +1058,7 @@ def sync_defect_reports(
                 try:
                     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                     dir_fd = os.open(str(dst.parent), dir_flags)
-                    os.fsync(dir_fd)
+                    durable_fsync(dir_fd)
                 except OSError:
                     pass
                 finally:
@@ -1068,6 +1072,7 @@ def sync_defect_reports(
                 logger.info("  ✓ Successfully synchronized and deduplicated: %s", dst)
             except Exception as exc:
                 logger.error("Failed to atomically write defect report to %s: %s", dst, exc)
+                failed_writes.append((dst, exc))
             finally:
                 if temp_name and os.path.exists(temp_name):
                     try:
@@ -1075,16 +1080,20 @@ def sync_defect_reports(
                     except OSError:
                         pass
 
-    # Verify bitwise parity across existing main targets
-    verified_mirrors = [p for p in [root_reports_path, web_reports_path] if p.is_file()]
-    if len(verified_mirrors) == 2:
-        with open(verified_mirrors[0], "rb") as f1, open(verified_mirrors[1], "rb") as f2:
-            h1 = hashlib.sha256(f1.read()).hexdigest()
-            h2 = hashlib.sha256(f2.read()).hexdigest()
-        if h1 == h2:
-            logger.info("Cryptographic parity verified: root <-> web SHA-256 match (%s).", h1[:12])
-        else:
-            logger.warning("Cryptographic parity mismatch: %s != %s", h1[:12], h2[:12])
+        # Verify bitwise parity across existing main targets inside the lock
+        verified_mirrors = [p for p in [root_reports_path, web_reports_path] if p.is_file()]
+        if len(verified_mirrors) == 2:
+            with open(verified_mirrors[0], "rb") as f1, open(verified_mirrors[1], "rb") as f2:
+                h1 = hashlib.sha256(f1.read()).hexdigest()
+                h2 = hashlib.sha256(f2.read()).hexdigest()
+            if h1 == h2:
+                logger.info("Cryptographic parity verified: root <-> web SHA-256 match (%s).", h1[:12])
+            else:
+                logger.warning("Cryptographic parity mismatch: %s != %s", h1[:12], h2[:12])
+
+        if failed_writes:
+            details = "; ".join(f"{dst}: {exc}" for dst, exc in failed_writes)
+            raise RuntimeError(f"Failed to synchronize defect reports to {len(failed_writes)} target(s): {details}")
 
     return written_paths
 

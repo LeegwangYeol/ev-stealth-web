@@ -29,6 +29,7 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _strip_lone_surrogates,
     classify_ev_text,
     clean_html_text,
     encode_euc_kr_query,
@@ -208,7 +209,7 @@ class CafeForumMiner:
         items = []
         seen_nos: Set[str] = set()
         matches = re.findall(
-            r'<a\b[^>]*\bhref=["\']((?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?[^"\']*\bid=car\b[^"\']*)["\'][^>]*>(.*?)</a>',
+            r'<a\b[^>]*\bhref=["\']((?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?[^"\']*\bid=car\b[^"\']*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>',
             body_html_region,
             re.IGNORECASE | re.DOTALL,
         )
@@ -252,7 +253,7 @@ class CafeForumMiner:
             eff_pages = 1
 
         for page in range(0, eff_pages):
-            encoded_kw = urllib.parse.quote(kw_str, safe="")
+            encoded_kw = urllib.parse.quote(_strip_lone_surrogates(kw_str), safe="")
             search_url = f"{CLIEN_CAR_URL}?&od=T31&po={page}&sk=title&sv={encoded_kw}"
             logger.info(f"Searching Clien cm_car for '{kw_str}' (Page {page})...")
 
@@ -295,7 +296,7 @@ class CafeForumMiner:
         items = []
         seen_keys: Set[str] = set()
         matches = re.findall(
-            r'<a\b([^>]*\bhref=["\']((?:https?://(?:www\.)?clien\.net)?/service/board/cm_car/\d+[^"\']*)["\'][^>]*)>(.*?)</a>',
+            r'<a\b([^>]*\bhref=["\']((?:https?://(?:www\.)?clien\.net)?/service/board/cm_car/\d+[^"\']*)["\'][^>]*)>((?:(?!</?a\b).)*?)</a>',
             body_html_region,
             re.IGNORECASE | re.DOTALL,
         )
@@ -336,13 +337,13 @@ class CafeForumMiner:
         """
         if not raw_data or not isinstance(raw_data, dict):
             return None
-        raw_quote = str(raw_data.get("raw_quote") or "").strip()
+        raw_quote = _strip_lone_surrogates(str(raw_data.get("raw_quote") or "").strip())
         if not raw_quote or len(raw_quote) < 10:
             return None
 
-        platform = str(raw_data.get("platform") or "naver_cafe")
-        board_name = str(raw_data.get("board_name") or "전기차 커뮤니티")
-        raw_post_url = str(raw_data.get("post_url") or "").strip()
+        platform = _strip_lone_surrogates(str(raw_data.get("platform") or "").strip()) or "naver_cafe"
+        board_name = _strip_lone_surrogates(str(raw_data.get("board_name") or "").strip()) or "전기차 커뮤니티"
+        raw_post_url = _strip_lone_surrogates(str(raw_data.get("post_url") or "").strip())
         if raw_post_url:
             if any(ord(c) < 32 or ord(c) == 127 for c in raw_post_url):
                 return None
@@ -363,11 +364,11 @@ class CafeForumMiner:
             elif raw_post_url.startswith("//") and not parsed_url.netloc:
                 return None
         post_url = raw_post_url
-        post_title = str(raw_data.get("post_title") or "중국 전기차 사용자 결함 리포트")
-        target_vehicle = str(raw_data.get("target_vehicle") or "BYD Atto 3")
-        category = str(raw_data.get("category") or "")
-        defect_topic = str(raw_data.get("defect_topic") or "")
-        severity = str(raw_data.get("severity") or "functional_failure")
+        post_title = _strip_lone_surrogates(str(raw_data.get("post_title") or "").strip()) or "중국 전기차 사용자 결함 리포트"
+        target_vehicle = _strip_lone_surrogates(str(raw_data.get("target_vehicle") or "").strip()) or "BYD Atto 3"
+        category = _strip_lone_surrogates(str(raw_data.get("category") or "").strip())
+        defect_topic = _strip_lone_surrogates(str(raw_data.get("defect_topic") or "").strip())
+        severity = _strip_lone_surrogates(str(raw_data.get("severity") or "").strip()) or "functional_failure"
         raw_meta = raw_data.get("platform_metadata")
         platform_metadata = raw_meta if isinstance(raw_meta, dict) else {}
 
@@ -384,17 +385,17 @@ class CafeForumMiner:
         # Slang extraction
         raw_slang = raw_data.get("slang_terms")
         if isinstance(raw_slang, list) and raw_slang:
-            slang_terms = [str(s).strip() for s in raw_slang if s is not None and str(s).strip()]
+            slang_terms = [_strip_lone_surrogates(str(s).strip()) for s in raw_slang if s is not None and str(s).strip()]
         else:
             slang_terms = extract_slang_terms(f"{post_title}\n{raw_quote}\n{defect_topic}", self.slang_dict)
 
         # ID generation
-        rec_id = str(raw_data.get("id") or "")
+        rec_id = _strip_lone_surrogates(str(raw_data.get("id") or "").strip())
         if not rec_id:
             h = hashlib.md5(f"{post_url}_{raw_quote[:50]}".encode("utf-8", errors="replace")).hexdigest()[:6]
             rec_id = f"CASE_{category.upper()[:4]}_{h}"
 
-        collected_at = str(raw_data.get("collected_at") or datetime.now(timezone.utc).isoformat())
+        collected_at = _strip_lone_surrogates(str(raw_data.get("collected_at") or "").strip()) or datetime.now(timezone.utc).isoformat()
 
         record = ComplaintRecord(
             id=rec_id,

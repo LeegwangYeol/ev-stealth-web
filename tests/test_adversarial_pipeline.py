@@ -266,17 +266,16 @@ class TestCorruptedCacheRecovery(unittest.TestCase):
         self._execute_runner_and_assert_recovery()
 
     def test_empty_regions_cache_degeneracy_vulnerability(self):
-        """Document empirical vulnerability: cache with empty regions [] is accepted as valid,
+        """Verify cache degeneracy remediation: cache with empty regions [] is rejected,
 
-        wiping out all 17 administrative regions instead of falling back to authoritative baseline.
+        falling back cleanly to the authoritative 17-region baseline instead of wiping out regions.
         """
         with open(self.cache_file, "w", encoding="utf-8") as f:
             json.dump({"regions": []}, f)
 
         tracker = SubsidyTracker(cache_fallback_path=self.cache_file)
         payload, fallback_used = tracker.execute_tracking_cycle()
-        # Vulnerability: len(payload.regions) becomes 0 instead of falling back to baseline (17 regions)
-        self.assertEqual(len(payload.regions), 0)
+        self.assertEqual(len(payload.regions), 17)
         self.assertTrue(fallback_used)
 
 

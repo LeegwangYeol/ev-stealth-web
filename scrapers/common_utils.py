@@ -7,6 +7,7 @@ cookie session warm-up, encoding helpers (EUC-KR/UTF-8), and standard schema def
 import email.utils
 import hashlib
 import html
+from html.parser import HTMLParser
 import http.client
 import http.cookiejar
 import ipaddress
@@ -583,26 +584,39 @@ class ComplaintRecord:
     def validate(self) -> Tuple[bool, List[str]]:
         """Validate record fields against specification."""
         errors = []
-        if not self.id or not isinstance(self.id, str):
+        if not self.id or not isinstance(self.id, str) or not self.id.strip():
             errors.append("Invalid or missing 'id'")
         if self.platform not in VALID_PLATFORMS:
             errors.append(f"Invalid platform '{self.platform}'. Must be one of {VALID_PLATFORMS}")
-        if not self.board_name or not isinstance(self.board_name, str):
+        if not self.board_name or not isinstance(self.board_name, str) or not self.board_name.strip():
             errors.append("Invalid or missing 'board_name'")
-        if not self.post_url or not isinstance(self.post_url, str):
+        if not self.post_url or not isinstance(self.post_url, str) or not self.post_url.strip():
             errors.append("Invalid or missing 'post_url'")
-        if not self.post_title or not isinstance(self.post_title, str):
+        else:
+            url_clean = self.post_url.strip()
+            if any(ord(c) < 32 or ord(c) == 127 for c in url_clean):
+                errors.append("Invalid 'post_url': contains control characters")
+            else:
+                try:
+                    parsed_url = urllib.parse.urlsplit(url_clean)
+                    if parsed_url.scheme and parsed_url.scheme.lower() not in ("http", "https"):
+                        errors.append(f"Invalid 'post_url' scheme '{parsed_url.scheme}'")
+                except ValueError:
+                    errors.append("Invalid 'post_url': malformed URL")
+        if not self.post_title or not isinstance(self.post_title, str) or not self.post_title.strip():
             errors.append("Invalid or missing 'post_title'")
-        if not self.target_vehicle or not isinstance(self.target_vehicle, str):
+        if not self.target_vehicle or not isinstance(self.target_vehicle, str) or not self.target_vehicle.strip():
             errors.append("Invalid or missing 'target_vehicle'")
         if self.category not in VALID_CATEGORIES:
             errors.append(f"Invalid category '{self.category}'. Must be one of {VALID_CATEGORIES}")
-        if not self.defect_topic or not isinstance(self.defect_topic, str):
+        if not self.defect_topic or not isinstance(self.defect_topic, str) or not self.defect_topic.strip():
             errors.append("Invalid or missing 'defect_topic'")
         if not self.raw_quote or not isinstance(self.raw_quote, str) or len(self.raw_quote.strip()) < 5:
             errors.append("Invalid or too short 'raw_quote'")
-        if not isinstance(self.slang_terms, list):
-            errors.append("'slang_terms' must be a list")
+        if not isinstance(self.slang_terms, list) or any(
+            not isinstance(item, str) or not item.strip() for item in self.slang_terms
+        ):
+            errors.append("'slang_terms' must be a list of non-empty strings")
         if self.severity not in VALID_SEVERITIES:
             errors.append(f"Invalid severity '{self.severity}'. Must be one of {VALID_SEVERITIES}")
         if not isinstance(self.platform_metadata, dict):
@@ -1749,7 +1763,7 @@ class SafeHttpClient:
             logger.warning(f"Invalid or empty URL provided to request: {url!r}")
             return 0, "", b""
 
-        norm_url = url.strip()
+        norm_url = _strip_lone_surrogates(url.strip())
 
         # SSRF Protection: validate scheme, hostname, IP address, and port
         is_safe, reason = is_safe_url(
@@ -1815,7 +1829,7 @@ class SafeHttpClient:
             payload_bytes = None
             if data is not None:
                 if isinstance(data, dict):
-                    payload_bytes = urllib.parse.urlencode(data).encode("utf-8")
+                    payload_bytes = urllib.parse.urlencode(data, errors="replace").encode("utf-8")
                     if not any(str(k).lower() == "content-type" for k in req_headers):
                         req_headers["Content-Type"] = "application/x-www-form-urlencoded"
                 elif isinstance(data, bytes):
@@ -2153,7 +2167,7 @@ def robust_decode(raw_bytes: Union[bytes, bytearray, memoryview, str, None], dec
     if raw_bytes is None:
         return ""
     if isinstance(raw_bytes, str):
-        return raw_bytes
+        return _strip_lone_surrogates(raw_bytes)
     if isinstance(raw_bytes, (bytearray, memoryview)):
         raw_bytes = bytes(raw_bytes)
     if not isinstance(raw_bytes, bytes) or not raw_bytes:
@@ -2276,8 +2290,8 @@ def encode_euc_kr_query(params: Dict[str, Any]) -> bytes:
         return b""
     encoded_pairs = []
     for k, v in params.items():
-        k_str = urllib.parse.quote(str(k), safe="")
-        v_str = str(v)
+        k_str = urllib.parse.quote(_strip_lone_surrogates(str(k)), safe="")
+        v_str = _strip_lone_surrogates(str(v))
         try:
             v_encoded = urllib.parse.quote(v_str.encode("euc-kr"), safe="")
         except UnicodeEncodeError:
@@ -2293,14 +2307,204 @@ _RE_SCRIPT_STYLE = re.compile(
 _RE_COMMENT_OR_SCRIPT_STYLE = re.compile(
     r"<!--.*?-->|<(script|style)\b[^>]*>(?:.*?</\1\s*>|.*$)", re.DOTALL | re.IGNORECASE
 )
+_RE_OPEN_COMMENT_OR_SCRIPT_STYLE = re.compile(r"<!--|<(script|style)\b[^>]*>", re.IGNORECASE)
+_RE_CLOSE_SCRIPT_TAG = re.compile(r"</script\s*>", re.IGNORECASE)
+_RE_CLOSE_STYLE_TAG = re.compile(r"</style\s*>", re.IGNORECASE)
 _RE_HEAD_BLOCK = re.compile(r"<head\b[^>]*>.*?</head>", re.DOTALL | re.IGNORECASE)
-_RE_BLOCK_TAGS = re.compile(
-    r'''<(br|p|/p|div|/div|li|/li|h\d|/h\d|tr|/tr|dt|/dt|dd|/dd)\b(?:[^>"']|"[^"]{0,2000}"|'[^']{0,2000}')*>''',
-    re.IGNORECASE,
-)
-_RE_ANY_TAG = re.compile(r'''</?[a-zA-Z!?](?:[^>"']|"[^"]{0,2000}"|'[^']{0,2000}')*>''')
-_RE_TRAILING_TAG = re.compile(r"<[a-zA-Z/][^<]*$")
 _RE_HORIZONTAL_WS = re.compile(r"[ \t]+")
+_BLOCK_HTML_TAGS = frozenset({"br", "p", "div", "li", "tr", "dt", "dd"})
+
+
+def _find_tag_end(html_str: str, start: int) -> int:
+    """Find closing '>' of an HTML tag starting after tag name, skipping '>' inside '...' or \"...\" quotes in O(N) time."""
+    gt_idx = html_str.find(">", start)
+    if gt_idx == -1:
+        return -1
+    dq = html_str.find('"', start, gt_idx)
+    sq = html_str.find("'", start, gt_idx)
+    if dq == -1 and sq == -1:
+        return gt_idx
+    i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    quote = html_str[i]
+    n = len(html_str)
+    i += 1
+    while i < n:
+        close_q = html_str.find(quote, i)
+        if close_q == -1:
+            return gt_idx
+        i = close_q + 1
+        next_gt = html_str.find(">", i)
+        if next_gt == -1:
+            return gt_idx
+        ndq = html_str.find('"', i, next_gt)
+        nsq = html_str.find("'", i, next_gt)
+        if ndq == -1 and nsq == -1:
+            return next_gt
+        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        quote = html_str[i]
+        i += 1
+    return gt_idx
+
+
+def extract_all_balanced_tag_contents(
+    html_content: str,
+    tag_name: str,
+    attr_predicate: Any,
+    include_attrs: bool = False,
+    close_unclosed_at_next: bool = False,
+) -> List[Any]:
+    """Extract top-level balanced <tag>...</tag> containers matching attr_predicate in a single O(N) pass."""
+    if not html_content or not isinstance(html_content, str) or not tag_name:
+        return []
+    token_re = re.compile(rf"<(/?){re.escape(tag_name)}(?=[\s>/])", re.IGNORECASE)
+    stack: List[Tuple[int, int, str, bool]] = []
+    collected: List[Tuple[int, str, str]] = []
+    target_depth = 0
+    pos = 0
+    n = len(html_content)
+    while pos < n:
+        m = token_re.search(html_content, pos)
+        if not m:
+            break
+        gt_idx = _find_tag_end(html_content, m.end())
+        if gt_idx == -1:
+            break
+        is_close = bool(m.group(1))
+        pos = gt_idx + 1
+        if is_close:
+            if stack:
+                t_start, b_start, t_attrs, is_target = stack.pop()
+                if is_target:
+                    target_depth = max(0, target_depth - 1)
+                    collected.append((b_start, t_attrs, html_content[b_start : m.start()]))
+        else:
+            attrs = html_content[m.end() : gt_idx]
+            if attrs.rstrip().endswith("/"):
+                continue
+            is_target = bool(attr_predicate(attrs)) if (target_depth == 0 or close_unclosed_at_next) else False
+            if is_target:
+                target_depth += 1
+            stack.append((m.start(), pos, attrs, is_target))
+
+    if stack:
+        unclosed_targets = [entry for entry in stack if entry[3]]
+        for idx, (t_start, b_start, t_attrs, _) in enumerate(unclosed_targets):
+            if close_unclosed_at_next and idx + 1 < len(unclosed_targets):
+                end_idx = unclosed_targets[idx + 1][0]
+            else:
+                end_idx = n
+            collected.append((b_start, t_attrs, html_content[b_start:end_idx]))
+
+    collected.sort(key=lambda item: item[0])
+    if include_attrs:
+        return [(attrs, inner) for _, attrs, inner in collected]
+    return [inner for _, _, inner in collected]
+
+
+def _strip_comments_and_scripts_linear(html_str: str) -> str:
+    """Strip HTML comments and <script>/<style> blocks in strict O(N) time."""
+    if not html_str:
+        return html_str
+    lower_html = html_str.lower()
+    if "<!--" not in html_str and "<script" not in lower_html and "<style" not in lower_html:
+        return html_str
+    last_comment_end = html_str.rfind("-->")
+    parts: List[str] = []
+    pos = 0
+    n = len(html_str)
+    while pos < n:
+        m = _RE_OPEN_COMMENT_OR_SCRIPT_STYLE.search(html_str, pos)
+        if not m:
+            parts.append(html_str[pos:])
+            break
+        tag_group = m.group(1)
+        if tag_group is None:
+            if last_comment_end == -1 or m.end() > last_comment_end:
+                parts.append(html_str[pos:m.end()])
+                pos = m.end()
+                continue
+            end_idx = html_str.find("-->", m.end())
+            if end_idx == -1:
+                parts.append(html_str[pos:m.end()])
+                pos = m.end()
+                continue
+            parts.append(html_str[pos:m.start()])
+            parts.append(" ")
+            pos = end_idx + 3
+        else:
+            parts.append(html_str[pos:m.start()])
+            parts.append(" ")
+            close_re = _RE_CLOSE_SCRIPT_TAG if tag_group.lower() == "script" else _RE_CLOSE_STYLE_TAG
+            close_m = close_re.search(html_str, m.end())
+            if close_m is None:
+                # Unclosed script/style consumes to EOF to prevent script leakage
+                break
+            pos = close_m.end()
+    return "".join(parts)
+
+
+class _HTMLTextExtractor(HTMLParser):
+    """Single-pass O(N) HTML tag stripper supporting arbitrary-length quoted attributes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.parts: List[str] = []
+        self._skip_depth = 0
+
+    @staticmethod
+    def _is_block_tag(tag: str) -> bool:
+        return tag in _BLOCK_HTML_TAGS or (len(tag) == 2 and tag[0] == "h" and tag[1].isdigit())
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in ("script", "style"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        self.parts.append("\n" if self._is_block_tag(t) else " ")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("script", "style"):
+            if self._skip_depth:
+                self._skip_depth -= 1
+            self.parts.append(" ")
+            return
+        if self._skip_depth:
+            return
+        if t != "br" and self._is_block_tag(t):
+            self.parts.append("\n")
+        else:
+            self.parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def handle_decl(self, decl: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def handle_pi(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def unknown_decl(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
 
 
 def _strip_lone_surrogates(text: str) -> str:
@@ -2323,7 +2527,7 @@ def has_meaningful_post_content(post_data: Optional[Dict[str, Any]]) -> bool:
 
 
 _RE_BLOCKED_OR_DELETED_ALERT = re.compile(
-    r"alert\s*\(\s*['\"][^'\"]*(?:삭제된\s*(?:게시물|글)|존재하지\s*않는\s*게시물|삭제되었거나\s*존재하지\s*않는|해당\s*게시물이\s*(?:없|삭제)|게시글이\s*삭제|비밀글입니다)",
+    r"alert\s*\(\s*['\"][^'\"]*(?:삭제된\s*(?:게시물|게시글|글)|존재하지\s*않는\s*(?:게시물|게시글|글)|삭제되었거나\s*존재하지\s*않는|해당\s*(?:게시물|게시글|글)이\s*(?:없|삭제)|게시글이\s*삭제|비밀글입니다)",
     re.IGNORECASE,
 )
 _RE_BLOCKED_CHALLENGE = re.compile(
@@ -2331,7 +2535,7 @@ _RE_BLOCKED_CHALLENGE = re.compile(
     re.IGNORECASE,
 )
 _RE_DELETED_NOTICE_TEXT = re.compile(
-    r"삭제된\s*게시물입니다|존재하지\s*않는\s*게시물입니다|삭제되었거나\s*없는\s*게시물입니다|해당\s*게시물이\s*없습니다|요청하신\s*게시물을\s*찾을\s*수\s*없습니다|관리자에\s*의해\s*삭제된\s*게시글|작성자에\s*의해\s*삭제된\s*게시글",
+    r"삭제된\s*(?:게시물|게시글|글)입니다|존재하지\s*않는\s*(?:게시물|게시글|글)입니다|삭제되었거나\s*(?:없는|존재하지\s*않는)\s*(?:게시물|게시글|글)입니다|해당\s*(?:게시물|게시글|글)이\s*없습니다|요청하신\s*(?:게시물|게시글|글)을\s*찾을\s*수\s*없습니다|관리자에\s*의해\s*삭제된\s*(?:게시물|게시글|글)|작성자에\s*의해\s*삭제된\s*(?:게시물|게시글|글)",
     re.IGNORECASE,
 )
 
@@ -2361,10 +2565,15 @@ def clean_html_text(raw_html: Union[str, bytes, bytearray, memoryview, Any]) -> 
         return ""
 
     cleaned = raw_html.replace("\x00", " ")
-    cleaned = _RE_COMMENT_OR_SCRIPT_STYLE.sub(" ", cleaned)
-    cleaned = _RE_BLOCK_TAGS.sub("\n", cleaned)
-    cleaned = _RE_ANY_TAG.sub(" ", cleaned)
-    cleaned = _RE_TRAILING_TAG.sub(" ", cleaned)
+    cleaned = _strip_comments_and_scripts_linear(cleaned)
+    if "<" in cleaned:
+        extractor = _HTMLTextExtractor()
+        try:
+            extractor.feed(cleaned)
+            extractor.close()
+            cleaned = "".join(extractor.parts)
+        except Exception:
+            pass
     cleaned = html.unescape(cleaned)
     if "&" in cleaned:
         cleaned = html.unescape(cleaned)
@@ -2527,6 +2736,14 @@ def extract_defect_topic(category: str, text: str) -> str:
     return "중국 전기차 시스템 결함"
 
 
+_LEGACY_SEED_CATEGORY_MAP: Dict[str, str] = {
+    "maintenance": "repair_as",
+    "economics": "repair_as",
+    "subscription": "repair_as",
+    "safety": "rain_driving",
+}
+
+
 def load_platform_seed_records(
     platforms: Sequence[str],
     seed_filenames: Sequence[str],
@@ -2566,26 +2783,44 @@ def load_platform_seed_records(
                     if isinstance(data, list):
                         for item in data:
                             if isinstance(item, dict) and item.get("platform") in platform_set:
-                                pid = str(item.get("id") or item.get("post_id") or "")
+                                pid = _strip_lone_surrogates(str(item.get("id") or item.get("post_id") or "").strip())
                                 if pid and pid in seen_ids:
+                                    continue
+                                post_title = _strip_lone_surrogates(str(item.get("post_title") or item.get("title") or "").strip())
+                                raw_quote = _strip_lone_surrogates(str(item.get("raw_quote") or item.get("content") or "").strip())
+                                raw_cat = str(item.get("category") or "").strip()
+                                if raw_cat in VALID_CATEGORIES:
+                                    eff_cat = raw_cat
+                                else:
+                                    inferred_cat = classify_ev_text(f"{post_title}\n{raw_quote}")[1]
+                                    eff_cat = inferred_cat or _LEGACY_SEED_CATEGORY_MAP.get(raw_cat.lower(), "repair_as")
+                                raw_slang = item.get("slang_terms")
+                                slang_list = [
+                                    _strip_lone_surrogates(s.strip())
+                                    for s in raw_slang
+                                    if isinstance(s, str) and s.strip()
+                                ] if isinstance(raw_slang, list) else []
+                                rec = ComplaintRecord(
+                                    id=pid,
+                                    platform=str(item.get("platform") or default_platform).strip(),
+                                    board_name=_strip_lone_surrogates(str(item.get("board_name") or "").strip()) or default_board_name,
+                                    post_url=_strip_lone_surrogates(str(item.get("post_url") or item.get("url") or "").strip()),
+                                    post_title=post_title,
+                                    target_vehicle=_strip_lone_surrogates(str(item.get("target_vehicle") or "").strip()) or "Unknown",
+                                    category=eff_cat,
+                                    defect_topic=_strip_lone_surrogates(str(item.get("defect_topic") or "").strip()) or post_title,
+                                    raw_quote=raw_quote,
+                                    slang_terms=slang_list,
+                                    severity=str(item.get("severity") or "").strip() or "convenience_issue",
+                                    platform_metadata=item.get("platform_metadata") if isinstance(item.get("platform_metadata"), dict) else {},
+                                    collected_at=str(item.get("collected_at") or ""),
+                                )
+                                valid, _ = rec.validate()
+                                if not valid:
                                     continue
                                 if pid:
                                     seen_ids.add(pid)
-                                records.append(ComplaintRecord(
-                                    id=pid,
-                                    platform=item.get("platform") or default_platform,
-                                    board_name=item.get("board_name") or default_board_name,
-                                    post_url=item.get("post_url") or item.get("url") or "",
-                                    post_title=item.get("post_title") or item.get("title") or "",
-                                    target_vehicle=item.get("target_vehicle") or "Unknown",
-                                    category=item.get("category") or "repair_as",
-                                    defect_topic=item.get("defect_topic") or "",
-                                    raw_quote=item.get("raw_quote") or item.get("content") or "",
-                                    slang_terms=item.get("slang_terms") if isinstance(item.get("slang_terms"), list) else [],
-                                    severity=item.get("severity") or "convenience_issue",
-                                    platform_metadata=item.get("platform_metadata") if isinstance(item.get("platform_metadata"), dict) else {},
-                                    collected_at=str(item.get("collected_at") or ""),
-                                ))
+                                records.append(rec)
                                 if limit is not None and len(records) >= limit:
                                     return records
                 except Exception as e:

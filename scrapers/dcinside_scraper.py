@@ -27,10 +27,12 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _strip_lone_surrogates,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
     determine_complaint_severity,
+    extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
     extract_meta_content,
@@ -182,13 +184,13 @@ class DCInsideScraper:
         """
         self.ensure_warm_up()
         self._last_search_failed = False
-        gid_clean = str(gallery_id or "").strip()
+        gid_clean = _strip_lone_surrogates(str(gallery_id or "").strip())
         if not gid_clean:
             return []
         safe_gid = urllib.parse.quote(gid_clean, safe="")
         is_minor = GALLERIES.get(gid_clean, {}).get("is_minor", True)
         board_prefix = "mgallery/board" if is_minor else "board"
-        encoded_kw = urllib.parse.quote(str(keyword or ""), safe="")
+        encoded_kw = urllib.parse.quote(_strip_lone_surrogates(str(keyword or "")), safe="")
         try:
             eff_pages = max(1, int(max_pages))
         except (ValueError, TypeError, OverflowError):
@@ -241,17 +243,26 @@ class DCInsideScraper:
         is_minor = GALLERIES.get(gallery_id, {}).get("is_minor", True)
         board_prefix = "mgallery/board" if is_minor else "board"
 
-        # Match table rows in DC desktop list view without bleeding across <tr> or </td> boundaries
+        # Match table rows in DC desktop list view using balanced <tr>/</tr> tracking (handles nested tables)
         # <tr class="ub-content us-post" data-no="12345">
         # <td class="gall_tit ub-word"><a href="...">제목</a>
-        tr_pattern = r'<tr\b([^>]*)\bdata-no=["\'](\d+)["\']([^>]*)>((?:(?!<tr\b).)*?)</tr>'
-        tit_pattern = r'<td[^>]*class=["\'][^"\']*\bgall_tit\b[^"\']*["\'][^>]*>(?:(?!</td>).)*?<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>(.*?)</a>'
-        rows = re.findall(tr_pattern, body_html_region, re.IGNORECASE | re.DOTALL)
+        data_no_re = re.compile(r'\bdata-no=["\'](\d+)["\']', re.IGNORECASE)
+        tit_pattern = r'<td[^>]*class=["\'][^"\']*\bgall_tit\b[^"\']*["\'][^>]*>(?:(?!</td>).)*?<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
+        rows = extract_all_balanced_tag_contents(
+            body_html_region,
+            "tr",
+            lambda attrs: bool(data_no_re.search(attrs)),
+            include_attrs=True,
+        )
 
         seen_nos = set()
-        for tr_pre, post_no, tr_post, row_body in rows:
-            if "ub-notice" in (tr_pre + tr_post).lower():
+        for tr_attrs, row_body in rows:
+            if "ub-notice" in tr_attrs.lower():
                 continue
+            no_m = data_no_re.search(tr_attrs)
+            if not no_m:
+                continue
+            post_no = no_m.group(1)
             if post_no in seen_nos:
                 continue
             tit_match = re.search(tit_pattern, row_body, re.IGNORECASE | re.DOTALL)
@@ -269,7 +280,7 @@ class DCInsideScraper:
             if not full_url or not is_allowed_domain_url(full_url, ("dcinside.com",)):
                 continue
             seen_nos.add(post_no)
-            safe_gid = urllib.parse.quote(str(gallery_id or "").strip(), safe="")
+            safe_gid = urllib.parse.quote(_strip_lone_surrogates(str(gallery_id or "").strip()), safe="")
             mobile_url = f"{DC_MOBILE_BASE_URL}/board/{safe_gid}/{post_no}"
 
             items.append({
@@ -297,8 +308,8 @@ class DCInsideScraper:
         if not e_s_n_o or not gallery_id or not post_id:
             return []
 
-        gid_str = str(gallery_id).strip()
-        pid_str = str(post_id).strip()
+        gid_str = _strip_lone_surrogates(str(gallery_id).strip())
+        pid_str = _strip_lone_surrogates(str(post_id).strip())
         safe_gid = urllib.parse.quote(gid_str, safe="")
         safe_pid = urllib.parse.quote(pid_str, safe="")
         prefix = "mgallery/board" if is_minor else "board"
@@ -361,7 +372,13 @@ class DCInsideScraper:
                         continue
                     memo = c.get("memo") or c.get("comment_memo") or c.get("msg") or ""
                     cleaned = clean_html_text(str(memo))
-                    if cleaned and len(cleaned) > 5 and not cleaned.startswith(("보이스리플", "[보이스리플]")):
+                    if (
+                        cleaned
+                        and len(cleaned) > 5
+                        and not cleaned.startswith(("보이스리플", "[보이스리플]"))
+                        and "삭제된 댓글입니다" not in cleaned
+                        and "댓글이 삭제되었습니다" not in cleaned
+                    ):
                         comments.append(cleaned)
                 return comments
         except Exception as e:
@@ -371,8 +388,8 @@ class DCInsideScraper:
 
     def fetch_post_detail(self, gallery_id: str, post_id: str) -> Dict[str, Any]:
         """Fetch post detail with fallback between desktop view, mobile view, and cached data."""
-        gid_clean = str(gallery_id or "").strip()
-        pid_clean = str(post_id or "").strip()
+        gid_clean = _strip_lone_surrogates(str(gallery_id or "").strip())
+        pid_clean = _strip_lone_surrogates(str(post_id or "").strip())
         if not gid_clean or not pid_clean:
             return {}
         safe_gid = urllib.parse.quote(gid_clean, safe="")
@@ -462,13 +479,13 @@ class DCInsideScraper:
         # Title extraction
         title = ""
         title_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_subject\b[^"\']*["\'][^>]*>(.*?)</span>',
+            r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_subject\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
         if not title_match:
             title_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_headtext\b[^"\']*["\'][^>]*>.*?</span>\s*<span\b[^>]*>(.*?)</span>',
+                r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_headtext\b[^"\']*["\'][^>]*>(?:(?!</?span\b).)*?</span>\s*<span\b[^>]*>((?:(?!</?span\b).)*?)</span>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -496,7 +513,7 @@ class DCInsideScraper:
         )
         if writer_region:
             nick_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\bnickname\b[^"\']*["\'][^>]*>(.*?)</span>',
+                r'<span\b[^>]*\bclass=["\'][^"\']*\bnickname\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
                 writer_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -513,7 +530,7 @@ class DCInsideScraper:
             author_type = "dc_masked_ip"
         elif not author_badge:
             mob_author = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\bginfo\b[^"\']*["\'][^>]*>(?:(?!</?(?:div|li|ul|section)\b).)*?<span\b[^>]*\bclass=["\'][^"\']*\buser\b[^"\']*["\'][^>]*>(.*?)</span>',
+                r'<span\b[^>]*\bclass=["\'][^"\']*\bginfo\b[^"\']*["\'][^>]*>(?:(?!</?(?:div|li|ul|section)\b).)*?<span\b[^>]*\bclass=["\'][^"\']*\buser\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -525,7 +542,7 @@ class DCInsideScraper:
         # Timestamp & View count extraction
         published_at = ""
         date_tag = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bgall_date\b[^"\']*["\'][^>]*>(.*?)</span>',
+            r'<span\b[^>]*\bclass=["\'][^"\']*\bgall_date\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
@@ -592,26 +609,32 @@ class DCInsideScraper:
         # Comments extraction from DOM
         comments = []
         comment_matches = re.findall(
-            r'<p\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>(.*?)</p>',
+            r'<p\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
         if not comment_matches:
             comment_matches = re.findall(
-                r'<p\b[^>]*\bclass=["\'][^"\']*\btxt\b[^"\']*["\'][^>]*>(.*?)</p>',
+                r'<p\b[^>]*\bclass=["\'][^"\']*\btxt\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
         if not comment_matches:
             comment_matches = re.findall(
-                r'<dd\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>(.*?)</dd>',
+                r'<dd\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>((?:(?!</?dd\b).)*?)</dd>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
 
         for c_html in comment_matches:
             cleaned_c = clean_html_text(c_html)
-            if cleaned_c and len(cleaned_c) > 5 and not cleaned_c.startswith(("보이스리플", "[보이스리플]")):
+            if (
+                cleaned_c
+                and len(cleaned_c) > 5
+                and not cleaned_c.startswith(("보이스리플", "[보이스리플]"))
+                and "삭제된 댓글입니다" not in cleaned_c
+                and "댓글이 삭제되었습니다" not in cleaned_c
+            ):
                 comments.append(cleaned_c)
 
         if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body_text.strip()) > 50 or comments)):

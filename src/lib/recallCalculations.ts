@@ -502,7 +502,10 @@ export function validateRecallDatabaseSchema(raw: unknown): {
   const database: RecallDatabase = {
     metadata: {
       version: typeof db.metadata?.version === 'string' && db.metadata.version.trim() ? db.metadata.version : '1.0.0',
-      updated_at: typeof db.metadata?.updated_at === 'string' && db.metadata.updated_at.trim() ? db.metadata.updated_at : new Date().toISOString(),
+      updated_at:
+        typeof db.metadata?.updated_at === 'string' && db.metadata.updated_at.trim()
+          ? db.metadata.updated_at
+          : DEFAULT_RECALL_METADATA.updated_at,
       ...(typeof db.metadata?.last_updated === 'string' && db.metadata.last_updated.trim()
         ? { last_updated: db.metadata.last_updated }
         : {}),

@@ -84,11 +84,17 @@ PARTICLE_LOOKAHEAD = (
     r"입|했|하|인|임|일|(?:\s|$)|[^a-zA-Z0-9가-힣]|$)"
 )
 
-# Proximity pattern for ownership, defect experience, or topic affirmation
+# Proximity pattern for strong ownership or defect experience cues (excludes comparative markers)
 OWNERSHIP_AFFINITY_PATTERN = re.compile(
-    r"^(?:\s*(?:차주|오너|출고|인도|계약|구매|구입|기변|내\s*차|타는데|타고|타보니|타봤|몰고|탑승|주행기?|시승|결함|고장|화재|리콜|수리|센터|서비스|방전|먹통|단차|누수)"
-    r"|[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)",
+    r"^(?:[은는이가을를의에]?\s*(?:차주|오너|출고|인도|계약|구매|구입|기변|내\s*차|타는데|타고|타보니|타봤|몰고|탑승|주행기?|시승|결함|고장|화재|리콜|수리|센터|서비스|방전|먹통|단차|누수|소음|잡소리|진동|떨림|경고등|급발진|롤백|벽돌|블랙아웃|iccu|bms))",
     re.IGNORECASE,
+)
+_COMPARATIVE_PENALTY_PATTERN = re.compile(
+    r"^\s*(?:보다|대신|말고|(?:랑|와|과)\s*(?:비교|달리|다르게|차이|고민))",
+    re.IGNORECASE,
+)
+_NEUTRAL_PARTICLE_PATTERN = re.compile(
+    r"^(?:[은는이가을를의에도만로]|으로|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
 )
 
 
@@ -206,7 +212,15 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
         re.IGNORECASE,
     ), "씰", BRAND_BYD),
     (re.compile(r"([시씨]라이언\s*0?7?|sealion\s*0?7?)", re.IGNORECASE), "시라이언", BRAND_BYD),
-    (re.compile(r"((?:byd|비야디)\s*(?:한|han))(?!\s*(?:대|번|개|명|달|해|두|쪽|가지|시간|분|초|살|층|권|장|잔|병|통|건|마디|곳|군데|짝|쌍|벌|켤레|자루|송이|알|점|줄|칸|편|곡|회|푼|몫|컷|년|주|일)(?=[은는이가을를의에과와도만로랑처조마나한께보부까간씩]|으로|보다|부터|까지|처럼|조차|마저|한테|(?:\s|$)|[^a-zA-Z0-9가-힣]|$))" + PARTICLE_LOOKAHEAD, re.IGNORECASE), "한", BRAND_BYD),
+    (
+        re.compile(
+            r"((?:byd|비야디)\s*han(?![a-zA-Z0-9])"
+            r"|(?:byd|비야디)\s*한(?=\s*(?:ev|전기차|세단|모델|플래그십|오너|차주|출고|시승|인도|계약|사전계약|단차|결함|리콜|배터리|주행|신차|중고|차량)|[은는이가을를의에과와]\s*(?:ev|전기차|세단|모델|플래그십|오너|차주|출고|시승|인도|계약|사전계약|단차|결함|리콜|배터리|주행|신차|중고|차량)))",
+            re.IGNORECASE,
+        ),
+        "한",
+        BRAND_BYD,
+    ),
     (re.compile(r"((?:byd|비야디)\s*(?:탕|tang))" + PARTICLE_LOOKAHEAD, re.IGNORECASE), "탕", BRAND_BYD),
 
     # -----------------------------------------------------------------
@@ -414,8 +428,12 @@ def _find_and_resolve_candidates(text: str) -> Optional[Tuple[str, str]]:
         if has_specific_genesis and c.model_name in ("제네시스", "제네시스 EV"):
             c.score -= 100.0
         trailing = text[c.end:c.end + 25]
-        if OWNERSHIP_AFFINITY_PATTERN.search(trailing):
+        if _COMPARATIVE_PENALTY_PATTERN.search(trailing):
+            c.score -= 80.0
+        elif OWNERSHIP_AFFINITY_PATTERN.search(trailing):
             c.score += 80.0
+        elif _NEUTRAL_PARTICLE_PATTERN.search(trailing):
+            c.score += 10.0
 
         leading = text[max(0, c.start - 15):c.start]
         if any(anchor in leading for anchor in ("내 ", "내차", "우리 ", "타던 ", "보유")):

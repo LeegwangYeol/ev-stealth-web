@@ -262,7 +262,7 @@ def is_safe_url(
                     if not is_safe_ip(resolved_ip):
                         return False, f"SSRF blocked: Domain '{host_lower}' resolves to unsafe IP {resolved_ip}"
                 except ValueError:
-                    continue
+                    return False, f"SSRF blocked: Domain '{host_lower}' resolved to invalid IP {ip_str!r}"
     except socket.gaierror:
         # Domain cannot be resolved via DNS (e.g. offline CI test environment).
         # Allow domain name to proceed to opener/socket handler.
@@ -622,7 +622,7 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                 strip_referer = True
 
             if strip_credentials or strip_referer:
-                headers_to_strip = {"authorization", "proxy-authorization", "cookie"} if strip_credentials else set()
+                headers_to_strip = {"authorization", "proxy-authorization", "cookie", "host"} if strip_credentials else set()
                 if strip_referer:
                     headers_to_strip.add("referer")
                 for hdr in list(new_req.headers.keys()):

@@ -1048,6 +1048,8 @@ def build_initial_baseline(regions: Optional[List[Any]] = None) -> SubsidyPayloa
         disbursed_budget_billion_krw=disbursed_budget_billion,
         category_totals=category_totals,
         alert_region_counts=alert_counts,
+        _total_budget_krw=total_budget_sum,
+        _disbursed_budget_krw=disbursed_budget_sum,
     )
 
     metadata = SubsidyMetadata(

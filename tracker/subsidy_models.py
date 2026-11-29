@@ -193,6 +193,19 @@ def _first_non_blank(data: Dict[str, Any], *keys: str, default: Any = None) -> A
     return default
 
 
+def _first_finite_numeric(data: Dict[str, Any], *keys: str) -> Any:
+    """Return the first value in `keys` that represents a finite number (rejecting bool, NaN, Inf, and non-numeric strings)."""
+    for k in keys:
+        val = data.get(k)
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, str) and not val.strip():
+            continue
+        if _to_finite_decimal(val) is not None:
+            return val
+    return None
+
+
 def _mapping_getitem(obj: Any, key: Any) -> Any:
     """Safely retrieve key value for Mapping protocol without exposing private methods."""
     if isinstance(key, str) and not key.startswith("_"):
@@ -413,13 +426,13 @@ class CategoryMetrics:
         app = max(0, _safe_int(_first_not_none(data, "applied_units", "applied", default=0)))
         deliv = max(0, _safe_int(_first_not_none(data, "delivered_units", "delivered", default=0)))
 
-        rem_raw = _first_non_blank(data, "remaining_units", "remaining")
+        rem_raw = _first_finite_numeric(data, "remaining_units", "remaining")
         if rem_raw is None:
             rem = max(0, ann - app)
         else:
             rem = max(0, _safe_int(rem_raw, 0))
 
-        rate_raw = _first_non_blank(data, "depletion_rate", "rate")
+        rate_raw = _first_finite_numeric(data, "depletion_rate", "rate")
         if rate_raw is not None:
             dep_rate = max(0.0, _safe_float(rate_raw, 0.0))
         elif ann > 0 and app > 0:
@@ -427,7 +440,7 @@ class CategoryMetrics:
         else:
             dep_rate = 0.0
 
-        deliv_rate_raw = _first_non_blank(data, "delivery_rate")
+        deliv_rate_raw = _first_finite_numeric(data, "delivery_rate")
         if deliv_rate_raw is not None:
             deliv_rate = max(0.0, _safe_float(deliv_rate_raw, 0.0))
         elif ann > 0 and deliv > 0:
@@ -526,13 +539,13 @@ class MunicipalityMetrics:
         app = max(0, _safe_int(_first_not_none(data, "applied_units", "applied", default=0)))
         deliv = max(0, _safe_int(_first_not_none(data, "delivered_units", "delivered", default=0)))
 
-        rem_raw = _first_non_blank(data, "remaining_units", "remaining")
+        rem_raw = _first_finite_numeric(data, "remaining_units", "remaining")
         if rem_raw is None:
             rem = max(0, ann - app)
         else:
             rem = max(0, _safe_int(rem_raw, 0))
 
-        rate_raw = _first_non_blank(data, "depletion_rate", "rate")
+        rate_raw = _first_finite_numeric(data, "depletion_rate", "rate")
         if rate_raw is not None:
             dep_rate = max(0.0, _safe_float(rate_raw, 0.0))
         elif ann > 0 and app > 0:
@@ -779,7 +792,7 @@ class RegionRecord:
                     munis.append(MunicipalityMetrics.from_dict(muni_data))
 
         code_val = str(data.get("code") or data.get("region_id") or data.get("id") or "")
-        rate_val = _first_non_blank(data, "overall_depletion_rate", "depletion_rate")
+        rate_val = _first_finite_numeric(data, "overall_depletion_rate", "depletion_rate")
         if rate_val is not None:
             overall_rate = max(0.0, _safe_float(rate_val, 0.0))
         elif cats:
@@ -1123,6 +1136,8 @@ class NationwideSummary:
     disbursed_budget_billion_krw: float
     category_totals: Dict[str, Any]
     alert_region_counts: Dict[str, int]
+    _total_budget_krw: Optional[int] = field(default=None, repr=False, compare=False)
+    _disbursed_budget_krw: Optional[int] = field(default=None, repr=False, compare=False)
 
     _ALIASES = {
         "announced": "total_announced_units",
@@ -1191,6 +1206,12 @@ class NationwideSummary:
     @property
     def disbursed_budget_krw(self) -> int:
         """Disbursed statutory budget in KRW (non-negative)."""
+        if (
+            self._disbursed_budget_krw is not None
+            and not isinstance(self._disbursed_budget_krw, bool)
+            and _to_finite_decimal(self._disbursed_budget_krw) is not None
+        ):
+            return max(0, _safe_int(self._disbursed_budget_krw, 0))
         f = _safe_float(self.disbursed_budget_billion_krw, 0.0)
         try:
             return max(0, int(round(f * 1_000_000_000)))
@@ -1200,6 +1221,12 @@ class NationwideSummary:
     @property
     def total_budget_krw(self) -> int:
         """Total statutory budget in KRW (non-negative)."""
+        if (
+            self._total_budget_krw is not None
+            and not isinstance(self._total_budget_krw, bool)
+            and _to_finite_decimal(self._total_budget_krw) is not None
+        ):
+            return max(0, _safe_int(self._total_budget_krw, 0))
         f = _safe_float(self.total_budget_billion_krw, 0.0)
         try:
             return max(0, int(round(f * 1_000_000_000)))
@@ -1232,13 +1259,13 @@ class NationwideSummary:
         total_app = max(0, _safe_int(_first_not_none(data, "total_applied_units", "applied", default=0)))
         total_del = max(0, _safe_int(_first_not_none(data, "total_delivered_units", "delivered", default=0)))
 
-        rem_raw = _first_non_blank(data, "total_remaining_units", "remaining")
+        rem_raw = _first_finite_numeric(data, "total_remaining_units", "remaining")
         if rem_raw is None:
             total_rem = max(0, total_ann - total_app)
         else:
             total_rem = max(0, _safe_int(rem_raw, 0))
 
-        rate_raw = _first_non_blank(data, "nationwide_depletion_rate", "depletion_rate")
+        rate_raw = _first_finite_numeric(data, "nationwide_depletion_rate", "depletion_rate")
         if rate_raw is not None:
             dep_rate = max(0.0, _safe_float(rate_raw, 0.0))
         elif total_ann > 0 and total_app > 0:
@@ -1246,19 +1273,29 @@ class NationwideSummary:
         else:
             dep_rate = 0.0
 
-        tb_billion_raw = _first_non_blank(data, "total_budget_billion_krw", "total_budget")
+        tb_krw_raw = _first_finite_numeric(data, "total_budget_krw")
+        exact_tb_krw = max(0, _safe_int(tb_krw_raw, 0)) if tb_krw_raw is not None else None
+        tb_billion_raw = _first_finite_numeric(data, "total_budget_billion_krw", "total_budget")
         if tb_billion_raw is not None:
             tb_billion = max(0.0, _safe_float(tb_billion_raw, 0.0))
-        elif data.get("total_budget_krw") is not None:
-            tb_billion = max(0.0, round(_safe_float(data.get("total_budget_krw"), 0.0) / 1_000_000_000, 1))
+        elif exact_tb_krw is not None:
+            try:
+                tb_billion = max(0.0, round(_safe_float(exact_tb_krw, 0.0) / 1_000_000_000, 1))
+            except (OverflowError, ValueError, TypeError):
+                tb_billion = 0.0
         else:
             tb_billion = 0.0
 
-        db_billion_raw = _first_non_blank(data, "disbursed_budget_billion_krw", "disbursed_budget")
+        db_krw_raw = _first_finite_numeric(data, "disbursed_budget_krw")
+        exact_db_krw = max(0, _safe_int(db_krw_raw, 0)) if db_krw_raw is not None else None
+        db_billion_raw = _first_finite_numeric(data, "disbursed_budget_billion_krw", "disbursed_budget")
         if db_billion_raw is not None:
             db_billion = max(0.0, _safe_float(db_billion_raw, 0.0))
-        elif data.get("disbursed_budget_krw") is not None:
-            db_billion = max(0.0, round(_safe_float(data.get("disbursed_budget_krw"), 0.0) / 1_000_000_000, 1))
+        elif exact_db_krw is not None:
+            try:
+                db_billion = max(0.0, round(_safe_float(exact_db_krw, 0.0) / 1_000_000_000, 1))
+            except (OverflowError, ValueError, TypeError):
+                db_billion = 0.0
         else:
             db_billion = 0.0
 
@@ -1272,6 +1309,8 @@ class NationwideSummary:
             disbursed_budget_billion_krw=db_billion,
             category_totals=cat_totals,
             alert_region_counts=alert_region_counts,
+            _total_budget_krw=exact_tb_krw,
+            _disbursed_budget_krw=exact_db_krw,
         )
 
 

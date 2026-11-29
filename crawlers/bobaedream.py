@@ -24,6 +24,7 @@ from crawlers.base_crawler import (
     _extract_attr_value,
     _extract_balanced_from_masked,
     _extract_meta_content,
+    _find_tag_end,
     _has_class_token,
     _has_unsafe_authority,
     _is_safe_client_url,
@@ -34,6 +35,7 @@ from crawlers.base_crawler import (
     _positive_float,
     _sanitize_referer,
     _slice_to_last_close_tag,
+    _strip_lone_surrogates,
     _unescape_url_entities,
 )
 from utils.http_client import SafeHttpClient, clean_html_text, encode_euc_kr_query, robust_decode
@@ -55,14 +57,6 @@ TARGET_BOARDS = {
     "cnews": "보배드림 자동차뉴스/토론",
     "best": "보배드림 베스트글",
 }
-
-
-RE_HTML_COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
-RE_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
-RE_COMMENT_OR_SCRIPT = re.compile(
-    r"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>",
-    re.DOTALL | re.IGNORECASE,
-)
 
 
 def _canonicalize_bobaedream_href(raw_href: str) -> Optional[str]:
@@ -161,7 +155,7 @@ def clean_title_text(raw_title: Optional[str]) -> str:
 
     # Collapse all whitespace and newlines into single spaces
     text = re.sub(r"\s+", " ", text).strip()
-    return text
+    return _strip_lone_surrogates(text)
 
 
 def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
@@ -755,7 +749,7 @@ class BobaeDreamCrawler(BaseCrawler):
                 m = token_re.search(masked, scan_pos)
                 if not m:
                     break
-                gt_idx = masked.find(">", m.end())
+                gt_idx = _find_tag_end(masked, m.end())
                 if gt_idx == -1:
                     break
                 tag_attrs = masked[m.end() : gt_idx]
@@ -1059,7 +1053,7 @@ class BobaeDreamCrawler(BaseCrawler):
                 find_all=False,
             )
             if body_extracted:
-                content = clean_html_text(body_extracted[0]).replace("\xa0", " ").strip()
+                content = _strip_lone_surrogates(clean_html_text(body_extracted[0]).replace("\xa0", " ").strip())
 
         if not content:
             print_area = _extract_balanced_from_masked(
@@ -1070,7 +1064,7 @@ class BobaeDreamCrawler(BaseCrawler):
                 find_all=False,
             )
             if print_area:
-                content = clean_html_text(print_area[0]).replace("\xa0", " ").strip()
+                content = _strip_lone_surrogates(clean_html_text(print_area[0]).replace("\xa0", " ").strip())
         if not content:
             content01 = _extract_balanced_from_masked(
                 html_content,
@@ -1080,7 +1074,7 @@ class BobaeDreamCrawler(BaseCrawler):
                 find_all=False,
             )
             if content01:
-                content = clean_html_text(content01[0]).replace("\xa0", " ").strip()
+                content = _strip_lone_surrogates(clean_html_text(content01[0]).replace("\xa0", " ").strip())
 
         # 5. Comments (Static + Dynamic AJAX)
         comments: List[str] = []
@@ -1099,13 +1093,13 @@ class BobaeDreamCrawler(BaseCrawler):
 
         return {
             "platform": "bobaedream",
-            "post_id": str(post_id) if post_id is not None else "",
-            "url": post_url or "",
-            "title": title,
+            "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
+            "url": _strip_lone_surrogates(post_url or ""),
+            "title": _strip_lone_surrogates(title),
             "content": content,
-            "comments": comments,
+            "comments": [_strip_lone_surrogates(c) if isinstance(c, str) else c for c in comments],
             "created_at": created_at_iso,
-            "author": author,
+            "author": _strip_lone_surrogates(author),
             "board_code": board_code,
         }
 

@@ -141,6 +141,23 @@ function resolveCategoryKey(input: string, categories: DefectCategoryMetadata[] 
   return null;
 }
 
+/**
+ * Returns WCAG 1.4.11 (>= 3:1) compliant progressbar fill classes over bg-slate-200 track.
+ */
+function getHighContrastDsiBarBgClass(dsi: number): string {
+  const { level } = getDsiSeverityLevel(dsi);
+  switch (level) {
+    case 'CRITICAL':
+      return 'bg-rose-600';
+    case 'HIGH':
+      return 'bg-orange-700';
+    case 'MODERATE':
+      return 'bg-amber-700';
+    default:
+      return 'bg-emerald-700';
+  }
+}
+
 interface IndexedModelItem extends EnrichedModelItem {
   _searchIndex: string;
   _spacelessIndex: string;
@@ -2286,7 +2303,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         className="w-full bg-slate-200 border border-slate-300 rounded-full h-3 overflow-hidden"
                       >
                         <div
-                          className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getDsiSeverityLevel(safeDsiA).barBgClass}`}
+                          className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsiA)}`}
                           style={{ width: `${Math.min(100, Math.max(10, safeDsiA))}%` }}
                         />
                       </div>
@@ -2375,7 +2392,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         className="w-full bg-slate-200 border border-slate-300 rounded-full h-3 overflow-hidden"
                       >
                         <div
-                          className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getDsiSeverityLevel(safeDsiB).barBgClass}`}
+                          className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsiB)}`}
                           style={{ width: `${Math.min(100, Math.max(10, safeDsiB))}%` }}
                         />
                       </div>
@@ -2612,27 +2629,30 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <label htmlFor="reliability-sort-select" className="sr-only">차종 정렬 기준</label>
-            <select
-              id="reliability-sort-select"
-              value={sortBy}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (isReliabilitySortOption(val)) {
-                  setSortBy(val);
-                }
-              }}
-              aria-label="차종 정렬 기준 선택"
-              className="sr-only focus:not-sr-only focus:px-3 focus:py-2 focus:min-h-[44px] focus:bg-white focus:text-slate-900 focus:border focus:border-blue-600 focus:rounded-xl focus:text-xs focus:font-bold"
-            >
-              {RELIABILITY_SORT_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>{opt.label}</option>
-              ))}
-            </select>
+            <div className="hidden" aria-hidden="true">
+              <label htmlFor="reliability-sort-select">차종 정렬 기준</label>
+              <select
+                id="reliability-sort-select"
+                tabIndex={-1}
+                className="min-h-[44px]"
+                value={sortBy}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isReliabilitySortOption(val)) {
+                    setSortBy(val);
+                  }
+                }}
+                aria-label="차종 정렬 기준 선택"
+              >
+                {RELIABILITY_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
             <div
               role="group"
               aria-label="차종 목록 정렬 기준"
-              className="inline-flex bg-slate-100 p-1 rounded-xl"
+              className="inline-flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl"
             >
               {RELIABILITY_SORT_OPTIONS.map((opt) => {
                 const isSortActive = sortBy === opt.id;
@@ -3024,7 +3044,7 @@ const ModelCardItem = React.memo(function ModelCardItem({ model }: ModelCardItem
             className="w-full bg-slate-200 border border-slate-300 rounded-full h-2.5 overflow-hidden"
           >
             <div
-              className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${dsiInfo.barBgClass}`}
+              className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsi)}`}
               style={{ width: `${Math.min(100, Math.max(10, safeDsi))}%` }}
             />
           </div>

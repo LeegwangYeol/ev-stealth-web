@@ -20,6 +20,7 @@ import re
 import socket
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -840,6 +841,25 @@ def predict_exhaustion_days(
             or isinstance(daily_velocity, bool)
         ):
             return None
+        d_rem = _to_finite_decimal(remaining_units)
+        d_vel = _to_finite_decimal(daily_velocity)
+        if d_rem is not None and d_vel is not None:
+            if d_rem <= 0:
+                return 0
+            if d_vel <= 0:
+                return None
+            if abs(d_rem.adjusted()) <= 1000 and abs(d_vel.adjusted()) <= 1000:
+                days = math.ceil(Fraction(d_rem) / Fraction(d_vel))
+            else:
+                needed_prec = max(28, min(1000, max(abs(d_rem.adjusted()), abs(d_vel.adjusted())) + 20))
+                with localcontext() as ctx:
+                    ctx.prec = needed_prec
+                    ctx.Emax = max(ctx.Emax, 999999)
+                    ctx.Emin = min(ctx.Emin, -999999)
+                    days_dec = (d_rem / d_vel).to_integral_value(rounding=ROUND_CEILING)
+                days = max(1, int(days_dec))
+            return max(0, days)
+
         f_rem = float(_clean_num(remaining_units))
         f_vel = float(_clean_num(daily_velocity))
         if math.isnan(f_rem) or math.isnan(f_vel) or math.isinf(f_rem) or math.isinf(f_vel):
@@ -848,33 +868,7 @@ def predict_exhaustion_days(
             return 0
         if f_vel <= 0.0:
             return None
-        try:
-            if isinstance(remaining_units, Decimal):
-                dec_rem = remaining_units
-            elif isinstance(remaining_units, (int, str)):
-                dec_rem = Decimal(str(_clean_num(remaining_units)))
-            else:
-                dec_rem = Decimal(str(f_rem))
-
-            if isinstance(daily_velocity, Decimal):
-                dec_vel = daily_velocity
-            elif isinstance(daily_velocity, (int, str)):
-                dec_vel = Decimal(str(_clean_num(daily_velocity)))
-            else:
-                dec_vel = Decimal(str(f_vel))
-
-            if (
-                dec_rem.is_finite()
-                and dec_vel.is_finite()
-                and abs(dec_rem.adjusted()) <= 1000
-                and abs(dec_vel.adjusted()) <= 1000
-            ):
-                days = math.ceil(Fraction(dec_rem) / Fraction(dec_vel))
-            else:
-                days_dec = (dec_rem / dec_vel).to_integral_value(rounding=ROUND_CEILING)
-                days = int(days_dec)
-        except (DecimalException, ZeroDivisionError, OverflowError, ValueError):
-            days = int(math.ceil(f_rem / f_vel))
+        days = int(math.ceil(f_rem / f_vel))
         return max(0, days)
     except (DecimalException, TypeError, ValueError, ZeroDivisionError, OverflowError):
         return None
@@ -1102,6 +1096,7 @@ class SubsidyTracker:
         quarantine_corrupted: bool = False,
         report_generator: Optional[ReportGenerator] = None,
         allow_private_ips: bool = False,
+        cache_max_age_seconds: Optional[float] = None,
     ) -> None:
         self.endpoint_url = endpoint_url
         try:
@@ -1117,6 +1112,14 @@ class SubsidyTracker:
         self.quarantine_corrupted = quarantine_corrupted
         self.report_generator = report_generator or ReportGenerator()
         self.allow_private_ips = bool(allow_private_ips)
+        self.cache_max_age_seconds: Optional[float] = None
+        if cache_max_age_seconds is not None and not isinstance(cache_max_age_seconds, bool):
+            try:
+                ttl = float(cache_max_age_seconds)
+                if not math.isnan(ttl) and not math.isinf(ttl) and ttl >= 0.0:
+                    self.cache_max_age_seconds = ttl
+            except (ValueError, TypeError, OverflowError):
+                pass
 
     def evaluate_status(self, depletion_rate: float) -> AlertSeverity:
         """Evaluate 5-tier alert severity from depletion percentage."""
@@ -1400,6 +1403,8 @@ class SubsidyTracker:
             disbursed_budget_billion_krw=disbursed_budget_billion,
             category_totals=cat_totals,
             alert_region_counts=alert_counts,
+            _total_budget_krw=total_budget_krw,
+            _disbursed_budget_krw=disbursed_budget_krw,
         )
 
     def fetch_live_updates(
@@ -1574,20 +1579,42 @@ class SubsidyTracker:
 
     @staticmethod
     def _validate_regions_schema(raw_regions: Any, label: str = "cache") -> None:
-        """Validate region list length (>= 17) and non-corrupt dict category structures."""
+        """Validate region list (>= 17 distinct identifiers), category structures, and numeric metrics."""
         if not isinstance(raw_regions, list) or len(raw_regions) < 17:
             raise ValueError(
                 f"Invalid {label} schema: expected >= 17 regions, found {len(raw_regions) if isinstance(raw_regions, list) else 0}"
             )
+        numeric_fields = (
+            "announced_units",
+            "applied_units",
+            "delivered_units",
+            "total_budget_krw",
+            "remaining_budget_krw",
+        )
+        seen_region_ids: Set[str] = set()
         for idx, raw_r in enumerate(raw_regions):
             if isinstance(raw_r, RegionRecord):
                 raw_cats = raw_r.categories
+                raw_id = raw_r.region_id or raw_r.iso_code or raw_r.code or raw_r.name_ko
             elif isinstance(raw_r, dict):
                 raw_cats = raw_r.get("categories")
+                raw_id = None
+                for id_key in ("region_id", "iso_code", "code", "name_ko"):
+                    cand_id = raw_r.get(id_key)
+                    if cand_id is not None and not isinstance(cand_id, bool) and str(cand_id).strip():
+                        raw_id = cand_id
+                        break
             else:
                 raise ValueError(
                     f"Corrupted region record at index {idx}: expected dict, got {type(raw_r).__name__}"
                 )
+            if raw_id is None or isinstance(raw_id, bool) or not str(raw_id).strip():
+                raise ValueError(
+                    f"Corrupted region record at index {idx}: missing non-empty region identifier"
+                )
+            norm_id = unicodedata.normalize("NFC", str(raw_id).strip()).casefold()
+            seen_region_ids.add(norm_id)
+
             if raw_cats is None or not isinstance(raw_cats, dict):
                 raise ValueError(
                     f"Corrupted region record at index {idx}: missing categories dictionary"
@@ -1597,12 +1624,30 @@ class SubsidyTracker:
                     raise ValueError(
                         f"Corrupted category '{cat_name}' at region index {idx}: expected dict, got {type(cat_val).__name__}"
                     )
+                for field_name in numeric_fields:
+                    if isinstance(cat_val, dict):
+                        if field_name not in cat_val or cat_val[field_name] is None:
+                            continue
+                        field_val = cat_val[field_name]
+                    else:
+                        field_val = getattr(cat_val, field_name, None)
+                        if field_val is None:
+                            continue
+                    if isinstance(field_val, bool) or _to_finite_decimal(field_val) is None:
+                        raise ValueError(
+                            f"Corrupted metric '{field_name}' in category '{cat_name}' at region index {idx}: {field_val!r}"
+                        )
+        if len(seen_region_ids) < 17:
+            raise ValueError(
+                f"Invalid {label} schema: expected >= 17 distinct region identifiers, found {len(seen_region_ids)}"
+            )
 
     def load_cached_payload(
         self,
         cache_path: Optional[Union[str, Path]] = None,
         validate: bool = False,
         quarantine: Optional[bool] = None,
+        max_age_seconds: Optional[float] = None,
     ) -> Optional[SubsidyPayload]:
         """Load and validate cached SubsidyPayload snapshot with corrupted file resilience.
 
@@ -1661,10 +1706,41 @@ class SubsidyTracker:
                     raw_regions = cached_dict.get("regional_subsidies")
                 self._validate_regions_schema(raw_regions, label="cache")
 
+                raw_meta = cached_dict.get("metadata")
+                if raw_meta is not None and not isinstance(raw_meta, dict):
+                    raise ValueError(
+                        f"Invalid cache metadata: expected dict, got {type(raw_meta).__name__}"
+                    )
+                if isinstance(raw_meta, dict) and "policy_year" in raw_meta:
+                    raw_py = raw_meta["policy_year"]
+                    if isinstance(raw_py, bool) or _safe_int_metric(raw_py, -1) != 2026:
+                        raise ValueError(
+                            f"Invalid cache policy_year: expected 2026, got {raw_py!r}"
+                        )
+
             payload = SubsidyPayload.from_dict(cached_dict)
 
             if validate:
                 self._validate_regions_schema(payload.regions, label="cache")
+                if payload.metadata.policy_year != 2026:
+                    raise ValueError(
+                        f"Invalid cache policy_year: expected 2026, got {payload.metadata.policy_year!r}"
+                    )
+                effective_ttl = self.cache_max_age_seconds if max_age_seconds is None else max_age_seconds
+                if effective_ttl is not None and not isinstance(effective_ttl, bool):
+                    ttl_val = float(effective_ttl)
+                    if not math.isnan(ttl_val) and not math.isinf(ttl_val) and ttl_val >= 0.0:
+                        gen_str = str(getattr(payload.metadata, "generated_at", "") or "").strip()
+                        if not gen_str:
+                            raise ValueError("Cached payload missing metadata.generated_at for TTL check")
+                        parsed_gen = datetime.fromisoformat(gen_str.replace("Z", "+00:00"))
+                        if parsed_gen.tzinfo is None:
+                            parsed_gen = parsed_gen.replace(tzinfo=timezone.utc)
+                        age_sec = (datetime.now(timezone.utc) - parsed_gen).total_seconds()
+                        if age_sec > ttl_val:
+                            raise ValueError(
+                                f"Cached payload is stale (age={age_sec:.1f}s > ttl={ttl_val:.1f}s)"
+                            )
 
             return payload
         except Exception as e:
@@ -1765,6 +1841,24 @@ class SubsidyTracker:
                 logger.warning("Cache fallback path inspection error: %s", err)
                 payload = None
 
+        used_cached_payload = payload is not None
+        if used_cached_payload:
+            try:
+                self._validate_regions_schema(payload.regions, label="cache")
+                if getattr(payload.metadata, "policy_year", 2026) != 2026:
+                    raise ValueError(
+                        f"Invalid cache policy_year: expected 2026, got {getattr(payload.metadata, 'policy_year', None)!r}"
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Cached fallback payload failed validation: %s. Falling back to baseline.",
+                    e,
+                )
+                if should_quarantine and self.cache_fallback_path:
+                    self.quarantine_corrupted_cache(self.cache_fallback_path)
+                payload = None
+                used_cached_payload = False
+
         if payload is None:
             logger.info("Generating authoritative 2026 baseline dataset.")
             payload = build_initial_baseline()
@@ -1775,7 +1869,8 @@ class SubsidyTracker:
                 payload.regions[idx] = self.update_region_metrics(r)
             payload.nationwide_summary = self.compute_nationwide_summary(payload.regions)
             self._normalize_payload_collections(payload)
-            payload.metadata.generated_at = datetime.now(timezone.utc).isoformat()
+            if not used_cached_payload or not str(getattr(payload.metadata, "generated_at", "") or "").strip():
+                payload.metadata.generated_at = datetime.now(timezone.utc).isoformat()
         except Exception as e:
             logger.warning("Structural anomaly updating region metrics: %s. Guaranteeing safe baseline fallback.", e)
             if should_quarantine and self.cache_fallback_path:
@@ -2015,9 +2110,32 @@ class SubsidyTracker:
             }
         cats = region.get("categories") if isinstance(region, dict) else getattr(region, "categories", {})
         cat = cats.get(category_name) if isinstance(cats, dict) else None
-        rem = max(0, _safe_int_metric(_metric_val(cat, "remaining_units", 0), 0))
+        if cat is None:
+            return {
+                "category": category_name,
+                "remaining_units": 0,
+                "applied_units": 0,
+                "daily_velocity": 0.0,
+                "days_to_exhaustion": None,
+                "predicted_exhaustion_date": None,
+                "status": "DEPLETED",
+            }
         app = max(0, _safe_int_metric(_metric_val(cat, "applied_units", 0), 0))
-        st = str(_metric_val(cat, "status", "HEALTHY") or "HEALTHY").split(".")[-1].strip().upper() or "HEALTHY"
+        ann = max(0, _safe_int_metric(_metric_val(cat, "announced_units", 0), 0))
+        rem_raw = _metric_val(cat, "remaining_units", None)
+        if rem_raw is None or (isinstance(rem_raw, str) and not rem_raw.strip()) or _to_finite_decimal(rem_raw) is None:
+            rem = calculate_remaining_units(app, ann)
+        else:
+            rem = max(0, _safe_int_metric(rem_raw, 0))
+        raw_st = _metric_val(cat, "status", None)
+        if raw_st is not None and str(raw_st).strip():
+            st = str(getattr(raw_st, "value", raw_st)).split(".")[-1].strip().upper() or "HEALTHY"
+        else:
+            st = (
+                self.evaluate_status(calculate_depletion_rate(app, ann)).value
+                if ann > 0
+                else ("DEPLETED" if rem == 0 else "HEALTHY")
+            )
 
         velocity = calculate_depletion_velocity(0, app, reference_days)
         days = predict_exhaustion_days(rem, velocity)

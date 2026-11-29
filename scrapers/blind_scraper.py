@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -25,10 +26,13 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _find_tag_end,
+    _strip_lone_surrogates,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
     determine_complaint_severity,
+    extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
     extract_meta_content,
@@ -55,7 +59,7 @@ def _is_deleted_next_post(obj: Dict[str, Any]) -> bool:
         val = obj.get(key)
         if isinstance(val, bool) and val:
             return True
-        if isinstance(val, (int, float)) and val != 0:
+        if isinstance(val, (int, float)) and math.isfinite(val) and val != 0:
             return True
         if isinstance(val, str) and val.strip().lower() in ("1", "y", "yes", "true"):
             return True
@@ -181,7 +185,7 @@ class BlindScraper:
         """
         self.ensure_warm_up()
         results = []
-        encoded_topic = urllib.parse.quote(str(topic_name or "자동차"), safe="")
+        encoded_topic = urllib.parse.quote(_strip_lone_surrogates(str(topic_name or "자동차")), safe="")
         topic_url = f"{BLIND_KR_URL}/topics/{encoded_topic}"
 
         logger.info(f"Fetching Blind topic feed: {topic_url}")
@@ -213,7 +217,7 @@ class BlindScraper:
         open_re = re.compile(r"<!--|<script(?=[\s>/])", re.IGNORECASE)
         close_script_re = re.compile(r"</script\s*>", re.IGNORECASE)
         id_re = re.compile(
-            r'(?<![\w-])id\s*=\s*(?:"__NEXT_DATA__"|\'__NEXT_DATA__\'|__NEXT_DATA__(?=[\s>]))',
+            r'(?<![\w-])id\s*=\s*(?:"__NEXT_DATA__"|\'__NEXT_DATA__\'|__NEXT_DATA__(?=[\s>/]|$))',
             re.IGNORECASE,
         )
         pos = 0
@@ -232,7 +236,7 @@ class BlindScraper:
                     continue
                 pos = end_c + 3
                 continue
-            gt_idx = html_content.find(">", m.end())
+            gt_idx = _find_tag_end(html_content, m.end())
             if gt_idx == -1:
                 break
             attrs = html_content[m.end() : gt_idx]
@@ -321,7 +325,7 @@ class BlindScraper:
         # Fallback to DOM regex extraction on comment/script-stripped HTML
         # Pattern: <a ... href="/kr/post/..." or "https://www.teamblind.com/kr/post/..." ...>
         body_html_region = strip_non_body_html(html_content)
-        pattern = r'<a\b[^>]*\bhref=["\']((?:https?://(?:www\.)?teamblind\.com)?/kr/post/[^"\']+)["\'][^>]*>(.*?)</a>'
+        pattern = r'<a\b[^>]*\bhref=["\']((?:https?://(?:www\.)?teamblind\.com)?/kr/post/[^"\']+)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
         matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
         seen_urls = set()
 
@@ -452,7 +456,7 @@ class BlindScraper:
         body_html_region = strip_non_body_html(html_content)
         title = ""
         title_match = re.search(
-            r'<h1\b[^>]*\bclass=["\'][^"\']*\barticle-title\b[^"\']*["\'][^>]*>(.*?)</h1>',
+            r'<h1\b[^>]*\bclass=["\'][^"\']*\barticle-title\b[^"\']*["\'][^>]*>((?:(?!</?h1\b).)*?)</h1>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
@@ -463,7 +467,7 @@ class BlindScraper:
 
         company = "블라인드 인증유저"
         company_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bcompany\b[^"\']*["\'][^>]*>(.*?)</span>',
+            r'<span\b[^>]*\bclass=["\'][^"\']*\bcompany\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
@@ -475,7 +479,7 @@ class BlindScraper:
             )
             if author_info_html:
                 company_match = re.search(
-                    r'<span\b[^>]*>(.*?)</span>',
+                    r'<span\b[^>]*>((?:(?!</?span\b).)*?)</span>',
                     author_info_html,
                     re.DOTALL | re.IGNORECASE,
                 )
@@ -485,6 +489,7 @@ class BlindScraper:
                 company = comp_clean
 
         body = ""
+        has_dom_body = False
         for open_pat in (
             r'<div\b[^>]*\bclass=["\'][^"\']*\barticle-content\b[^"\']*["\'][^>]*>',
             r'<div\b[^>]*\bclass=["\'][^"\']*\bpost-desc\b[^"\']*["\'][^>]*>',
@@ -493,35 +498,25 @@ class BlindScraper:
             if inner_html:
                 body = clean_html_text(inner_html)
                 if body:
+                    has_dom_body = True
                     break
         if not body:
             body = extract_meta_content(html_content, "og:description")
 
         comments = []
-        comment_matches = []
-        comment_item_re = re.compile(
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bcomment-item\b[^"\']*["\'][^>]*>',
+        comment_cls_re = re.compile(
+            r'(?<![\w-])class\s*=\s*(?:"[^"]*\bcomment-item\b[^"]*"|\'[^\']*\bcomment-item\b[^\']*\'|[^\s>]*\bcomment-item\b[^\s>]*)',
             re.IGNORECASE,
         )
-        search_pos = 0
-        while True:
-            cm = comment_item_re.search(body_html_region, search_pos)
-            if not cm:
-                break
-            c_inner = extract_balanced_tag_content(
-                body_html_region,
-                comment_item_re,
-                tag_name="div",
-                start_pos=cm.start(),
-            )
-            if c_inner:
-                comment_matches.append(c_inner)
-                search_pos = cm.end() + len(c_inner)
-            else:
-                search_pos = cm.end()
+        comment_matches = extract_all_balanced_tag_contents(
+            body_html_region,
+            "div",
+            lambda attrs: bool(comment_cls_re.search(attrs)),
+            close_unclosed_at_next=True,
+        )
         if not comment_matches:
             comment_matches = re.findall(
-                r'<p\b[^>]*\bclass=["\'][^"\']*\bcomment-text\b[^"\']*["\'][^>]*>(.*?)</p>',
+                r'<p\b[^>]*\bclass=["\'][^"\']*\bcomment-text\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -531,7 +526,10 @@ class BlindScraper:
             if cleaned_c and len(cleaned_c) > 5:
                 comments.append(cleaned_c)
 
-        if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body.strip()) > 50 or comments)):
+        if is_deleted_or_blocked_post_html(
+            html_content,
+            has_body_or_comments=bool((has_dom_body and len(body.strip()) > 50) or comments),
+        ):
             return {}
         if not str(title or "").strip() and not str(body or "").strip() and not comments:
             return {}
@@ -609,18 +607,18 @@ class BlindScraper:
             if not isinstance(comment, str):
                 continue
             comment_clean = comment.strip()
-            c_veh, c_cat = self.classify_text(comment_clean)
-            if c_cat and len(comment_clean) >= 15:
-                # Extract commenter company if prefixed e.g. [LG에너지솔루션]
-                c_comp_match = re.match(r"^\[([^\]]+)\]\s*(.*)", comment_clean, re.DOTALL)
-                if c_comp_match:
-                    c_badge = c_comp_match.group(1).strip() or "블라인드 직장인"
-                    c_text = c_comp_match.group(2).strip()
-                else:
-                    c_badge = "블라인드 직장인"
-                    c_text = comment_clean
-                if len(c_text) < 5:
-                    continue
+            # Extract commenter company badge first e.g. [LG에너지솔루션]
+            c_comp_match = re.match(r"^\[([^\]]+)\]\s*(.*)", comment_clean, re.DOTALL)
+            if c_comp_match:
+                c_badge = c_comp_match.group(1).strip() or "블라인드 직장인"
+                c_text = c_comp_match.group(2).strip()
+            else:
+                c_badge = "블라인드 직장인"
+                c_text = comment_clean
+            if len(c_text) < 15:
+                continue
+            c_veh, c_cat = self.classify_text(c_text)
+            if c_cat:
 
                 c_slang = extract_slang_terms(c_text, self.slang_dict)
                 rec_id = f"BLIND_{c_cat.upper()[:4]}_{int(hashlib.sha256((url + str(idx)).encode('utf-8', errors='replace')).hexdigest(), 16) % 100000:05d}"

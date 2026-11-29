@@ -992,7 +992,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               <span className="text-xs text-slate-300 font-medium">국내 출시(KDM) 대상 차량</span>
               <div className="text-xl sm:text-2xl font-black text-amber-400 mt-0.5">
                 {Number.isFinite(metadata?.total_affected_vehicles_kdm)
-                  ? (metadata.total_affected_vehicles_kdm === 0 ? 0 : metadata.total_affected_vehicles_kdm).toLocaleString()
+                  ? (metadata.total_affected_vehicles_kdm === 0 ? 0 : metadata.total_affected_vehicles_kdm).toLocaleString('ko-KR')
                   : '0'}
                 <span className="text-xs font-normal text-slate-300 ml-1">대</span>
               </div>
@@ -1384,8 +1384,6 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           >
             {!checkResult.valid ? (
               <div
-                role="alert"
-                aria-live="assertive"
                 className="rounded-2xl p-6 sm:p-8 shadow-2xl border border-red-700 bg-gradient-to-br from-red-950 via-red-900 to-slate-950 text-white space-y-4"
               >
                 <div className="flex items-start gap-4">
@@ -1441,8 +1439,6 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               <>
                 {/* Overall Risk Banner */}
                 <div
-                  role="status"
-                  aria-live="polite"
                   className={`rounded-2xl p-6 shadow-2xl border ${
                     checkResult.overallRiskGrade === 'CRITICAL'
                       ? 'bg-gradient-to-br from-red-950 via-red-900 to-slate-950 border-red-700 text-white'
@@ -1604,11 +1600,6 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
                 {/* Matched Recall Campaign Cards */}
                 <div className="space-y-4">
-                  <div aria-live="polite" aria-atomic="true" className="sr-only">
-                    {checkResult.recalls.length === 0
-                      ? '해당 차종 조건에 일치하는 활성 리콜이 없습니다.'
-                      : `해당 차종 대상 정부 공시 리콜 총 ${checkResult.recalls.length}건이 조회되었습니다.`}
-                  </div>
                   <h3 className="text-lg font-bold text-white flex items-center gap-2">
                     <span>해당 차종 대상 정부 공시 리콜 세부 내역 ({checkResult.recalls.length}건)</span>
                   </h3>
@@ -2287,7 +2278,7 @@ export const RecallCard = React.memo(function RecallCard({
           <span className="ml-3 font-semibold text-slate-200">대상 대수: </span>
           <span className="text-amber-300 font-semibold">
             {Number.isFinite(campaign?.affected_kdm_units)
-              ? (campaign.affected_kdm_units === 0 ? 0 : campaign.affected_kdm_units).toLocaleString()
+              ? (campaign.affected_kdm_units === 0 ? 0 : campaign.affected_kdm_units).toLocaleString('ko-KR')
               : '0'}대
           </span>
         </div>
@@ -2507,7 +2498,7 @@ export const RecallTableView = React.memo(function RecallTableView({
                   </td>
                   <td className="p-3.5 text-right font-mono text-amber-300 font-bold whitespace-nowrap">
                     {Number.isFinite(campaign.affected_kdm_units)
-                      ? `${(campaign.affected_kdm_units === 0 ? 0 : campaign.affected_kdm_units).toLocaleString()}대`
+                      ? `${(campaign.affected_kdm_units === 0 ? 0 : campaign.affected_kdm_units).toLocaleString('ko-KR')}대`
                       : '0대'}
                   </td>
                   <td className="p-3.5 text-center whitespace-nowrap">

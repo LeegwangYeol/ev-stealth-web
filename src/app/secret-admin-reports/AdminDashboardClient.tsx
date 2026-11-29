@@ -1058,7 +1058,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         <div className="absolute top-0 right-0 -mt-4 -mr-4 w-40 h-40 bg-rose-600/10 rounded-full blur-3xl pointer-events-none" />
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                 <svg className="w-3 h-3" width="12" height="12" focusable="false" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
                   <path
@@ -1272,7 +1272,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
             aria-valuemax={100}
             aria-label="평균 부정 감성 지수"
             aria-valuetext={`${Math.round(safeScore * 100)}%`}
-            className="mt-2 w-full bg-slate-50 rounded-full h-2 overflow-hidden border border-slate-300"
+            className="mt-2 w-full bg-slate-50 rounded-full h-2 overflow-hidden border border-slate-500"
           >
             <div
               className="bg-amber-700 h-2 rounded-full transition-all duration-500 motion-reduce:transition-none"
@@ -1344,7 +1344,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               aria-describedby="admin-defect-search-hint"
               aria-label="전기차 결함 제보 및 은어 검색"
               placeholder="제목, 요약, 실차주 원문 코멘트, 차종, 은어(#ICCU폭탄 등) 실시간 검색..."
-              className="w-full pl-10 pr-11 py-2.5 min-h-[44px] text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus:bg-white transition placeholder-slate-600 [&::-webkit-search-cancel-button]:appearance-none"
+              className="w-full pl-10 pr-11 py-2.5 min-h-[44px] text-sm text-slate-900 bg-slate-50 border border-slate-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus:bg-white transition placeholder-slate-600 [&::-webkit-search-cancel-button]:appearance-none"
             />
             <span id="admin-defect-search-hint" className="sr-only">
               검색어를 입력하면 실시간으로 목록이 필터링됩니다. ESC 키를 누르면 입력한 검색어가 초기화됩니다.
@@ -1464,7 +1464,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                     setPageSize(Math.floor(next));
                   }
                 }}
-                className="min-h-[44px] px-2 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-200 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+                className="min-h-[44px] px-2 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
                 aria-label="페이지당 표시 제보 개수 선택"
               >
                 <option value={10}>10개씩</option>
@@ -1558,7 +1558,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 value={selectedBrand}
                 onChange={(e) => setSelectedBrand(e.target.value)}
                 aria-label="차량 브랜드 필터 선택"
-                className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-200 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+                className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               >
                 <option value="ALL">전체 브랜드 ({reports.length}건)</option>
                 {availableBrands.map((brand) => (
@@ -1579,7 +1579,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 value={selectedDateRange}
                 onChange={(e) => setSelectedDateRange(e.target.value)}
                 aria-label="수집 일자 필터 선택"
-                className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-200 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+                className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               >
                 <option value="ALL">전체 기간 ({reports.length}건)</option>
                 <option value="RECENT_7D">최근 7일 ({dateCounts['RECENT_7D'] || 0}건)</option>
@@ -1650,117 +1650,114 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
             : `전체 수집된 결함 제보: 총 ${filteredReports.length}건`}
         </div>
 
-        {/* Screen Reader Accessible Summary Table for Defect Reports (always present for screen readers) */}
-        <div className={viewMode === 'table' && filteredReports.length > 0 ? 'overflow-x-auto table-scroll-container rounded-2xl border border-slate-200 bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : 'sr-only focus-within:not-sr-only focus-within:overflow-x-auto focus-within:bg-white focus-within:p-2 focus-within:rounded-2xl focus-within:border focus-within:border-slate-200'} tabIndex={viewMode === 'table' && filteredReports.length > 0 ? 0 : undefined} role={viewMode === 'table' && filteredReports.length > 0 ? 'region' : undefined} aria-label={viewMode === 'table' && filteredReports.length > 0 ? '결함 제보 요약 데이터 테이블' : undefined}>
+        {/* Summary Table for Defect Reports (only mounted in table view when results exist) */}
+        <div className={viewMode === 'table' && filteredReports.length > 0 ? 'overflow-x-auto table-scroll-container rounded-2xl border border-slate-200 bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : 'sr-only'} tabIndex={viewMode === 'table' && filteredReports.length > 0 ? 0 : undefined} role={viewMode === 'table' && filteredReports.length > 0 ? 'region' : undefined} aria-label={viewMode === 'table' && filteredReports.length > 0 ? '결함 제보 요약 데이터 테이블' : undefined}>
           {viewMode === 'table' && filteredReports.length > 0 && (
-            <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 전체 제보 내역 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
-          )}
-          <table aria-label="수집된 전기차 결함 제보 데이터 요약 표" className="w-full min-w-[760px] text-left text-xs text-slate-800 border-collapse">
-            <caption>
-              <span className="block px-4 py-2.5 text-left text-xs font-semibold text-slate-700 bg-slate-50 border-b border-slate-200">
-                {filteredReports.length === 0
-                  ? `카테고리: ${CATEGORY_TABS.find((c) => c.code === selectedCategory)?.label || '전체'}, 수집된 결함 제보 없음 (총 0건)`
-                  : `카테고리: ${CATEGORY_TABS.find((c) => c.code === selectedCategory)?.label || '전체'}, 총 ${filteredReports.length}건 중 ${validCurrentPage}페이지 (${(validCurrentPage - 1) * pageSize + 1} - ${Math.min(validCurrentPage * pageSize, filteredReports.length)}건)`}
-              </span>
-            </caption>
-            <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-200">
-              <tr>
-                <th scope="col" className="px-3 py-3">번호</th>
-                <th scope="col" className="px-3 py-3">날짜</th>
-                <th scope="col" className="px-3 py-3">차종</th>
-                <th scope="col" className="px-3 py-3">분류</th>
-                <th scope="col" className="px-3 py-3">심각도</th>
-                <th scope="col" className="px-3 py-3">출처</th>
-                <th scope="col" className="px-3 py-3">제목</th>
-                <th scope="col" className="px-3 py-3">분석 요약</th>
-                <th scope="col" className="px-3 py-3">부정 감성</th>
-                {viewMode === 'table' && <th scope="col" className="px-3 py-3 text-right">관리</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {paginatedReports.length === 0 ? (
-                <tr>
-                  <td colSpan={viewMode === 'table' ? 10 : 9} className="text-center py-8 text-slate-700 text-sm">
-                    일치하는 결함 제보 데이터가 없습니다.
-                  </td>
-                </tr>
-              ) : (
-                paginatedReports.map((report, idx) => {
-                  const safeUrl = report.url || '#';
-                  const isExt = isExternalUrl(safeUrl);
-                  const overallIdx = (validCurrentPage - 1) * pageSize + idx + 1;
-                  return (
-                    <tr key={`report-row-${report._uid}`} className="hover:bg-slate-50 transition border-b border-slate-100">
-                      <th scope="row" className="px-3 py-3 font-semibold text-slate-900 whitespace-nowrap">
-                        제보 #{overallIdx}
-                      </th>
-                      <td className="px-3 py-3 text-slate-800 whitespace-nowrap font-mono text-xs">{report.date}</td>
-                      <td className="px-3 py-3 text-slate-900 font-semibold whitespace-nowrap">{report.vehicle_model}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span role="status" aria-label={`결함 분류: ${report.defect_category_ko}`} className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold border ${getCategoryBadgeClass(report.defect_category)}`}>
-                          {report.defect_category_ko}
-                        </span>
+            <>
+              <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 전체 제보 내역 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+              <table aria-label="수집된 전기차 결함 제보 데이터 요약 표" className="w-full min-w-[760px] text-left text-xs text-slate-800 border-collapse">
+                <caption>
+                  <span className="block px-4 py-2.5 text-left text-xs font-semibold text-slate-700 bg-slate-50 border-b border-slate-200">
+                    {`카테고리: ${CATEGORY_TABS.find((c) => c.code === selectedCategory)?.label || '전체'}, 총 ${filteredReports.length}건 중 ${validCurrentPage}페이지 (${(validCurrentPage - 1) * pageSize + 1} - ${Math.min(validCurrentPage * pageSize, filteredReports.length)}건)`}
+                  </span>
+                </caption>
+                <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-200">
+                  <tr>
+                    <th scope="col" className="px-3 py-3">번호</th>
+                    <th scope="col" className="px-3 py-3">날짜</th>
+                    <th scope="col" className="px-3 py-3">차종</th>
+                    <th scope="col" className="px-3 py-3">분류</th>
+                    <th scope="col" className="px-3 py-3">심각도</th>
+                    <th scope="col" className="px-3 py-3">출처</th>
+                    <th scope="col" className="px-3 py-3">제목</th>
+                    <th scope="col" className="px-3 py-3">분석 요약</th>
+                    <th scope="col" className="px-3 py-3">부정 감성</th>
+                    <th scope="col" className="px-3 py-3 text-right">관리</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedReports.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="text-center py-8 text-slate-700 text-sm">
+                        일치하는 결함 제보 데이터가 없습니다.
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap">{getSeverityBadge(report.severity)}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">{getSourceBadge(report.source || 'N/A', safeUrl, viewMode === 'table' ? undefined : -1)}</td>
-                      <td className="px-3 py-3 text-slate-900 font-medium max-w-xs" title={report.title}>
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span id={`report-table-title-${report._uid}`} className="truncate"><span>{report.title}</span></span>
-                          {isExt ? (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              tabIndex={viewMode === 'table' ? undefined : -1}
-                              aria-label="게시글 원문 보기 (원문 링크)"
-                              aria-describedby={`report-table-title-${report._uid}`}
-                              title="게시글 원문 보기 (새 창에서 열림)"
-                              className="shrink-0 inline-flex items-center min-h-[44px] px-2 py-1 focus:bg-blue-700 focus:text-white rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 text-blue-700 underline text-xs font-semibold"
-                            >
-                              (원문 링크)
-                            </a>
-                          ) : (
-                            <span className="shrink-0 text-slate-600 text-xs">(원문 링크 없음)</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 text-slate-800 text-xs max-w-sm truncate" title={report.summary}>
-                        {report.summary}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-xs">
-                        <span className="font-mono font-bold text-rose-700">
-                          <span className="sr-only">부정 감성 지수: </span>
-                          {formatSentimentPercent(report.sentiment_score)}%
-                        </span>
-                        <span className="ml-1 text-[10px] font-semibold px-1 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200" aria-hidden="true">
-                          {formatSentimentPercent(report.sentiment_score) >= 80
-                            ? '극도 부정'
-                            : formatSentimentPercent(report.sentiment_score) >= 60
-                            ? '높음'
-                            : formatSentimentPercent(report.sentiment_score) >= 40
-                            ? '보통'
-                            : '낮음'}
-                        </span>
-                      </td>
-                      {viewMode === 'table' && (
-                        <td className="px-3 py-3 whitespace-nowrap text-right">
-                          <button
-                            type="button"
-                            aria-haspopup="dialog"
-                            aria-label={`제보 #${overallIdx} (${report.vehicle_model}) 결함 상세 분석 및 DSI 지표 모달 열기`}
-                            onClick={(e) => handleOpenModal(report, e.currentTarget)}
-                            className="px-2.5 py-1 min-h-[44px] inline-flex items-center gap-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
-                          >
-                            상세 분석
-                          </button>
-                        </td>
-                      )}
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                  ) : (
+                    paginatedReports.map((report, idx) => {
+                      const safeUrl = report.url || '#';
+                      const isExt = isExternalUrl(safeUrl);
+                      const overallIdx = (validCurrentPage - 1) * pageSize + idx + 1;
+                      return (
+                        <tr key={`report-row-${report._uid}`} className="hover:bg-slate-50 transition border-b border-slate-100">
+                          <th scope="row" className="px-3 py-3 font-semibold text-slate-900 whitespace-nowrap">
+                            제보 #{overallIdx}
+                          </th>
+                          <td className="px-3 py-3 text-slate-800 whitespace-nowrap font-mono text-xs">{report.date}</td>
+                          <td className="px-3 py-3 text-slate-900 font-semibold whitespace-nowrap">{report.vehicle_model}</td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span role="status" aria-label={`결함 분류: ${report.defect_category_ko}`} className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold border ${getCategoryBadgeClass(report.defect_category)}`}>
+                              {report.defect_category_ko}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">{getSeverityBadge(report.severity)}</td>
+                          <td className="px-3 py-3 whitespace-nowrap">{getSourceBadge(report.source || 'N/A', safeUrl)}</td>
+                          <td className="px-3 py-3 text-slate-900 font-medium max-w-xs" title={report.title}>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span id={`report-table-title-${report._uid}`} className="truncate"><span>{report.title}</span></span>
+                              {isExt ? (
+                                <a
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label="게시글 원문 보기 (새 창에서 열림)"
+                                  aria-describedby={`report-table-title-${report._uid}`}
+                                  title="게시글 원문 보기 (새 창에서 열림)"
+                                  className="shrink-0 inline-flex items-center min-h-[44px] px-2 py-1 focus:bg-blue-700 focus:text-white rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 text-blue-700 underline text-xs font-semibold"
+                                >
+                                  (원문 링크)
+                                </a>
+                              ) : (
+                                <span className="shrink-0 text-slate-600 text-xs">(원문 링크 없음)</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-slate-800 text-xs max-w-sm truncate" title={report.summary}>
+                            {report.summary}
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap text-xs">
+                            <span className="font-mono font-bold text-rose-700">
+                              <span className="sr-only">부정 감성 지수: </span>
+                              {formatSentimentPercent(report.sentiment_score)}%
+                            </span>
+                            <span className="ml-1 text-[10px] font-semibold px-1 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200" aria-hidden="true">
+                              {formatSentimentPercent(report.sentiment_score) >= 80
+                                ? '극도 부정'
+                                : formatSentimentPercent(report.sentiment_score) >= 60
+                                ? '높음'
+                                : formatSentimentPercent(report.sentiment_score) >= 40
+                                ? '보통'
+                                : '낮음'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap text-right">
+                            <button
+                              type="button"
+                              aria-haspopup="dialog"
+                              aria-label={`제보 #${overallIdx} (${report.vehicle_model}) 결함 상세 분석 및 DSI 지표 모달 열기`}
+                              onClick={(e) => handleOpenModal(report, e.currentTarget)}
+                              className="px-2.5 py-1 min-h-[44px] inline-flex items-center gap-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
+                            >
+                              상세 분석
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </>
+          )}
         </div>
 
         {reports.length === 0 ? (
@@ -2195,7 +2192,7 @@ const DefectReportCard = memo(function DefectReportCard({
         </div>
 
         {/* Sentiment Meter */}
-        <div className="flex items-center gap-2 sm:self-end">
+        <div className="flex flex-wrap items-center gap-2 sm:self-end">
           <span className="text-slate-800 font-medium">부정 감성 강도:</span>
           <div
             role="progressbar"
@@ -2204,7 +2201,7 @@ const DefectReportCard = memo(function DefectReportCard({
             aria-valuemax={100}
             aria-label={`리포트 ${report.id} 부정 감성 강도`}
             aria-valuetext={`${safeSentimentPct}% (${safeSentimentPct >= 80 ? '극도 부정' : safeSentimentPct >= 60 ? '높음' : safeSentimentPct >= 40 ? '보통' : '낮음'})`}
-            className="w-24 bg-slate-200 rounded-full h-2 overflow-hidden border border-slate-300"
+            className="w-24 bg-slate-200 rounded-full h-2 overflow-hidden border border-slate-500"
           >
             <div
               className={`h-2 rounded-full ${

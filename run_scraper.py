@@ -56,6 +56,7 @@ except ImportError:
 from utils.http_client import SafeHttpClient
 from utils.json_writer import (
     DEFAULT_OUTPUT_PATH,
+    _safe_float,
     format_daily_report_payload,
     read_daily_reports,
     write_daily_reports,
@@ -841,6 +842,7 @@ class ScraperPipeline:
             if custom_p.is_dir() or custom_out.endswith(("/", "\\")):
                 custom_out = str(custom_p / "daily_reports.json")
             target_paths.append(os.path.abspath(custom_out))
+        is_custom_web_dir = False
         if sync_web:
             effective_web_dir: Optional[Union[str, Path]] = web_dir
             if effective_web_dir is None or str(effective_web_dir).strip() in ("", "."):
@@ -856,7 +858,6 @@ class ScraperPipeline:
             resolved_web_path = _resolve_web_reports_path(effective_web_dir)
             target_paths.append(os.path.abspath(str(resolved_web_path)))
 
-            is_custom_web_dir = False
             if effective_web_dir is not None and str(effective_web_dir).strip() not in ("", "."):
                 try:
                     w_res = Path(str(effective_web_dir).strip()).resolve()
@@ -928,6 +929,101 @@ class ScraperPipeline:
             )
             return results_summary
         primary_written: Optional[str] = None
+        merged_complaints: Optional[List[Union[ComplaintRecord, Dict[str, Any]]]] = None
+        merged_total_scraped = total_scraped
+
+        if len(defect_complaints) > 0:
+            mirror_inspect_paths: List[str] = list(unique_paths)
+            seen_inspect_keys: Set[str] = set()
+            for mp in mirror_inspect_paths:
+                try:
+                    seen_inspect_keys.add(str(Path(mp).resolve()))
+                except (OSError, RuntimeError):
+                    seen_inspect_keys.add(mp)
+
+            if not custom_out and (not sync_web or not is_custom_web_dir):
+                repo_mirror_candidates = [
+                    _resolve_web_reports_path(web_dir),
+                    _resolve_root_reports_path(),
+                    _resolve_public_reports_path(web_dir),
+                    REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
+                    REPO_ROOT / "public" / "data" / "daily_reports.json",
+                    Path(DEFAULT_OUTPUT_PATH),
+                ]
+                for bc in repo_mirror_candidates:
+                    try:
+                        bp_res = str(bc.resolve()) if hasattr(bc, "resolve") else os.path.abspath(str(bc))
+                        if bp_res not in seen_inspect_keys:
+                            seen_inspect_keys.add(bp_res)
+                            mirror_inspect_paths.append(bp_res)
+                    except (OSError, RuntimeError):
+                        pass
+
+            valid_mirror_snapshots: List[Tuple[int, float, List[Dict[str, Any]], int]] = []
+            for idx, cand_p in enumerate(mirror_inspect_paths):
+                cand_path = Path(cand_p)
+                if not cand_path.exists() or cand_path.is_dir():
+                    continue
+                if not _is_valid_daily_report(cand_p):
+                    if idx == 0:
+                        read_daily_reports(cand_p, quarantine_corrupted=True)
+                    continue
+                existing_data = read_daily_reports(cand_p, quarantine_corrupted=False)
+                if not isinstance(existing_data, dict):
+                    continue
+                raw_reps = existing_data.get("reports")
+                if not isinstance(raw_reps, list):
+                    continue
+                reps = [r for r in raw_reps if isinstance(r, dict)]
+                try:
+                    mtime = cand_path.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                stats_d = existing_data.get("statistics")
+                if isinstance(stats_d, dict) and stats_d.get("total_scraped") is not None:
+                    ex_ts = int(max(0, _safe_float(stats_d.get("total_scraped"), len(reps))))
+                else:
+                    ex_ts = len(reps)
+                valid_mirror_snapshots.append((len(reps), mtime, reps, ex_ts))
+
+            valid_mirror_snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            unioned_existing_reports: List[Dict[str, Any]] = []
+            seen_hist_ids: Set[str] = set()
+            seen_hist_urls: Set[str] = set()
+            max_existing_total = 0
+
+            def _hist_dedup_key(raw_key: Any) -> Optional[str]:
+                if raw_key is None or isinstance(raw_key, bool):
+                    return None
+                if isinstance(raw_key, str):
+                    s_key = raw_key.strip()
+                    return s_key if s_key else None
+                if isinstance(raw_key, float):
+                    return str(raw_key) if math.isfinite(raw_key) else None
+                if isinstance(raw_key, int):
+                    return str(raw_key)
+                try:
+                    hash(raw_key)
+                    return str(raw_key)
+                except TypeError:
+                    return None
+
+            for _, _, reps, ex_ts in valid_mirror_snapshots:
+                if ex_ts > max_existing_total:
+                    max_existing_total = ex_ts
+                for er in reps:
+                    eid = _hist_dedup_key(er.get("id"))
+                    eurl = _hist_dedup_key(er.get("url"))
+                    if (eid and eid in seen_hist_ids) or (eurl and eurl in seen_hist_urls):
+                        continue
+                    if eid:
+                        seen_hist_ids.add(eid)
+                    if eurl:
+                        seen_hist_urls.add(eurl)
+                    unioned_existing_reports.append(er)
+
+            merged_complaints = list(defect_complaints) + unioned_existing_reports
+            merged_total_scraped = max(max_existing_total, len(unioned_existing_reports)) + total_scraped
 
         # If scrape produced 0 defects, check if an existing authentic mirror file already exists
         existing_mirror: Optional[str] = None
@@ -983,10 +1079,11 @@ class ScraperPipeline:
                 if len(defect_complaints) > 0:
                     if primary_written is None:
                         written_path = write_daily_reports(
-                            complaints=defect_complaints,
+                            complaints=merged_complaints if merged_complaints is not None else defect_complaints,
                             output_path=out_path,
-                            total_scraped=total_scraped,
+                            total_scraped=merged_total_scraped,
                             generated_at=now_iso,
+                            merge_existing=False,
                         )
                         primary_written = written_path
                     else:

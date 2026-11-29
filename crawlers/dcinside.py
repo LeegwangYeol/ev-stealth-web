@@ -24,6 +24,7 @@ from crawlers.base_crawler import (
     _extract_balanced_elements_from_masked,
     _extract_balanced_from_masked,
     _extract_meta_content,
+    _find_tag_end,
     _has_class_token,
     _has_unsafe_authority,
     _is_safe_client_url,
@@ -36,6 +37,7 @@ from crawlers.base_crawler import (
     _sanitize_referer,
     _slice_to_last_close_tag,
     _strip_elements_by_class,
+    _strip_lone_surrogates,
     _unescape_url_entities,
 )
 from utils.http_client import SafeHttpClient, clean_html_text, robust_decode
@@ -75,27 +77,9 @@ DC_GALLERIES: Dict[str, Dict[str, str]] = {
 }
 
 # Pre-compiled regular expressions for maximum throughput and memory efficiency
-RE_HTML_COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
-RE_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
-RE_COMMENT_OR_SCRIPT = re.compile(
-    r"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>",
-    re.DOTALL | re.IGNORECASE,
-)
-RE_UB_CONTENT_ROW = re.compile(
-    r'<tr\b(?=[^>]*\bub-content\b)[^>]*\bdata-no=["\']?(\d+)["\']?[^>]*>(.*?)</tr>',
-    re.DOTALL | re.IGNORECASE,
-)
-RE_ALL_TR = re.compile(r'<tr\b([^>]*)>(.*?)</tr>', re.DOTALL | re.IGNORECASE)
 RE_POST_NO = re.compile(r"[?&]no=(\d+)", re.IGNORECASE)
 RE_POST_PATH_NO = re.compile(r"/(?:board|mgallery/board|mini/board)/[\w\-]+/(\d+)", re.IGNORECASE)
 RE_POST_NUMERIC = re.compile(r"/(\d{4,})(?:[/?#]|$)", re.IGNORECASE)
-RE_GALL_TIT_CELL = re.compile(r'<td[^>]*class=["\'][^"\']*gall_tit[^"\']*["\'][^>]*>(.*?)</td>', re.DOTALL | re.IGNORECASE)
-RE_ANCHOR_TAG = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.DOTALL | re.IGNORECASE)
-RE_REPLY_NUM = re.compile(r'<(?:span|em|a)\b[^>]*class=["\'][^"\']*reply_num[^"\']*["\'][^>]*>.*?<\/(?:span|em|a)>', re.DOTALL | re.IGNORECASE)
-RE_ESNO_INPUT = re.compile(
-    r'<input\b(?=[^>]*\b(?:id|name)=["\']e_s_n_o["\'])[^>]*\bvalue=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
 
 
 _RE_TD_OPEN = re.compile(r"<td(?=[\s>/])", re.IGNORECASE)
@@ -119,7 +103,7 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
         m = _RE_TD_OPEN.search(row_html, pos)
         if not m:
             return None
-        gt_idx = row_html.find(">", m.end())
+        gt_idx = _find_tag_end(row_html, m.end())
         if gt_idx == -1:
             return None
         attrs = row_html[m.end() : gt_idx]
@@ -580,9 +564,9 @@ class DCInsideCrawler(BaseCrawler):
     def build_search_url(self, gallery_id: str, keyword: str, page: int = 1) -> str:
         """Build UTF-8 encoded search URL."""
         prefix = self.get_gallery_prefix(gallery_id)
-        gid = urllib.parse.quote(str(gallery_id or "").strip(), safe="")
+        gid = urllib.parse.quote(_strip_lone_surrogates(str(gallery_id or "").strip()), safe="")
         eff_page = _normalize_pages(page, default=1, max_pages=100000)
-        kw_str = str(keyword) if keyword is not None else ""
+        kw_str = _strip_lone_surrogates(str(keyword)) if keyword is not None else ""
         encoded_kw = urllib.parse.quote(kw_str, safe="")
         return (
             f"{DC_BASE_URL}/{prefix}/lists/?"
@@ -592,8 +576,8 @@ class DCInsideCrawler(BaseCrawler):
     def build_post_url(self, gallery_id: str, post_id: str) -> str:
         """Build canonical desktop view URL for a post."""
         prefix = self.get_gallery_prefix(gallery_id)
-        gid = urllib.parse.quote(str(gallery_id or "").strip(), safe="")
-        pid = urllib.parse.quote(str(post_id or "").strip(), safe="")
+        gid = urllib.parse.quote(_strip_lone_surrogates(str(gallery_id or "").strip()), safe="")
+        pid = urllib.parse.quote(_strip_lone_surrogates(str(post_id or "").strip()), safe="")
         return f"{DC_BASE_URL}/{prefix}/view/?id={gid}&no={pid}"
 
     def parse_gallery_list(self, html_content: str, gallery_id: str) -> List[Dict[str, Any]]:
@@ -818,16 +802,17 @@ class DCInsideCrawler(BaseCrawler):
         if "e_s_n_o" not in html_content.lower():
             return None
 
-        for _, _, _, attrs in _iter_open_tags(html_content, "input"):
+        masked_html = _mask_comments_and_scripts(html_content)
+        for _, _, _, attrs in _iter_open_tags(masked_html, "input"):
             input_id = (_extract_attr_value(attrs, "id") or "").strip().lower()
             input_name = (_extract_attr_value(attrs, "name") or "").strip().lower()
             if input_id == "e_s_n_o" or input_name == "e_s_n_o":
                 val = _extract_attr_value(attrs, "value")
                 if val:
-                    return val
+                    return _strip_lone_surrogates(val)
 
         match = re.search(r'e_s_n_o\s*[:=]\s*["\']([^"\']+)["\']', html_content)
-        return match.group(1) if match else None
+        return _strip_lone_surrogates(match.group(1)) if match else None
 
     def fetch_ajax_comments(
         self,
@@ -931,6 +916,7 @@ class DCInsideCrawler(BaseCrawler):
                 cleaned = clean_html_text(memo)
                 if cleaned and "&" in cleaned and re.search(r"&[a-zA-Z#0-9]+;", cleaned):
                     cleaned = html.unescape(cleaned)
+                cleaned = _strip_lone_surrogates(cleaned)
                 if (
                     cleaned
                     and len(cleaned) >= 2
@@ -1106,7 +1092,7 @@ class DCInsideCrawler(BaseCrawler):
                 clean_t = clean_html_text(raw_t)
                 # Strip gallery suffix non-greedily without deleting title subtitles with dashes
                 clean_t = re.sub(
-                    r"\s*[-|:]\s*[^-\n|:]*(?:갤러리|디시인사이드|dcinside)[^-\n|:]*$",
+                    r"[-|:](?=[^-\n|:]*(?:갤러리|디시인사이드|dcinside))[^-\n|:]*$",
                     "",
                     clean_t,
                     flags=re.IGNORECASE,
@@ -1117,6 +1103,7 @@ class DCInsideCrawler(BaseCrawler):
 
         if title and "&" in title and re.search(r"&[a-zA-Z#0-9]+;", title):
             title = html.unescape(title)
+        title = _strip_lone_surrogates(title)
 
         # 3. Author & Date
         author = ""
@@ -1228,6 +1215,7 @@ class DCInsideCrawler(BaseCrawler):
 
         if content and "&" in content and re.search(r"&[a-zA-Z#0-9]+;", content):
             content = html.unescape(content)
+        content = _strip_lone_surrogates(content)
 
         # 5. Dynamic AJAX comments using e_s_n_o
         comments: List[str] = []
@@ -1246,19 +1234,20 @@ class DCInsideCrawler(BaseCrawler):
                 cleaned = clean_html_text(c_html)
                 if cleaned and "&" in cleaned and re.search(r"&[a-zA-Z#0-9]+;", cleaned):
                     cleaned = html.unescape(cleaned)
+                cleaned = _strip_lone_surrogates(cleaned)
                 if cleaned and len(cleaned) >= 2 and not cleaned.strip().startswith(("보이스리플", "[보이스리플]", "(보이스리플)")):
                     comments.append(cleaned)
 
         return {
             "platform": "dcinside",
-            "post_id": eff_post_id,
-            "url": post_url or "",
+            "post_id": _strip_lone_surrogates(eff_post_id),
+            "url": _strip_lone_surrogates(post_url or ""),
             "title": title,
             "content": content,
             "comments": comments,
             "created_at": created_at_iso,
-            "author": author,
-            "gallery_id": eff_gallery_id,
+            "author": _strip_lone_surrogates(author),
+            "gallery_id": _strip_lone_surrogates(eff_gallery_id),
         }
 
     def fetch_post(
@@ -1338,9 +1327,9 @@ class DCInsideCrawler(BaseCrawler):
             text = robust_decode(text)
 
         if status != 200 or not text:
-            # If rate-limited (HTTP 429), gracefully degrade without hammering mobile endpoint
-            if status == 429:
-                logger.warning(f"Rate-limited (HTTP 429) fetching DCInside post: {eff_url}. Degrading gracefully.")
+            # If rate-limited (HTTP 429) or circuit breaker fast-fail (HTTP 503 / OPEN), degrade without hammering mobile endpoint
+            if status in (429, 503) or self.is_circuit_open(eff_url):
+                logger.warning(f"Rate-limited or circuit-open (HTTP {status}) fetching DCInside post: {eff_url}. Degrading gracefully.")
                 return self._fallback_cached_post(eff_url)
 
             # Try fallback to mobile view URL on desktop 404/empty or layout anomalies
@@ -1348,8 +1337,8 @@ class DCInsideCrawler(BaseCrawler):
             is_dc_desktop = (eff_host == "dcinside.com" or eff_host.endswith(".dcinside.com")) and eff_host != "m.dcinside.com"
             if effective_post_id and is_dc_desktop:
                 # Canonical mobile route: m.dcinside.com/board/{gallery_id}/{post_id}
-                safe_gid = urllib.parse.quote(effective_gallery_id, safe="")
-                safe_pid = urllib.parse.quote(effective_post_id, safe="")
+                safe_gid = urllib.parse.quote(_strip_lone_surrogates(effective_gallery_id), safe="")
+                safe_pid = urllib.parse.quote(_strip_lone_surrogates(effective_post_id), safe="")
                 mobile_url = f"{DC_MOBILE_BASE_URL}/board/{safe_gid}/{safe_pid}"
                 m_safe, m_safe_reason = _is_safe_client_url(self.client, mobile_url)
                 if not m_safe:

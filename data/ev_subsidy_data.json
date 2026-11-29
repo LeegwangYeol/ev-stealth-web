@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "generated_at": "2026-11-28T19:16:39.811478+00:00",
+    "generated_at": "2026-11-29T19:01:55.079626+00:00",
     "policy_year": 2026,
     "data_sources": [
       "환경부 무공해차 통합누리집 (ev.or.kr)",
@@ -67,8 +67,8 @@
     "nationwide_depletion_rate": 89.4,
     "total_budget_billion_krw": 2105.1,
     "disbursed_budget_billion_krw": 1893.4,
-    "total_budget_krw": 2105100000000,
-    "disbursed_budget_krw": 1893400000000,
+    "total_budget_krw": 2105140000000,
+    "disbursed_budget_krw": 1893379300000,
     "category_totals": {
       "passenger": {
         "announced_units": 110400,

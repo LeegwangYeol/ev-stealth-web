@@ -1,5 +1,4 @@
 /** @type {import('next').NextConfig} */
-import withBundleAnalyzer from '@next/bundle-analyzer';
 
 const isProd = process.env.NODE_ENV === 'production';
 const isDev = process.env.NODE_ENV === 'development';
@@ -181,9 +180,13 @@ const nextConfig = {
   },
 };
 
-const withBundleReport = withBundleAnalyzer({
-  enabled: process.env.ANALYZE === 'true',
-  openAnalyzer: process.env.OPEN_ANALYZER === 'true',
-});
+let exportedConfig = nextConfig;
+if (process.env.ANALYZE === 'true') {
+  const { default: withBundleAnalyzer } = await import('@next/bundle-analyzer');
+  exportedConfig = withBundleAnalyzer({
+    enabled: true,
+    openAnalyzer: process.env.OPEN_ANALYZER === 'true',
+  })(nextConfig);
+}
 
-export default process.env.ANALYZE === 'true' ? withBundleReport(nextConfig) : nextConfig;
+export default exportedConfig;

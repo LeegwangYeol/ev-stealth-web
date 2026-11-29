@@ -305,29 +305,42 @@ class DefectTracker:
         )
 
     @classmethod
-    def _validate_and_load_report_file(
+    def _validate_and_load_report_file_with_stat(
         cls, file_path: Optional[Union[str, Path]]
-    ) -> Optional[Dict[str, Any]]:
-        """Validate and parse target report JSON file in a single pass, returning parsed dict or None."""
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[os.stat_result]]:
+        """Validate and parse target report JSON file in a single pass, returning (parsed_dict, stat_result)."""
         from tracker.atomic_writer import is_corrupted_or_quarantined_filename
 
         if not file_path or not str(file_path).strip():
-            return None
+            return None, None
         p: Optional[Path] = None
         try:
             p = Path(file_path)
             if is_corrupted_or_quarantined_filename(p):
-                return None
-            if not p.is_file() or p.stat().st_size == 0:
-                return None
+                return None, None
+            pre_stat = p.stat()
+            if not p.is_file() or pre_stat.st_size == 0:
+                return None, None
             with open(p, "r", encoding="utf-8-sig") as f:
+                try:
+                    pre_stat = os.fstat(f.fileno())
+                except (OSError, AttributeError, ValueError, TypeError):
+                    pass
                 data = json.load(f, parse_constant=_reject_json_constant)
             if not cls._validate_report_payload(data):
-                return None
-            return data
+                return None, None
+            return data, pre_stat
         except Exception as exc:
             logger.warning("Defect report validation failed for %s: %s", p or file_path, exc)
-            return None
+            return None, None
+
+    @classmethod
+    def _validate_and_load_report_file(
+        cls, file_path: Optional[Union[str, Path]]
+    ) -> Optional[Dict[str, Any]]:
+        """Validate and parse target report JSON file in a single pass, returning parsed dict or None."""
+        data, _ = cls._validate_and_load_report_file_with_stat(file_path)
+        return data
 
     @classmethod
     def _validate_report_bytes(cls, raw_bytes: bytes) -> bool:
@@ -373,18 +386,20 @@ class DefectTracker:
         existing.sort(key=lambda item: item[0], reverse=True)
         return [cand for _, cand in existing]
 
-    def _resolve_and_load_primary_reports(self) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
-        """Resolve active authoritative defect reports file and return (path, data) from one JSON parse."""
+    def _resolve_and_load_primary_reports(
+        self,
+    ) -> Tuple[Optional[Path], Optional[Dict[str, Any]], Optional[os.stat_result]]:
+        """Resolve active authoritative defect reports file and return (path, data, stat) from one JSON parse."""
         if self.reports_file:
-            loaded = self._validate_and_load_report_file(self.reports_file)
+            loaded, stat_res = self._validate_and_load_report_file_with_stat(self.reports_file)
             if loaded is not None:
-                return self.reports_file, loaded
+                return self.reports_file, loaded, stat_res
 
         for cand in self._candidate_report_paths_by_mtime():
-            loaded = self._validate_and_load_report_file(cand)
+            loaded, stat_res = self._validate_and_load_report_file_with_stat(cand)
             if loaded is not None:
-                return cand, loaded
-        return None, None
+                return cand, loaded, stat_res
+        return None, None, None
 
     def resolve_primary_reports_path(self) -> Optional[Path]:
         """Find the active authoritative defect reports file between root, web, and public."""
@@ -451,8 +466,8 @@ class DefectTracker:
             logger.error("Failed to read defect report %s: %s", target, exc)
             if quarantine_corrupted:
                 lock_file = get_lock_path(target)
-                with FileLock(lock_file, timeout=5.0, fail_on_timeout=False):
-                    if target.exists() and not is_corrupted_or_quarantined_filename(target):
+                with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
+                    if lock.acquired and target.exists() and not is_corrupted_or_quarantined_filename(target):
                         try:
                             return _read_and_validate()
                         except Exception:
@@ -549,11 +564,12 @@ class DefectTracker:
                             pass
 
         preloaded_data: Optional[Dict[str, Any]] = None
+        pre_read_stat: Optional[os.stat_result] = None
         try:
             if file_path is not None:
                 raw_target = Path(file_path)
             elif can_fast_primary:
-                raw_target, preloaded_data = self._resolve_and_load_primary_reports()
+                raw_target, preloaded_data, pre_read_stat = self._resolve_and_load_primary_reports()
             else:
                 raw_target = self.resolve_primary_reports_path()
         except (OSError, ValueError):
@@ -565,31 +581,32 @@ class DefectTracker:
             except (OSError, ValueError):
                 target = raw_target
 
-        pre_stat: Optional[os.stat_result] = None
-        target_exists = False
-        if target:
-            try:
-                target_exists = target.exists()
-            except (OSError, ValueError):
-                target_exists = False
-        if target and target_exists:
-            try:
-                pre_stat = target.stat()
-                current_mtime = pre_stat.st_mtime
-                current_sig = (pre_stat.st_mtime_ns, pre_stat.st_size)
-                with self._cache_lock:
-                    if (
-                        self._cached_reports is not None
-                        and self._cached_reports_path == target
-                        and self._cached_reports_mtime == current_mtime
-                        and self._cached_reports_sig == current_sig
-                        and (not strict_json or self._cached_strict_json)
-                    ):
-                        if is_primary:
-                            self._cached_is_primary = True
-                        return [_to_record_dict(r) for r in self._cached_reports] if copy_dicts else None
-            except (OSError, ValueError):
-                pre_stat = None
+        pre_stat: Optional[os.stat_result] = pre_read_stat
+        if preloaded_data is None:
+            target_exists = False
+            if target:
+                try:
+                    target_exists = target.exists()
+                except (OSError, ValueError):
+                    target_exists = False
+            if target and target_exists:
+                try:
+                    pre_stat = target.stat()
+                    current_mtime = pre_stat.st_mtime
+                    current_sig = (pre_stat.st_mtime_ns, pre_stat.st_size)
+                    with self._cache_lock:
+                        if (
+                            self._cached_reports is not None
+                            and self._cached_reports_path == target
+                            and self._cached_reports_mtime == current_mtime
+                            and self._cached_reports_sig == current_sig
+                            and (not strict_json or self._cached_strict_json)
+                        ):
+                            if is_primary:
+                                self._cached_is_primary = True
+                            return [_to_record_dict(r) for r in self._cached_reports] if copy_dicts else None
+                except (OSError, ValueError):
+                    pre_stat = None
 
         data = (
             preloaded_data
@@ -1088,8 +1105,9 @@ class DefectTracker:
         """
         from tracker.atomic_writer import (
             FileLock,
+            atomic_write_json,
             cleanup_stale_lock_files,
-            durable_fsync,
+            get_lock_path,
             is_corrupted_or_quarantined_filename,
             quarantine_corrupted_file,
         )
@@ -1171,25 +1189,55 @@ class DefectTracker:
                 )
                 source_path: Optional[Path] = None
                 cached_source_bytes: Optional[bytes] = None
+                source_stat: Optional[os.stat_result] = None
                 for cand in candidate_paths:
                     if is_corrupted_or_quarantined_filename(cand):
                         continue
-                    if use_builtin_validator:
-                        try:
-                            if cand.is_file() and cand.stat().st_size > 0:
-                                raw_bytes = cand.read_bytes()
-                                if self._validate_report_bytes(raw_bytes):
-                                    source_path = cand
-                                    cached_source_bytes = raw_bytes
-                                    break
-                        except Exception as exc:
-                            logger.warning("Defect report validation failed for %s: %s", cand, exc)
-                    elif self.validate_report_file(cand):
-                        source_path = cand
-                        break
-                    if quarantine_corrupted:
-                        if quarantine_corrupted_file(cand) is not None:
-                            quarantined_any = True
+                    with FileLock(
+                        get_lock_path(cand),
+                        timeout=lock_timeout,
+                        stale_timeout=stale_timeout,
+                        fail_on_timeout=False,
+                    ) as cand_lock:
+                        if not cand_lock.acquired:
+                            logger.warning("Defect report sync skipped candidate %s: failed to acquire file lock.", cand)
+                            continue
+                        if not cand.exists():
+                            continue
+                        if use_builtin_validator:
+                            try:
+                                if cand.is_file():
+                                    with open(cand, "rb") as f:
+                                        try:
+                                            cand_stat = os.fstat(f.fileno())
+                                        except (OSError, AttributeError, ValueError, TypeError):
+                                            cand_stat = cand.stat()
+                                        if cand_stat.st_size > 0:
+                                            raw_bytes = f.read()
+                                            if self._validate_report_bytes(raw_bytes):
+                                                source_path = cand
+                                                cached_source_bytes = raw_bytes
+                                                source_stat = cand_stat
+                                                break
+                            except Exception as exc:
+                                logger.warning("Defect report validation failed for %s: %s", cand, exc)
+                        elif self.validate_report_file(cand):
+                            try:
+                                with open(cand, "rb") as f:
+                                    try:
+                                        cand_stat = os.fstat(f.fileno())
+                                    except (OSError, AttributeError, ValueError, TypeError):
+                                        cand_stat = cand.stat()
+                                    cached_source_bytes = f.read()
+                                source_path = cand
+                                source_stat = cand_stat
+                                break
+                            except Exception as exc:
+                                logger.warning("Failed to inspect validated candidate %s: %s", cand, exc)
+                                continue
+                        if quarantine_corrupted:
+                            if quarantine_corrupted_file(cand) is not None:
+                                quarantined_any = True
 
                 if not source_path:
                     logger.error(
@@ -1208,86 +1256,84 @@ class DefectTracker:
 
                 if source_path and target_paths:
                     try:
-                        source_stat = source_path.stat()
-                        source_bytes = cached_source_bytes if cached_source_bytes is not None else source_path.read_bytes()
+                        if source_stat is None or cached_source_bytes is None:
+                            with FileLock(
+                                get_lock_path(source_path),
+                                timeout=lock_timeout,
+                                stale_timeout=stale_timeout,
+                                fail_on_timeout=False,
+                            ) as src_lock:
+                                if not src_lock.acquired:
+                                    logger.warning("Defect report sync aborted: failed to lock source %s.", source_path)
+                                    return []
+                                with open(source_path, "rb") as sf:
+                                    try:
+                                        source_stat = os.fstat(sf.fileno())
+                                    except (OSError, AttributeError, ValueError, TypeError):
+                                        source_stat = source_path.stat()
+                                    source_bytes = sf.read()
+                        else:
+                            source_bytes = cached_source_bytes
                         source_hash = hashlib.sha256(source_bytes).hexdigest()
                     except Exception as e:
                         logger.error("Failed to inspect source defect report %s: %s", source_path, e)
                         return []
 
                     for tgt in target_paths:
-                        if tgt.exists():
-                            if is_corrupted_or_quarantined_filename(tgt):
+                        with FileLock(
+                            get_lock_path(tgt),
+                            timeout=lock_timeout,
+                            stale_timeout=stale_timeout,
+                            fail_on_timeout=False,
+                        ) as tgt_lock:
+                            if not tgt_lock.acquired:
+                                logger.warning(
+                                    "Skipping defect report sync target %s: failed to acquire file lock.",
+                                    tgt,
+                                )
                                 continue
-                            tgt_bytes: Optional[bytes] = None
-                            try:
-                                tgt_bytes = tgt.read_bytes()
-                                h_tgt = hashlib.sha256(tgt_bytes).hexdigest()
-                                if h_tgt == source_hash:
-                                    try:
-                                        tgt_stat = tgt.stat()
-                                        if tgt_stat.st_mtime != source_stat.st_mtime:
-                                            os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
-                                    except OSError:
-                                        pass
-                                    logger.debug("Skipping redundant defect report sync for %s (SHA-256 match)", tgt)
+                            if tgt.exists():
+                                if is_corrupted_or_quarantined_filename(tgt):
                                     continue
+                                tgt_bytes: Optional[bytes] = None
+                                try:
+                                    tgt_bytes = tgt.read_bytes()
+                                    h_tgt = hashlib.sha256(tgt_bytes).hexdigest()
+                                    if h_tgt == source_hash:
+                                        try:
+                                            tgt_stat = tgt.stat()
+                                            if tgt_stat.st_mtime != source_stat.st_mtime:
+                                                os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
+                                        except OSError:
+                                            pass
+                                        logger.debug("Skipping redundant defect report sync for %s (SHA-256 match)", tgt)
+                                        continue
+                                except Exception as e:
+                                    logger.warning("Error inspecting target %s: %s", tgt, e)
+
+                                is_tgt_valid = (
+                                    self._validate_report_bytes(tgt_bytes)
+                                    if (use_builtin_validator and tgt_bytes is not None)
+                                    else self.validate_report_file(tgt)
+                                )
+                                if not is_tgt_valid:
+                                    if quarantine_corrupted:
+                                        if quarantine_corrupted_file(tgt) is not None:
+                                            quarantined_any = True
+
+                            try:
+                                atomic_write_json(
+                                    None,
+                                    tgt,
+                                    preserve_mtime=source_stat.st_mtime,
+                                    preserve_permissions=True,
+                                    temp_prefix=".tmp_sync_",
+                                    _pre_encoded_content=source_bytes,
+                                )
+                                written_paths.append(str(tgt))
+                                logger.info("  ✓ Successfully synchronized defect reports: %s -> %s", source_path, tgt)
                             except Exception as e:
-                                logger.warning("Error inspecting target %s: %s", tgt, e)
-
-                            is_tgt_valid = (
-                                self._validate_report_bytes(tgt_bytes)
-                                if (use_builtin_validator and tgt_bytes is not None)
-                                else self.validate_report_file(tgt)
-                            )
-                            if not is_tgt_valid:
-                                if quarantine_corrupted:
-                                    if quarantine_corrupted_file(tgt) is not None:
-                                        quarantined_any = True
-
-                        temp_name = None
-                        try:
-                            tgt.parent.mkdir(parents=True, exist_ok=True)
-                            with tempfile.NamedTemporaryFile("wb", dir=str(tgt.parent), delete=False, prefix=".tmp_sync_") as tf:
-                                temp_name = tf.name
-                                tf.write(source_bytes)
-                                tf.flush()
-                                durable_fsync(tf.fileno())
-                            try:
-                                os.chmod(temp_name, 0o644)
-                            except OSError:
-                                pass
-                            os.replace(temp_name, tgt)
-                            temp_name = None
-                            # Preserve original source timestamp to prevent oscillation
-                            try:
-                                os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
-                            except OSError:
-                                pass
-                            # Directory fsync to commit new target file
-                            if os.name != "nt":
-                                dir_flags = os.O_RDONLY
-                                if hasattr(os, "O_DIRECTORY"):
-                                    dir_flags |= os.O_DIRECTORY
-                                try:
-                                    dir_fd = os.open(str(tgt.parent), dir_flags)
-                                    try:
-                                        durable_fsync(dir_fd)
-                                    finally:
-                                        os.close(dir_fd)
-                                except OSError:
-                                    pass
-
-                            written_paths.append(str(tgt))
-                            logger.info("  ✓ Successfully synchronized defect reports: %s -> %s", source_path, tgt)
-                        except Exception as e:
-                            logger.warning("Failed to synchronize defect report to %s: %s", tgt, e)
-                        finally:
-                            if temp_name and os.path.exists(temp_name):
-                                try:
-                                    os.unlink(temp_name)
-                                except OSError:
-                                    pass
+                                logger.warning("Failed to synchronize defect report to %s: %s", tgt, e)
         finally:
             if written_paths or quarantined_any:
                 self.invalidate_cache()

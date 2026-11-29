@@ -581,6 +581,28 @@ export function copySafeOwnFields<T extends object>(source: T): T {
   return out as T;
 }
 
+function normalizeYearEvaluation(y: YearEvaluation, fallbackDsi = 0): YearEvaluation {
+  const parsedYear = parseFiniteNumber(y.year);
+  const parsedIncident = parseFiniteNumber(y.incident_rate);
+  return {
+    ...copySafeOwnFields(y),
+    year: parsedYear !== null ? Math.floor(parsedYear) + 0 : 0,
+    verdict: sanitizeVerdict(y.verdict),
+    dsi_score: normalizeReliabilityScore(y.dsi_score, fallbackDsi),
+    incident_rate:
+      parsedIncident !== null
+        ? Math.max(0, Math.min(100, parsedIncident)) + 0
+        : 0,
+    primary_defect: typeof y.primary_defect === 'string' ? y.primary_defect : '',
+    estimated_repair_cost:
+      typeof y.estimated_repair_cost === 'string' ? y.estimated_repair_cost : '',
+    chronic_symptoms: Array.isArray(y.chronic_symptoms)
+      ? y.chronic_symptoms.filter((s): s is string => typeof s === 'string')
+      : [],
+    raw_quote: typeof y.raw_quote === 'string' ? y.raw_quote : '',
+  };
+}
+
 function enrichModelItem(brand: BrandReliability, model: ModelReliability): EnrichedModelItem {
   const safeBrandId = typeof brand.id === 'string' ? brand.id : '';
   const modelBrandId = typeof model.brand_id === 'string' ? model.brand_id.trim() : '';
@@ -596,29 +618,7 @@ function enrichModelItem(brand: BrandReliability, model: ModelReliability): Enri
     year_evaluations: Array.isArray(model.year_evaluations)
       ? model.year_evaluations
           .filter((y): y is YearEvaluation => isPlainRecord(y))
-          .map((y) => {
-            const parsedYear = parseFiniteNumber(y.year);
-            const parsedIncident = parseFiniteNumber(y.incident_rate);
-            return {
-              ...copySafeOwnFields(y),
-              year: parsedYear !== null ? Math.floor(parsedYear) + 0 : 0,
-              ...(typeof y.verdict === 'string' && y.verdict.trim()
-                ? { verdict: sanitizeVerdict(y.verdict) }
-                : {}),
-              dsi_score: normalizeReliabilityScore(y.dsi_score, 0),
-              incident_rate:
-                parsedIncident !== null
-                  ? Math.max(0, Math.min(100, parsedIncident)) + 0
-                  : 0,
-              primary_defect: typeof y.primary_defect === 'string' ? y.primary_defect : '',
-              estimated_repair_cost:
-                typeof y.estimated_repair_cost === 'string' ? y.estimated_repair_cost : '',
-              chronic_symptoms: Array.isArray(y.chronic_symptoms)
-                ? y.chronic_symptoms.filter((s): s is string => typeof s === 'string')
-                : [],
-              raw_quote: typeof y.raw_quote === 'string' ? y.raw_quote : '',
-            };
-          })
+          .map((y) => normalizeYearEvaluation(y, 0))
       : [],
     brand_name_ko: typeof brand.name_ko === 'string' ? brand.name_ko : '',
     brand_name_en: typeof brand.name_en === 'string' ? brand.name_en : '',
@@ -775,14 +775,10 @@ export function getGradeBadgeStyle(grade: 'A+' | 'A' | 'B' | 'C' | 'D' | 'F' | s
   }
 }
 
-/**
- * Finds a specific model by ID from the reliability trends dataset,
- * gracefully handling missing, null, or malformed defect records.
- */
-export function getModelReliabilityById(
+function findRawModelReliabilityById(
   modelId: string,
   data?: ReliabilityTrendsDatabase | null
-): EnrichedModelItem | undefined {
+): { brand: BrandReliability; model: ModelReliability } | undefined {
   if (!modelId || typeof modelId !== 'string' || !data || !Array.isArray(data.brands)) return undefined;
   const trimmedLower = modelId.trim().toLowerCase();
   if (!trimmedLower || FORBIDDEN_RECORD_KEYS.has(trimmedLower)) return undefined;
@@ -800,7 +796,7 @@ export function getModelReliabilityById(
       const mIdNorm = (typeof model.id === 'string' ? model.id : '').toLowerCase().replace(/[\s\-_]+/g, '');
       // Priority 1: Exact ID match
       if (mIdNorm === normalized) {
-        return enrichModelItem(brand, model);
+        return { brand, model };
       }
 
       const mNameNorm = (typeof model.name === 'string' ? model.name : '').toLowerCase().replace(/[\s\-_]+/g, '');
@@ -826,7 +822,18 @@ export function getModelReliabilityById(
     }
   }
 
-  const chosen = exactNameMatch ?? partialMatch;
+  return exactNameMatch ?? partialMatch;
+}
+
+/**
+ * Finds a specific model by ID from the reliability trends dataset,
+ * gracefully handling missing, null, or malformed defect records.
+ */
+export function getModelReliabilityById(
+  modelId: string,
+  data?: ReliabilityTrendsDatabase | null
+): EnrichedModelItem | undefined {
+  const chosen = findRawModelReliabilityById(modelId, data);
   return chosen ? enrichModelItem(chosen.brand, chosen.model) : undefined;
 }
 
@@ -838,11 +845,14 @@ export function getDefectsForModel(
   modelId: string,
   data?: ReliabilityTrendsDatabase | null
 ): YearEvaluation[] {
-  const model = getModelReliabilityById(modelId, data);
-  if (!model || !Array.isArray(model.year_evaluations)) return [];
-  return model.year_evaluations.filter((y: YearEvaluation) =>
-    Boolean(y && typeof y === 'object' && typeof y.verdict === 'string' && y.verdict.trim())
-  );
+  const chosen = findRawModelReliabilityById(modelId, data);
+  const rawEvaluations = chosen?.model?.year_evaluations;
+  if (!Array.isArray(rawEvaluations)) return [];
+  return rawEvaluations
+    .filter((y): y is YearEvaluation =>
+      Boolean(isPlainRecord(y) && typeof y.verdict === 'string' && y.verdict.trim())
+    )
+    .map((y) => normalizeYearEvaluation(y, 0));
 }
 
 const SHORT_ASCII_BRAND_REGEX_CACHE = new Map<string, RegExp>();

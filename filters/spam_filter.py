@@ -612,11 +612,18 @@ class SpamFilter:
 
         for pattern in self.news_regexes:
             if pattern.search(text_str):
-                # Protect owner reports that mention reporting/filing to government agencies or recall announcements
+                # Protect owner reports that mention reporting/filing to government agencies or quoting mechanics/advisors
                 # unless strong journalistic wire markers appear
-                if pattern.pattern in (r"국토부", r"국토교통부", r"산업부", r"리콜 발표"):
-                    has_journalistic_wire = any(p.search(text_str) for p in JOURNALISTIC_WIRE_REGEXES)
-                    if not has_journalistic_wire and (has_ownership_anchor or "신고" in text_str or "접수" in text_str or "민원" in text_str or has_defect_symptom):
+                if pattern.pattern in (r"국토부", r"국토교통부", r"산업부", r"리콜 발표", r"에 따르면"):
+                    has_journalistic_wire = any(
+                        p.search(text_str)
+                        for p in JOURNALISTIC_WIRE_REGEXES
+                        if not (pattern.pattern == r"에 따르면" and p.pattern == r"에 따르면")
+                    )
+                    if pattern.pattern == r"에 따르면":
+                        if not has_journalistic_wire and (is_owner_complaint or has_ownership_anchor):
+                            continue
+                    elif not has_journalistic_wire and (has_ownership_anchor or "신고" in text_str or "접수" in text_str or "민원" in text_str or has_defect_symptom):
                         continue
 
                 return True, f"Journalistic pattern matched: {pattern.pattern}"
@@ -658,7 +665,7 @@ class SpamFilter:
         # -----------------------------------------------------------------
         inquiry_terms = ["살까요", "궁금"]
         if any(term in text_str for term in inquiry_terms):
-            if not (has_defect_keyword or has_defect_slang):
+            if not (has_defect_keyword or has_defect_slang or is_owner_complaint or (has_component and has_ownership_anchor)):
                 return True, "Prospective buyer inquiry or advice-seeking question rather than defect complaint"
 
         if any(pat.search(text_str) for pat in INQUIRY_REGEXES):
@@ -675,7 +682,7 @@ class SpamFilter:
         if has_pejorative and any(fc in text_str for fc in FLAME_CURSES):
             return True, "Malicious non-owner flame curse without authentic defect experience"
 
-        if has_pejorative and has_laughter and not has_component:
+        if has_pejorative and has_laughter and not (has_component or has_defect_symptom):
             return True, "Baseless brand flaming without technical defect basis"
 
         return False, ""

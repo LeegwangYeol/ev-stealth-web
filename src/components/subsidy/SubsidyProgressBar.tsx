@@ -107,7 +107,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
             소진율 <strong className={`${colorScheme.text} text-sm`}>{safeDepletion.toFixed(1)}%</strong>
           </span>
           <span className="text-slate-300 text-[11px] font-medium">
-            잔여 <strong className="text-emerald-400 font-bold">{safeRemaining.toLocaleString()}</strong> / {displayAnnounced.toLocaleString()}대
+            잔여 <strong className="text-emerald-400 font-bold">{safeRemaining.toLocaleString('ko-KR')}</strong> / {displayAnnounced.toLocaleString('ko-KR')}대
           </span>
         </div>
       )}
@@ -119,7 +119,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={`${safeRegionName} ${safeCategoryLabel} 보조금 소진율`}
-        aria-valuetext={`소진율 ${safeDepletion.toFixed(1)}% (${cleanStatusLabel}), 잔여 ${safeRemaining.toLocaleString()}대`}
+        aria-valuetext={`소진율 ${safeDepletion.toFixed(1)}% (${cleanStatusLabel}), 잔여 ${safeRemaining.toLocaleString('ko-KR')}대`}
         className="w-full bg-slate-950 rounded-full h-3.5 overflow-hidden flex relative border border-slate-600"
       >
         {/* Layer 1: Confirmed Delivered */}
@@ -127,7 +127,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
           <div
             style={{ width: `${deliveredPct}%` }}
             className="bg-blue-500 h-full border-r border-slate-950 transition-all duration-500"
-            title={`출고 완료: ${safeDelivered.toLocaleString()}대 (${deliveredPct}%)`}
+            title={`출고 완료: ${safeDelivered.toLocaleString('ko-KR')}대 (${deliveredPct}%)`}
             aria-hidden="true"
           />
         )}
@@ -136,7 +136,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
           <div
             style={{ width: `${pendingPct}%` }}
             className={`${colorScheme.bar} h-full border-r border-slate-950 transition-all duration-500`}
-            title={`접수 대기: ${pendingCount.toLocaleString()}대 (${pendingPct.toFixed(1)}%)`}
+            title={`접수 대기: ${pendingCount.toLocaleString('ko-KR')}대 (${pendingPct.toFixed(1)}%)`}
             aria-hidden="true"
           />
         )}
@@ -145,7 +145,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
           <div
             style={{ width: `${remainingPct}%` }}
             className="bg-slate-500 h-full"
-            title={`잔여: ${safeRemaining.toLocaleString()}대 (${remainingPct.toFixed(1)}%)`}
+            title={`잔여: ${safeRemaining.toLocaleString('ko-KR')}대 (${remainingPct.toFixed(1)}%)`}
             aria-hidden="true"
           />
         )}
@@ -155,15 +155,15 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
         <div className="flex flex-wrap gap-x-2 gap-y-0.5 justify-between text-[10px] sm:text-[11px] text-slate-300 font-medium pt-0.5">
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" aria-hidden="true" />
-            출고 {safeDelivered.toLocaleString()}대
+            출고 {safeDelivered.toLocaleString('ko-KR')}대
           </span>
           <span className="flex items-center gap-1">
             <span className={`w-2 h-2 rounded-full ${colorScheme.dot} inline-block`} aria-hidden="true" />
-            심사중 {pendingCount.toLocaleString()}대
+            심사중 {pendingCount.toLocaleString('ko-KR')}대
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-slate-500 inline-block border border-slate-400" aria-hidden="true" />
-            잔여 {safeRemaining.toLocaleString()}대
+            잔여 {safeRemaining.toLocaleString('ko-KR')}대
           </span>
         </div>
       )}

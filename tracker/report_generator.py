@@ -326,13 +326,7 @@ class ReportGenerator:
         for r in regions_list:
             if not r:
                 continue
-            name = str(
-                _get_field(r, 'name_ko', '')
-                or _get_field(r, 'name', '')
-                or _get_field(r, 'region_id', '')
-                or _get_field(r, 'id', '')
-                or '지자체'
-            ).replace("\n", " ").replace("\r", " ")
+            name = (_first_non_blank(r, "name_ko", "name", "region_id", "id") or "지자체").replace("\n", " ").replace("\r", " ")
             raw_rate = _get_field(r, 'overall_depletion_rate', None)
             if raw_rate is None:
                 raw_rate = _get_field(r, 'depletion_rate', 0.0)
@@ -383,7 +377,10 @@ class ReportGenerator:
         dep_rate = max(0.0, _safe_float_val(raw_dep_rate, 0.0))
 
         def _clean_status(val: Any) -> str:
-            return str(val or "N/A").replace("\n", " ").replace("\r", " ")
+            text = _norm_text(val)
+            if not text.strip():
+                text = "N/A"
+            return text.replace("\n", " ").replace("\r", " ")
 
         p_ann = max(0, _safe_int_val(_metric_val(p_info, "announced_units", 0)))
         p_app = max(0, _safe_int_val(_metric_val(p_info, "applied_units", 0)))
@@ -465,11 +462,11 @@ class ReportGenerator:
         if not isinstance(models, (list, tuple)):
             models = []
 
-        safe_target = str(target_region).strip() if target_region is not None else "KR-11"
+        safe_target = _norm_text(target_region).strip() if target_region is not None else "KR-11"
         if not safe_target:
             safe_target = "KR-11"
-        reg_name = _REGION_NAMES.get(safe_target.upper(), _REGION_NAMES.get(safe_target, safe_target))
-        reg_name = str(reg_name).replace("\n", " ").replace("\r", " ")
+        reg_name = _norm_text(_REGION_NAMES.get(safe_target.upper(), _REGION_NAMES.get(safe_target, safe_target)))
+        reg_name = reg_name.replace("\n", " ").replace("\r", " ")
 
         lines = [
             f"## 🚗 주요 인기 전기차 국비·지방비 보조금 및 실구매가 매트릭스 (기준: {reg_name})",
@@ -487,8 +484,8 @@ class ReportGenerator:
         for m in models:
             if not m:
                 continue
-            maker = str(_get_field(m, "manufacturer") or _get_field(m, "brand") or _get_field(m, "maker") or "미지정").replace("|", "/").replace("\n", " ").replace("\r", " ")
-            name = str(_get_field(m, "name_ko") or _get_field(m, "name") or _get_field(m, "model_name") or "미지정 차종").replace("|", "/").replace("\n", " ").replace("\r", " ")
+            maker = (_first_non_blank(m, "manufacturer", "brand", "maker") or "미지정").replace("|", "/").replace("\n", " ").replace("\r", " ")
+            name = (_first_non_blank(m, "name_ko", "name", "model_name") or "미지정 차종").replace("|", "/").replace("\n", " ").replace("\r", " ")
             raw_bp = _get_field(m, "base_price_krw", None)
             if raw_bp is None:
                 raw_bp = _get_field(m, "price_krw", None)

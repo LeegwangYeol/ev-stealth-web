@@ -25,11 +25,13 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _strip_lone_surrogates,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
     determine_complaint_severity,
     encode_euc_kr_query,
+    extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
     extract_meta_content,
@@ -174,9 +176,9 @@ class BobaedreamScraper:
         self.ensure_warm_up()
         self._last_search_failed = False
         results = []
-        kw_str = str(keyword or "")
-        safe_code = urllib.parse.quote(str(board_code or "national").strip(), safe="")
-        safe_s_key = urllib.parse.quote(str(s_key or "sub_bod").strip(), safe="")
+        kw_str = _strip_lone_surrogates(str(keyword or ""))
+        safe_code = urllib.parse.quote(_strip_lone_surrogates(str(board_code or "national").strip()), safe="")
+        safe_s_key = urllib.parse.quote(_strip_lone_surrogates(str(s_key or "sub_bod").strip()), safe="")
         try:
             eff_pages = max(1, int(max_pages))
         except (ValueError, TypeError, OverflowError):
@@ -228,7 +230,7 @@ class BobaedreamScraper:
         body_html_region = strip_non_body_html(html_content)
         items = []
         # Match list entries with view links without polynomial regex backtracking
-        pattern = r'<a\b[^>]*\bhref=["\']([^"\'>\s]*view(?:\.php)?\?[^"\'>\s]*)["\'][^>]*>(.*?)</a>'
+        pattern = r'<a\b[^>]*\bhref=["\']([^"\'>\s]*view(?:\.php)?\?[^"\'>\s]*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
         matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
 
         seen_nos = set()
@@ -330,7 +332,7 @@ class BobaedreamScraper:
         body_html_region = strip_non_body_html(html_content)
         items = []
         seen_keys = set()
-        pattern = r'<dt[^>]*>\s*<a\b[^>]*\bhref=["\']([^"\']*view(?:\.php)?\?[^"\']*)["\'][^>]*>(.*?)</a>'
+        pattern = r'<dt[^>]*>\s*<a\b[^>]*\bhref=["\']([^"\']*view(?:\.php)?\?[^"\']*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
         matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
 
         for href, raw_title in matches:
@@ -408,13 +410,13 @@ class BobaedreamScraper:
         # Title extraction
         title = ""
         title_match = re.search(
-            r'<strong\b[^>]*\bclass=["\'][^"\']*\btitle\b[^"\']*["\'][^>]*>(.*?)</strong>',
+            r'<strong\b[^>]*\bclass=["\'][^"\']*\btitle\b[^"\']*["\'][^>]*>((?:(?!</?strong\b).)*?)</strong>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
         if not title_match:
             title_match = re.search(
-                r'<dt\b[^>]*\bclass=["\'][^"\']*\btit\b[^"\']*["\'][^>]*>(.*?)</dt>',
+                r'<dt\b[^>]*\bclass=["\'][^"\']*\btit\b[^"\']*["\'][^>]*>((?:(?!</?dt\b).)*?)</dt>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -426,13 +428,13 @@ class BobaedreamScraper:
         # Metadata extraction (author, date, views)
         author = ""
         author_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bauthor\b[^"\']*["\'][^>]*>(.*?)</span>',
+            r'<span\b[^>]*\bclass=["\'][^"\']*\bauthor\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
             body_html_region,
             re.DOTALL | re.IGNORECASE,
         )
         if not author_match:
             author_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\buserNick\b[^"\']*["\'][^>]*>(.*?)</span>',
+                r'<span\b[^>]*\bclass=["\'][^"\']*\buserNick\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
                 body_html_region,
                 re.DOTALL | re.IGNORECASE,
             )
@@ -502,18 +504,23 @@ class BobaedreamScraper:
                 if body_text:
                     break
 
-        # Comments extraction
+        # Comments extraction (balanced <dd> container extraction to preserve nested <dd> replies)
         comments = []
-        comment_matches = re.findall(
-            r'<dd\b[^>]*\bclass=["\'][^"\']*comment[^"\']*["\'][^>]*>((?:(?!</?dd\b).)*?)</dd>',
+        cmt_cls_re = re.compile(
+            r'(?<![\w-])class\s*=\s*(?:"[^"]*comment[^"]*"|\'[^\']*comment[^\']*\'|[^\s>]*comment[^\s>]*)',
+            re.IGNORECASE,
+        )
+        cmt_id_re = re.compile(r'(?<![\w-])id\s*=\s*(?:"cmt_\d+"|\'cmt_\d+\'|cmt_\d+(?=[\s>]|$))', re.IGNORECASE)
+        comment_matches = extract_all_balanced_tag_contents(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "dd",
+            lambda attrs: bool(cmt_cls_re.search(attrs)),
         )
         if not comment_matches:
-            comment_matches = re.findall(
-                r'<dd\b[^>]*\bid=["\']cmt_\d+["\'][^>]*>((?:(?!</?dd\b).)*?)</dd>',
+            comment_matches = extract_all_balanced_tag_contents(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "dd",
+                lambda attrs: bool(cmt_id_re.search(attrs)),
             )
 
         for c_html in comment_matches:

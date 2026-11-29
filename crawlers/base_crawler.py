@@ -163,6 +163,61 @@ def _has_class_token(attrs: str, token: str, partial: bool = False) -> bool:
     return tok_lower in cls_lower.split()
 
 
+_RE_LONE_SURROGATES = re.compile(r"[\ud800-\udfff]")
+
+
+def _strip_lone_surrogates(text: str) -> str:
+    """Replace lone UTF-16 surrogate codepoints so strings serialize cleanly as UTF-8."""
+    if not text:
+        return text
+    return _RE_LONE_SURROGATES.sub("\ufffd", text)
+
+
+def _sanitize_surrogate_obj(value: Any) -> Any:
+    """Recursively replace lone UTF-16 surrogates in strings, lists, and dicts."""
+    if isinstance(value, str):
+        return _strip_lone_surrogates(value)
+    if isinstance(value, list):
+        return [_sanitize_surrogate_obj(v) for v in value]
+    if isinstance(value, dict):
+        return {
+            (_strip_lone_surrogates(k) if isinstance(k, str) else k): _sanitize_surrogate_obj(v)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _find_tag_end(html_str: str, start: int) -> int:
+    """Find closing '>' of an HTML tag starting after tag name, skipping '>' inside '...' or \"...\" quotes in O(N) time."""
+    gt_idx = html_str.find(">", start)
+    if gt_idx == -1:
+        return -1
+    dq = html_str.find('"', start, gt_idx)
+    sq = html_str.find("'", start, gt_idx)
+    if dq == -1 and sq == -1:
+        return gt_idx
+    i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    quote = html_str[i]
+    n = len(html_str)
+    i += 1
+    while i < n:
+        close_q = html_str.find(quote, i)
+        if close_q == -1:
+            return gt_idx
+        i = close_q + 1
+        next_gt = html_str.find(">", i)
+        if next_gt == -1:
+            return gt_idx
+        ndq = html_str.find('"', i, next_gt)
+        nsq = html_str.find("'", i, next_gt)
+        if ndq == -1 and nsq == -1:
+            return next_gt
+        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        quote = html_str[i]
+        i += 1
+    return gt_idx
+
+
 def _iter_open_tags(
     masked_html: str,
     tag_names: Union[str, Tuple[str, ...]],
@@ -179,7 +234,7 @@ def _iter_open_tags(
         m = open_re.search(masked_html, pos)
         if not m:
             break
-        gt_idx = masked_html.find(">", m.end())
+        gt_idx = _find_tag_end(masked_html, m.end())
         if gt_idx == -1:
             break
         yield m.group(1), m.start(), gt_idx + 1, masked_html[m.end() : gt_idx]
@@ -206,7 +261,7 @@ def _extract_balanced_elements_from_masked(
         m = open_re.search(masked_html, pos)
         if not m:
             break
-        gt_idx = masked_html.find(">", m.end())
+        gt_idx = _find_tag_end(masked_html, m.end())
         if gt_idx == -1:
             break
         attrs = masked_html[m.end() : gt_idx]
@@ -225,7 +280,7 @@ def _extract_balanced_elements_from_masked(
             tm = token_re.search(masked_html, scan_pos)
             if not tm:
                 break
-            t_gt = masked_html.find(">", tm.end())
+            t_gt = _find_tag_end(masked_html, tm.end())
             if t_gt == -1:
                 break
             t_attrs = masked_html[tm.end() : t_gt]
@@ -281,7 +336,7 @@ def _iter_tag_elements(
         m = token_re.search(masked_html, pos)
         if not m:
             break
-        gt_idx = masked_html.find(">", m.end())
+        gt_idx = _find_tag_end(masked_html, m.end())
         if gt_idx == -1:
             break
         is_close = bool(m.group(1))
@@ -321,7 +376,7 @@ def _strip_elements_by_class(
         m = token_re.search(html_str, pos)
         if not m:
             break
-        gt_idx = html_str.find(">", m.end())
+        gt_idx = _find_tag_end(html_str, m.end())
         if gt_idx == -1:
             break
         is_close = bool(m.group(1))
@@ -801,7 +856,7 @@ class BaseCrawler(abc.ABC):
                                         continue
                                     if pid:
                                         seen_ids.add(pid)
-                                    norm_item = dict(item)
+                                    norm_item = _sanitize_surrogate_obj(dict(item))
                                     if "post_title" in norm_item and "title" not in norm_item:
                                         norm_item["title"] = norm_item["post_title"]
                                     if "post_url" in norm_item and "url" not in norm_item:

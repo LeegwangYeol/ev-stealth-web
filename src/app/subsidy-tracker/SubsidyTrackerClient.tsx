@@ -379,29 +379,29 @@ const TrackerHeader = React.memo(function TrackerHeader({
         <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
           <div className="text-xs font-medium text-slate-300">총 공고 대수</div>
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-100 mt-1">
-            {(Number.isFinite(summary?.total_announced_units) ? Math.max(0, summary.total_announced_units) : 0).toLocaleString()}
+            {(Number.isFinite(summary?.total_announced_units) ? Math.max(0, summary.total_announced_units) : 0).toLocaleString('ko-KR')}
             <span className="text-xs font-normal text-slate-300 ml-1">대</span>
           </div>
           <div className="text-[11px] text-slate-300 mt-1">
-            총 배정 예산 {(Number.isFinite(summary?.total_budget_billion_krw) ? Math.max(0, summary.total_budget_billion_krw) : 0).toLocaleString()}억 원
+            총 배정 예산 {(Number.isFinite(summary?.total_budget_billion_krw) ? Math.max(0, summary.total_budget_billion_krw) : 0).toLocaleString('ko-KR')}억 원
           </div>
         </div>
 
         <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
           <div className="text-xs font-medium text-slate-300">총 접수 대수</div>
           <div className="text-2xl sm:text-3xl font-extrabold text-blue-400 mt-1">
-            {(Number.isFinite(summary?.total_applied_units) ? Math.max(0, summary.total_applied_units) : 0).toLocaleString()}
+            {(Number.isFinite(summary?.total_applied_units) ? Math.max(0, summary.total_applied_units) : 0).toLocaleString('ko-KR')}
             <span className="text-xs font-normal text-slate-300 ml-1">대</span>
           </div>
           <div className="text-[11px] text-slate-300 mt-1">
-            출고 완료: {(Number.isFinite(summary?.total_delivered_units) ? Math.max(0, summary.total_delivered_units) : 0).toLocaleString()}대
+            출고 완료: {(Number.isFinite(summary?.total_delivered_units) ? Math.max(0, summary.total_delivered_units) : 0).toLocaleString('ko-KR')}대
           </div>
         </div>
 
         <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
           <div className="text-xs font-medium text-slate-300">전국 잔여 대수</div>
           <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400 mt-1">
-            {(Number.isFinite(summary?.total_remaining_units) ? Math.max(0, summary.total_remaining_units) : 0).toLocaleString()}
+            {(Number.isFinite(summary?.total_remaining_units) ? Math.max(0, summary.total_remaining_units) : 0).toLocaleString('ko-KR')}
             <span className="text-xs font-normal text-slate-300 ml-1">대</span>
           </div>
           <div className="text-[11px] text-slate-300 mt-1">
@@ -1322,11 +1322,11 @@ const RegionCard = React.memo(function RegionCard({
           <div>
             <span className="font-semibold text-slate-200">{muni.name_ko || '세부 지자체'}</span>
             <span className="text-slate-300 ml-2">
-              {((muniLocalSubsidy) / 10000).toLocaleString()}만 원
+              {((muniLocalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-slate-300">잔여 {muniRemaining.toLocaleString()}대</span>
+            <span className="text-slate-300">잔여 {muniRemaining.toLocaleString('ko-KR')}대</span>
             <SubsidyBadge status={muniStatus} />
             <span className="font-mono text-amber-300 font-semibold text-[10px]">
               {muniDepletion.toFixed(1)}%
@@ -1370,7 +1370,7 @@ const RegionCard = React.memo(function RegionCard({
             showDetails={true}
           />
           <div className="sr-only">
-            잔여 <strong>{safeRemaining.toLocaleString()}</strong> / {announcedUnits.toLocaleString()}대 (출고 대기: {pendingUnits.toLocaleString()}대)
+            잔여 <strong>{safeRemaining.toLocaleString()}</strong> / {announcedUnits.toLocaleString()}대 (출고 대기: {pendingUnits.toLocaleString('ko-KR')}대)
           </div>
         </div>
 
@@ -1379,13 +1379,13 @@ const RegionCard = React.memo(function RegionCard({
           <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
             <div className="text-[11px] text-slate-300">지자체 최대 지원금</div>
             <div className="text-sm font-bold text-slate-200 mt-0.5">
-              {((Number.isFinite(cat?.max_local_subsidy_krw) ? Math.max(0, cat.max_local_subsidy_krw) : 0) / 10000).toLocaleString()}만 원
+              {((Number.isFinite(cat?.max_local_subsidy_krw) ? Math.max(0, cat.max_local_subsidy_krw) : 0) / 10000).toLocaleString('ko-KR')}만 원
             </div>
           </div>
           <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
             <div className="text-[11px] text-slate-300">국비+지방비 합산 최대</div>
             <div className="text-sm font-bold text-amber-400 mt-0.5">
-              {((Number.isFinite(cat?.max_total_subsidy_krw) ? Math.max(0, cat.max_total_subsidy_krw) : 0) / 10000).toLocaleString()}만 원
+              {((Number.isFinite(cat?.max_total_subsidy_krw) ? Math.max(0, cat.max_total_subsidy_krw) : 0) / 10000).toLocaleString('ko-KR')}만 원
             </div>
           </div>
         </div>
@@ -1705,7 +1705,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               ) : (
                 models.map((model, idx) => (
                   <option key={model.model_id || `model-${idx}`} value={model.model_id || model.name_ko || ''}>
-                    {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {((Number.isFinite(model.base_price_krw) ? Math.max(0, model.base_price_krw) : 0) / 10000).toLocaleString()}만 원)
+                    {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {((Number.isFinite(model.base_price_krw) ? Math.max(0, model.base_price_krw) : 0) / 10000).toLocaleString('ko-KR')}만 원)
                   </option>
                 ))
               )}
@@ -1750,7 +1750,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between text-xs text-slate-300 gap-2">
                 <span>배터리: <strong>{activeModel.battery_type || 'N/A'}</strong> ({toSafeNonNeg(activeModel.battery_capacity_kwh)} kWh)</span>
                 <span>1회 충전 주행거리: <strong>{toSafeNonNeg(activeModel.rated_range_km)} km</strong></span>
-                <span>기본 출고가: <strong>{(toSafeNonNeg(activeModel.base_price_krw) / 10000).toLocaleString()}만 원</strong></span>
+                <span>기본 출고가: <strong>{(toSafeNonNeg(activeModel.base_price_krw) / 10000).toLocaleString('ko-KR')}만 원</strong></span>
               </div>
             )}
           </div>
@@ -1958,7 +1958,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <div className="flex justify-between items-center text-slate-300">
               <span>차량 출고가 (MSRP)</span>
               <span className="font-semibold text-slate-100">
-                {toSafeNonNeg(calculationResult.msrpKrw).toLocaleString()}원
+                {toSafeNonNeg(calculationResult.msrpKrw).toLocaleString('ko-KR')}원
               </span>
             </div>
 
@@ -1972,14 +1972,14 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <div className="flex justify-between items-center text-blue-400">
               <span>(-) 국비 보조금</span>
               <span className="font-semibold">
-                -{toSafeNonNeg(calculationResult.nationalSubsidyKrw).toLocaleString()}원
+                -{toSafeNonNeg(calculationResult.nationalSubsidyKrw).toLocaleString('ko-KR')}원
               </span>
             </div>
 
             <div className="flex justify-between items-center text-blue-400">
               <span>(-) 지자체 지방비 보조금</span>
               <span className="font-semibold">
-                -{toSafeNonNeg(calculationResult.localSubsidyKrw).toLocaleString()}원
+                -{toSafeNonNeg(calculationResult.localSubsidyKrw).toLocaleString('ko-KR')}원
               </span>
             </div>
 
@@ -1987,7 +1987,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               <div className="flex justify-between items-center text-emerald-400">
                 <span>(-) 추가 지원 &amp; 특별 가산금</span>
                 <span className="font-semibold">
-                  -{toSafeNonNeg(calculationResult.additionalGrantsKrw).toLocaleString()}원
+                  -{toSafeNonNeg(calculationResult.additionalGrantsKrw).toLocaleString('ko-KR')}원
                 </span>
               </div>
             )}
@@ -1998,7 +1998,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <div className="flex justify-between items-center text-xs text-slate-300">
               <span>총 지원 혜택 금액</span>
               <span className="font-bold text-slate-200">
-                {toSafeNonNeg(calculationResult.totalSubsidyKrw).toLocaleString()}원
+                {toSafeNonNeg(calculationResult.totalSubsidyKrw).toLocaleString('ko-KR')}원
               </span>
             </div>
           </div>
@@ -2014,11 +2014,11 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               최종 실구매 체감가 (소비자 부담액)
             </span>
             <div className="text-3xl sm:text-4xl font-black text-emerald-400 tracking-tight">
-              {(Math.round(toSafeNonNeg(calculationResult.netPurchasePriceKrw) / 10000) || 0).toLocaleString()}
+              {(Math.round(toSafeNonNeg(calculationResult.netPurchasePriceKrw) / 10000) || 0).toLocaleString('ko-KR')}
               <span className="text-xl sm:text-2xl font-bold ml-1 text-emerald-200">만 원</span>
             </div>
             <div className="text-[11px] text-emerald-300">
-              (정확한 금액: {toSafeNonNeg(calculationResult.netPurchasePriceKrw).toLocaleString()}원)
+              (정확한 금액: {toSafeNonNeg(calculationResult.netPurchasePriceKrw).toLocaleString('ko-KR')}원)
             </div>
           </div>
 
