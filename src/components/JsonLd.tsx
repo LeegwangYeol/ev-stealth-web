@@ -14,13 +14,18 @@ export const JsonLd = memo(function JsonLd({ data, id }: JsonLdProps) {
   // Sanitize JSON-LD to prevent script breakout XSS (e.g. </script> injection), unicode escaping, and prototype pollution
   const safeJsonString = useMemo(() => serializeJsonLd(data), [data]);
 
-  if (!safeJsonString || safeJsonString === '{}' || safeJsonString === '[]') {
+  if (
+    !safeJsonString ||
+    safeJsonString === '{}' ||
+    safeJsonString === '[]' ||
+    (safeJsonString[0] !== '{' && safeJsonString[0] !== '[')
+  ) {
     return null;
   }
 
   return (
     <script
-      id={id}
+      id={id || undefined}
       type="application/ld+json"
       dangerouslySetInnerHTML={{
         __html: safeJsonString,

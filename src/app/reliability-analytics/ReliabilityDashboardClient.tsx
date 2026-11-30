@@ -80,11 +80,13 @@ const CATEGORY_KEYWORDS: Record<string, string[]> = {
   COLD_WEATHER: ['혹한기', '동절기', '저온', '히트펌프', '옥토밸브', '난방'],
 };
 
+const CATEGORY_KEYWORD_ENTRIES = Object.entries(CATEGORY_KEYWORDS);
+
 /**
  * Fuzzy brand resolver for deep-linking query parameter (?brand=...)
  */
 export function resolveBrandId(input: string, brands: BrandReliability[] = []): string | null {
-  if (!input || !Array.isArray(brands)) return null;
+  if (typeof input !== 'string' || !input || !Array.isArray(brands)) return null;
   const clean = input.slice(0, 100).trim().toLowerCase();
   if (!clean) return null;
   if (clean === 'all') return 'ALL';
@@ -115,7 +117,7 @@ export function resolveBrandId(input: string, brands: BrandReliability[] = []): 
  * Fuzzy category resolver for deep-linking query parameter (?category=...)
  */
 function resolveCategoryKey(input: string, categories: DefectCategoryMetadata[] = []): string | null {
-  if (!input || !Array.isArray(categories)) return null;
+  if (typeof input !== 'string' || !input || !Array.isArray(categories)) return null;
   const bounded = input.slice(0, 100);
   const clean = bounded.trim().toUpperCase();
   if (!clean) return null;
@@ -645,7 +647,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
       for (const y of yearEvals) {
         if (!y || typeof y !== 'object') continue;
         if (y.verdict) verdicts.add(y.verdict);
-        if (typeof y.year === 'number') {
+        if (typeof y.year === 'number' && Number.isFinite(y.year)) {
           if (y.year <= 2020) hasEarlyYear = true;
           if (y.year >= 2021 && y.year <= 2023) hasMidYear = true;
           if (y.year >= 2024) hasLateYear = true;
@@ -658,7 +660,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
         evalTexts.push(defectText);
         if (cleanQuote) evalTexts.push(cleanQuote.toLowerCase());
 
-        for (const [catKey, kws] of Object.entries(CATEGORY_KEYWORDS)) {
+        for (const [catKey, kws] of CATEGORY_KEYWORD_ENTRIES) {
           if (!categoryMatch.has(catKey)) {
             if (kws.some((kw) => defectText.includes(kw))) {
               categoryMatch.add(catKey);
@@ -787,17 +789,18 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   // Sorted models with deterministic tie-breakers
   const sortedModels = useMemo(() => {
     const sorted = [...filteredModels];
+
     if (sortBy === 'DSI_DESC') {
       sorted.sort((a, b) => {
-        const dsiA = Number.isFinite(a.avg_dsi) ? a.avg_dsi : 0;
-        const dsiB = Number.isFinite(b.avg_dsi) ? b.avg_dsi : 0;
+        const dsiA = Number.isFinite(a.avg_dsi) ? Math.min(100, Math.max(0, a.avg_dsi)) + 0 : 0;
+        const dsiB = Number.isFinite(b.avg_dsi) ? Math.min(100, Math.max(0, b.avg_dsi)) + 0 : 0;
         if (dsiB !== dsiA) return dsiB - dsiA;
         return (a.name || '').localeCompare(b.name || '', 'ko');
       });
     } else if (sortBy === 'DSI_ASC') {
       sorted.sort((a, b) => {
-        const dsiA = Number.isFinite(a.avg_dsi) ? a.avg_dsi : 0;
-        const dsiB = Number.isFinite(b.avg_dsi) ? b.avg_dsi : 0;
+        const dsiA = Number.isFinite(a.avg_dsi) ? Math.min(100, Math.max(0, a.avg_dsi)) + 0 : 0;
+        const dsiB = Number.isFinite(b.avg_dsi) ? Math.min(100, Math.max(0, b.avg_dsi)) + 0 : 0;
         if (dsiA !== dsiB) return dsiA - dsiB;
         return (a.name || '').localeCompare(b.name || '', 'ko');
       });
@@ -819,8 +822,8 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
           : 99;
         const diff = orderA - orderB;
         if (diff !== 0) return diff;
-        const dsiA = Number.isFinite(a.avg_dsi) ? a.avg_dsi : 0;
-        const dsiB = Number.isFinite(b.avg_dsi) ? b.avg_dsi : 0;
+        const dsiA = Number.isFinite(a.avg_dsi) ? Math.min(100, Math.max(0, a.avg_dsi)) + 0 : 0;
+        const dsiB = Number.isFinite(b.avg_dsi) ? Math.min(100, Math.max(0, b.avg_dsi)) + 0 : 0;
         if (dsiA !== dsiB) return dsiA - dsiB;
         return (a.name || '').localeCompare(b.name || '', 'ko');
       });
@@ -832,21 +835,20 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
 
   // Sorted brands by overall DSI ascending (best reliability to worst)
   const sortedBrands = useMemo(() => {
-    return [...brands]
-      .filter((b): b is BrandReliability => Boolean(b && typeof b === 'object'))
-      .sort((a, b) => {
-        const dsiA = Number.isFinite(a.overall_dsi) ? a.overall_dsi : 0;
-        const dsiB = Number.isFinite(b.overall_dsi) ? b.overall_dsi : 0;
-        return dsiA - dsiB;
-      });
+    return [...brands].sort((a, b) => {
+      const dsiA = Number.isFinite(a.overall_dsi) ? Math.min(100, Math.max(0, a.overall_dsi)) + 0 : 0;
+      const dsiB = Number.isFinite(b.overall_dsi) ? Math.min(100, Math.max(0, b.overall_dsi)) + 0 : 0;
+      if (dsiA !== dsiB) return dsiA - dsiB;
+      return (a.name_ko || '').localeCompare(b.name_ko || '', 'ko');
+    });
   }, [brands]);
 
   // Top defect category computed dynamically with defensive fallback
   const topCategory = useMemo(() => {
     if (!categories.length) return null;
     return [...categories].sort((a, b) => {
-      const shareA = Number.isFinite(a.industry_share_pct) ? a.industry_share_pct : 0;
-      const shareB = Number.isFinite(b.industry_share_pct) ? b.industry_share_pct : 0;
+      const shareA = Number.isFinite(a.industry_share_pct) ? Math.min(100, Math.max(0, a.industry_share_pct)) + 0 : 0;
+      const shareB = Number.isFinite(b.industry_share_pct) ? Math.min(100, Math.max(0, b.industry_share_pct)) + 0 : 0;
       return shareB - shareA;
     })[0];
   }, [categories]);
@@ -854,7 +856,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   // Total category share for safe 100% proportional rendering
   const totalCategoryShare = useMemo(() => {
     return categories.reduce(
-      (sum, c) => sum + (Number.isFinite(c.industry_share_pct) ? Math.max(0, c.industry_share_pct) : 0),
+      (sum, c) => sum + (Number.isFinite(c.industry_share_pct) ? Math.min(100, Math.max(0, c.industry_share_pct)) + 0 : 0),
       0
     );
   }, [categories]);
@@ -868,8 +870,8 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     if (!sortedBrands.length) return '브랜드별 종합 결함 심각도 지수 시각화 차트입니다.';
     const bestBrand = sortedBrands[0];
     const worstBrand = sortedBrands[sortedBrands.length - 1];
-    const bestDsi = Number.isFinite(bestBrand?.overall_dsi) ? bestBrand.overall_dsi : 0;
-    const worstDsi = Number.isFinite(worstBrand?.overall_dsi) ? worstBrand.overall_dsi : 0;
+    const bestDsi = Number.isFinite(bestBrand?.overall_dsi) ? Math.min(100, Math.max(0, bestBrand.overall_dsi)) + 0 : 0;
+    const worstDsi = Number.isFinite(worstBrand?.overall_dsi) ? Math.min(100, Math.max(0, worstBrand.overall_dsi)) + 0 : 0;
     return `${sortedBrands.length}대 전기차 제조사별 결함 심각도 지수(DSI 0~100점, 낮을수록 우수) 수평 막대 차트입니다. 최저(최우수) DSI는 ${bestBrand?.name_ko || ''}(${bestDsi}점), 최고(주의) DSI는 ${worstBrand?.name_ko || ''}(${worstDsi}점)입니다. 아래에 전체 브랜드별 스크린 리더용 데이터 표가 제공됩니다.`;
   }, [sortedBrands]);
 
@@ -1666,9 +1668,14 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                     {sortedBrands.map((brand, i) => {
                       const y = 24 + i * 52;
                       const safeDsi = Number.isFinite(brand.overall_dsi)
-                        ? Math.min(100, Math.max(0, brand.overall_dsi))
+                        ? Math.min(100, Math.max(0, brand.overall_dsi)) + 0
                         : 0;
-                      const safeReports = Number.isFinite(brand.total_reports) ? brand.total_reports : 0;
+                      const safeCritRate = Number.isFinite(brand.critical_issue_rate)
+                        ? Math.min(100, Math.max(0, brand.critical_issue_rate)) + 0
+                        : 0;
+                      const safeReports = Number.isFinite(brand.total_reports)
+                        ? Math.max(0, Math.floor(brand.total_reports)) + 0
+                        : 0;
                       const barWidth = Math.max(12, (safeDsi / 100) * 480);
                       const barFill =
                         safeDsi < 50
@@ -1687,7 +1694,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                           tabIndex={0}
                           role="button"
                           aria-pressed={selectedBrand === brand.id}
-                          aria-label={`${brand.name_ko} (${brand.name_en}), DSI ${safeDsi}점, 치명 결함율 ${Number.isFinite(brand.critical_issue_rate) ? brand.critical_issue_rate : 0}%, 총 ${safeReports.toLocaleString('ko-KR')}건 제보`}
+                          aria-label={`${brand.name_ko || ''} (${brand.name_en || ''}), DSI ${safeDsi}점, 치명 결함율 ${safeCritRate}%, 총 ${safeReports.toLocaleString('ko-KR')}건 제보`}
                           onMouseEnter={() => setHoveredSvgBrand(brand)}
                           onFocus={() => setHoveredSvgBrand(brand)}
                           onClick={() => handleBrandToggle(brand.id)}
@@ -1717,7 +1724,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                             fontSize="11"
                             fontWeight="bold"
                           >
-                            {brand.name_ko}
+                            {brand.name_ko || ''}
                           </text>
                           <rect
                             x="120"
@@ -1807,7 +1814,8 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   </thead>
                   <tbody>
                     {sortedBrands.map((b, i) => {
-                      const dsi = Number.isFinite(b.overall_dsi) ? b.overall_dsi : 0;
+                      const dsi = Number.isFinite(b.overall_dsi) ? Math.min(100, Math.max(0, b.overall_dsi)) + 0 : 0;
+                      const critRate = Number.isFinite(b.critical_issue_rate) ? Math.min(100, Math.max(0, b.critical_issue_rate)) + 0 : 0;
                       const riskLabel = dsi < 50 ? '안전' : dsi < 60 ? '보통' : dsi < 65 ? '주의' : '위험';
                       return (
                         <tr key={b.id}>
@@ -1815,7 +1823,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                           <th scope="row">{b.name_ko} ({b.name_en})</th>
                           <td>{b.country}</td>
                           <td>{Array.isArray(b.models) ? b.models.length : 0}개 모델</td>
-                          <td>{Number.isFinite(b.critical_issue_rate) ? b.critical_issue_rate : 0}%</td>
+                          <td>{critRate}%</td>
                           <td>{dsi}점</td>
                           <td>{riskLabel}</td>
                         </tr>
@@ -2514,7 +2522,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       className="w-full h-6 rounded-xl overflow-hidden flex shadow-inner border border-slate-200"
                     >
                       {categories.map((cat) => {
-                        const safeShare = Number.isFinite(cat.industry_share_pct) ? Math.max(0, cat.industry_share_pct) : 0;
+                        const safeShare = Number.isFinite(cat.industry_share_pct) ? Math.min(100, Math.max(0, cat.industry_share_pct)) + 0 : 0;
                         if (safeShare === 0) return null;
                         const baseTotal = totalCategoryShare > 0 ? totalCategoryShare : 100;
                         const normalizedWidth = (safeShare / baseTotal) * 100;
@@ -3012,9 +3020,9 @@ const ModelCardItem = React.memo(function ModelCardItem({ model }: ModelCardItem
           </div>
           <div
             className={`px-3 py-1 rounded-2xl border font-black text-sm sm:text-base shrink-0 ${gradeStyle.bg} ${gradeStyle.text} ${gradeStyle.border}`}
-            title={`내구성 등급: ${model.overall_grade}`}
+            title={`내구성 등급: ${model.overall_grade || '-'}`}
           >
-            {model.overall_grade} 등급
+            {model.overall_grade || '-'} 등급
           </div>
         </div>
 

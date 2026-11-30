@@ -83,7 +83,7 @@ RE_POST_NUMERIC = re.compile(r"/(\d{4,})(?:[/?#]|$)", re.IGNORECASE)
 
 
 _RE_TD_OPEN = re.compile(r"<td(?=[\s>/])", re.IGNORECASE)
-_RE_TD_CLOSE = re.compile(r"</td\s*>", re.IGNORECASE)
+_RE_TD_TOKEN = re.compile(r"<(/?)td(?=[\s>/])", re.IGNORECASE)
 _RE_FALLBACK_VIEW_PATH = re.compile(r"(?:^|/)view/?$", re.IGNORECASE)
 _RE_FALLBACK_QUERY_NO = re.compile(r"(?:^|&)no=(\d+)", re.IGNORECASE)
 _RE_FALLBACK_PATH_NO = re.compile(
@@ -91,12 +91,80 @@ _RE_FALLBACK_PATH_NO = re.compile(
     re.IGNORECASE,
 )
 
+_RE_ACCESS_ERROR_TITLE = re.compile(
+    r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>",
+    re.IGNORECASE,
+)
+_RE_ABNORMAL_ACCESS = re.compile(r"(?:비정상적인|잘못된)\s*(?:접근|요청)입니다", re.IGNORECASE)
+_RE_IP_BLOCKED = re.compile(r"(?:접근이\s*차단되었습니다|(?:차단된|제한된)\s*(?:아이피|IP)|매니저가\s*차단)", re.IGNORECASE)
+_RE_CAPTCHA_CHALLENGE = re.compile(r"(?:자동\s*방지\s*문자|보안\s*문자를\s*입력|reCAPTCHA|hCaptcha)", re.IGNORECASE)
+_RE_MAINTENANCE = re.compile(r"(?:서비스\s*점검\s*중|시스템\s*점검\s*중)", re.IGNORECASE)
+
+_DELETED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
+    (pat.startswith("alert"), re.compile(pat, re.IGNORECASE))
+    for pat in (
+        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*게시물",
+        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*글",
+        r"alert\s*\(\s*['\"][^'\"]*존재하지\s*않는\s*게시물",
+        r"alert\s*\(\s*['\"][^'\"]*삭제되었거나\s*존재하지\s*않는",
+        r"alert\s*\(\s*['\"][^'\"]*해당\s*게시물이\s*(?:없|삭제)",
+        r"alert\s*\(\s*['\"][^'\"]*게시글이\s*삭제",
+        r"삭제된\s*게시물입니다",
+        r"존재하지\s*않는\s*게시물입니다",
+        r"삭제되었거나\s*없는\s*게시물입니다",
+        r"해당\s*게시물이\s*없습니다",
+        r"요청하신\s*게시물을\s*찾을\s*수\s*없습니다",
+        r"관리자에\s*의해\s*삭제된\s*게시글",
+        r"작성자에\s*의해\s*삭제된\s*게시글",
+    )
+)
+
+_RESTRICTED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
+    (pat.startswith("alert"), re.compile(pat, re.IGNORECASE))
+    for pat in (
+        r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
+        r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
+        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
+        r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",
+        r"로그인이\s*필요한\s*서비스입니다",
+        r"로그인\s*후\s*이용\s*(?:가능|바랍니다|하십시오)",
+        r"접근\s*권한이\s*없습니다",
+        r"성인\s*인증이\s*필요한\s*게시물입니다",
+        r"해당\s*갤러리는\s*접근이\s*제한되었습니다",
+        r"폐쇄된\s*갤러리입니다",
+        r"존재하지\s*않는\s*갤러리입니다",
+        r"글쓰기(?:와\s*댓글)?이\s*제한된",
+    )
+)
+
+_RE_TS_MIN_AGO = re.compile(r"(\d+)\s*분\s*전")
+_RE_TS_HR_AGO = re.compile(r"(\d+)\s*시간\s*전")
+_RE_TS_DAY_AGO = re.compile(r"(\d+)\s*일\s*전")
+_RE_TS_TIME_SEARCH = re.compile(r"(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?", re.IGNORECASE)
+_RE_TS_KR_DATE = re.compile(
+    r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:(?:\s*\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+_RE_TS_FULL_DATE = re.compile(
+    r"(?<!\d)(\d{4})[./\-\s]+(\d{1,2})[./\-\s]+(\d{1,2})\.?(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+_RE_TS_YYMMDD_DATE = re.compile(
+    r"^(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+    re.IGNORECASE,
+)
+_RE_TS_AMPM_TIME = re.compile(r"^(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$", re.IGNORECASE)
+_RE_TS_TIME_ONLY = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+_RE_TS_MONTH_DAY = re.compile(
+    r"^(\d{1,2})[./\-](\d{1,2})(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+    re.IGNORECASE,
+)
+
 
 def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]:
-    """Extract inner HTML of the first <td> with class_token in strict O(N) time."""
+    """Extract inner HTML of the first <td> with class_token in strict O(N) time with balanced nested <td> support."""
     if not row_html or not class_token:
         return None
-    token_lower = class_token.lower()
     pos = 0
     n = len(row_html)
     while pos < n:
@@ -107,19 +175,28 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
         if gt_idx == -1:
             return None
         attrs = row_html[m.end() : gt_idx]
-        if token_lower in attrs.lower():
-            cls_m = re.search(
-                r'(?<![\w-])class\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-                attrs,
-                re.IGNORECASE,
-            )
-            cls_val = (cls_m.group(1) or cls_m.group(2) or cls_m.group(3) or "") if cls_m else ""
-            if token_lower in cls_val.lower().split():
-                close_m = _RE_TD_CLOSE.search(row_html, gt_idx + 1)
-                if not close_m:
-                    return None
-                return row_html[gt_idx + 1 : close_m.start()]
-        pos = gt_idx + 1
+        body_start = gt_idx + 1
+        if attrs.rstrip().endswith("/") or not _has_class_token(attrs, class_token):
+            pos = body_start
+            continue
+        depth = 1
+        scan_pos = body_start
+        while scan_pos < n:
+            tm = _RE_TD_TOKEN.search(row_html, scan_pos)
+            if not tm:
+                return None
+            t_gt = _find_tag_end(row_html, tm.end())
+            if t_gt == -1:
+                return None
+            t_attrs = row_html[tm.end() : t_gt]
+            scan_pos = t_gt + 1
+            if tm.group(1):
+                depth -= 1
+                if depth == 0:
+                    return row_html[body_start:tm.start()]
+            elif not t_attrs.rstrip().endswith("/"):
+                depth += 1
+        return None
     return None
 
 
@@ -160,7 +237,7 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
         or "challenges.cloudflare.com" in html_content
     ):
         return True, "cloudflare_challenge"
-    if re.search(r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>", html_content, re.IGNORECASE):
+    if _RE_ACCESS_ERROR_TITLE.search(html_content):
         return True, "access_denied"
 
     # 2. Check if page has actual substantial article body:
@@ -180,60 +257,29 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
             break
 
     if not has_large_body:
-        if re.search(r"(?:비정상적인|잘못된)\s*(?:접근|요청)입니다", masked_html, re.IGNORECASE):
+        if _RE_ABNORMAL_ACCESS.search(masked_html):
             return True, "abnormal_access_blocked"
-        if re.search(r"(?:접근이\s*차단되었습니다|(?:차단된|제한된)\s*(?:아이피|IP)|매니저가\s*차단)", masked_html, re.IGNORECASE):
+        if _RE_IP_BLOCKED.search(masked_html):
             return True, "ip_blocked"
-        if re.search(r"(?:자동\s*방지\s*문자|보안\s*문자를\s*입력|reCAPTCHA|hCaptcha)", masked_html, re.IGNORECASE):
+        if _RE_CAPTCHA_CHALLENGE.search(masked_html):
             return True, "captcha_challenge"
-        if re.search(r"(?:서비스\s*점검\s*중|시스템\s*점검\s*중)", masked_html, re.IGNORECASE):
+        if _RE_MAINTENANCE.search(masked_html):
             return True, "service_maintenance"
 
     # Deleted or Non-existent posts
-    deleted_patterns = [
-        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*게시물",
-        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*글",
-        r"alert\s*\(\s*['\"][^'\"]*존재하지\s*않는\s*게시물",
-        r"alert\s*\(\s*['\"][^'\"]*삭제되었거나\s*존재하지\s*않는",
-        r"alert\s*\(\s*['\"][^'\"]*해당\s*게시물이\s*(?:없|삭제)",
-        r"alert\s*\(\s*['\"][^'\"]*게시글이\s*삭제",
-        r"삭제된\s*게시물입니다",
-        r"존재하지\s*않는\s*게시물입니다",
-        r"삭제되었거나\s*없는\s*게시물입니다",
-        r"해당\s*게시물이\s*없습니다",
-        r"요청하신\s*게시물을\s*찾을\s*수\s*없습니다",
-        r"관리자에\s*의해\s*삭제된\s*게시글",
-        r"작성자에\s*의해\s*삭제된\s*게시글",
-    ]
-    for pat in deleted_patterns:
-        is_alert = pat.startswith("alert")
+    for is_alert, pat_re in _DELETED_PATTERNS:
         if has_large_body and not is_alert:
             continue
         target_str = html_content if is_alert else masked_html
-        if re.search(pat, target_str, re.IGNORECASE):
+        if pat_re.search(target_str):
             return True, "deleted_post"
 
     # 3. Secret / Restricted / Member-only posts
-    restricted_patterns = [
-        r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
-        r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
-        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
-        r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",
-        r"로그인이\s*필요한\s*서비스입니다",
-        r"로그인\s*후\s*이용\s*(?:가능|바랍니다|하십시오)",
-        r"접근\s*권한이\s*없습니다",
-        r"성인\s*인증이\s*필요한\s*게시물입니다",
-        r"해당\s*갤러리는\s*접근이\s*제한되었습니다",
-        r"폐쇄된\s*갤러리입니다",
-        r"존재하지\s*않는\s*갤러리입니다",
-        r"글쓰기(?:와\s*댓글)?이\s*제한된",
-    ]
-    for pat in restricted_patterns:
-        is_alert = pat.startswith("alert")
+    for is_alert, pat_re in _RESTRICTED_PATTERNS:
         if has_large_body and not is_alert:
             continue
         target_str = html_content if is_alert else masked_html
-        if re.search(pat, target_str, re.IGNORECASE):
+        if pat_re.search(target_str):
             return True, "restricted_post"
 
     return False, ""
@@ -264,19 +310,19 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
     # 2. Relative times: "방금", "10분 전", "1시간 전", "어제", "그저께"
     if "방금" in raw:
         return now.isoformat()
-    rel_min = re.search(r"(\d+)\s*분\s*전", raw)
+    rel_min = _RE_TS_MIN_AGO.search(raw)
     if rel_min:
         try:
             return (now - datetime.timedelta(minutes=int(rel_min.group(1)))).isoformat()
         except (ValueError, OverflowError):
             return now.isoformat()
-    rel_hour = re.search(r"(\d+)\s*시간\s*전", raw)
+    rel_hour = _RE_TS_HR_AGO.search(raw)
     if rel_hour:
         try:
             return (now - datetime.timedelta(hours=int(rel_hour.group(1)))).isoformat()
         except (ValueError, OverflowError):
             return now.isoformat()
-    rel_day = re.search(r"(\d+)\s*일\s*전", raw)
+    rel_day = _RE_TS_DAY_AGO.search(raw)
     if rel_day:
         try:
             return (now - datetime.timedelta(days=int(rel_day.group(1)))).isoformat()
@@ -286,7 +332,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
         return (now - datetime.timedelta(days=2)).isoformat()
     if "어제" in raw:
         yesterday = now - datetime.timedelta(days=1)
-        time_part = re.search(r"(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?", raw, re.IGNORECASE)
+        time_part = _RE_TS_TIME_SEARCH.search(raw)
         if time_part:
             try:
                 meridiem = time_part.group(1).upper() if time_part.group(1) else None
@@ -303,11 +349,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
         return yesterday.isoformat()
 
     # 2b. Korean format with 년, 월, 일: "2026년 9월 8일 (화) 오후 02:15"
-    kr_date = re.search(
-        r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*(?:\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
-        raw,
-        re.IGNORECASE,
-    )
+    kr_date = _RE_TS_KR_DATE.search(raw)
     if kr_date:
         try:
             y = int(kr_date.group(1))
@@ -327,11 +369,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # 3. Full timestamp: "2026-09-08 10:11:21" or "2026.09.08 (화) 오후 10:11" or "2026.9.8"
-    full_match = re.search(
-        r"(?<!\d)(\d{4})[./\-\s]+(\d{1,2})[./\-\s]+(\d{1,2})\.?(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
-        raw,
-        re.IGNORECASE,
-    )
+    full_match = _RE_TS_FULL_DATE.search(raw)
     if full_match:
         try:
             year = int(full_match.group(1))
@@ -351,11 +389,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # 4. Case: "YY/MM/DD" or "YY.MM.DD"
-    yymmdd_match = re.match(
-        r"^(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
-        raw,
-        re.IGNORECASE,
-    )
+    yymmdd_match = _RE_TS_YYMMDD_DATE.match(raw)
     if yymmdd_match:
         try:
             yy = int(yymmdd_match.group(1))
@@ -376,7 +410,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # 5. Time only: "10:11" or "10:11:20" or "오후 02:15"
-    ampm_time = re.match(r"^(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw, re.IGNORECASE)
+    ampm_time = _RE_TS_AMPM_TIME.match(raw)
     if ampm_time:
         try:
             meridiem = ampm_time.group(1).upper()
@@ -392,7 +426,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
         except (ValueError, OverflowError):
             return now.isoformat()
 
-    time_match = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw)
+    time_match = _RE_TS_TIME_ONLY.match(raw)
     if time_match:
         try:
             hour = int(time_match.group(1))
@@ -404,11 +438,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # 6. Month-day: "09.08" or "09.08 10:11"
-    md_match = re.match(
-        r"^(\d{1,2})[./\-](\d{1,2})(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
-        raw,
-        re.IGNORECASE,
-    )
+    md_match = _RE_TS_MONTH_DAY.match(raw)
     if md_match:
         try:
             month = int(md_match.group(1))
@@ -557,7 +587,7 @@ class DCInsideCrawler(BaseCrawler):
     def build_list_url(self, gallery_id: str, page: int = 1) -> str:
         """Build standard gallery list URL."""
         prefix = self.get_gallery_prefix(gallery_id)
-        gid = urllib.parse.quote(str(gallery_id or "").strip(), safe="")
+        gid = urllib.parse.quote(_strip_lone_surrogates(str(gallery_id or "").strip()), safe="")
         eff_page = _normalize_pages(page, default=1, max_pages=100000)
         return f"{DC_BASE_URL}/{prefix}/lists/?id={gid}&page={eff_page}"
 
@@ -628,7 +658,7 @@ class DCInsideCrawler(BaseCrawler):
                 if gall_num_text.isdigit():
                     post_no = gall_num_text
                 else:
-                    href_no = RE_POST_NO.search(row_html)
+                    href_no = RE_POST_NO.search(row_html) or RE_POST_NO.search(_unescape_url_entities(row_html)) or RE_POST_PATH_NO.search(row_html)
                     if href_no:
                         post_no = href_no.group(1)
 
@@ -669,7 +699,8 @@ class DCInsideCrawler(BaseCrawler):
                 for a_attrs, a_inner in anchors:
                     raw_attr_href = _extract_attr_value(a_attrs, "href") or ""
                     href_val = _unescape_url_entities(raw_attr_href.strip()).strip()
-                    if "reply_num" in a_attrs or "reply_numbox" in a_attrs:
+                    a_attrs_lower = a_attrs.lower()
+                    if "reply_num" in a_attrs_lower or "reply_numbox" in a_attrs_lower:
                         continue
                     if not _is_valid_list_href(href_val):
                         continue
@@ -683,7 +714,8 @@ class DCInsideCrawler(BaseCrawler):
                     # Pick non-reply anchor with longest text
                     candidates = []
                     for a_attrs, a_inner in anchors:
-                        if "reply_num" in a_attrs or "reply_numbox" in a_attrs:
+                        a_attrs_lower = a_attrs.lower()
+                        if "reply_num" in a_attrs_lower or "reply_numbox" in a_attrs_lower:
                             continue
                         raw_attr_href = _extract_attr_value(a_attrs, "href") or ""
                         href_val = _unescape_url_entities(raw_attr_href.strip()).strip()

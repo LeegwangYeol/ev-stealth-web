@@ -60,6 +60,30 @@ def _is_finite_number(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
 
 
+def _safe_path_exists(path: Any) -> bool:
+    """Return True if path exists on disk, returning False on invalid/null-byte paths."""
+    if not path or not isinstance(path, (str, os.PathLike)):
+        return False
+    try:
+        if "\x00" in os.fspath(path):
+            return False
+        return os.path.exists(path)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _safe_is_dir(path: Any) -> bool:
+    """Return True if path is an existing directory, returning False on invalid/null-byte paths."""
+    if not path or not isinstance(path, (str, os.PathLike)):
+        return False
+    try:
+        if "\x00" in os.fspath(path):
+            return False
+        return os.path.isdir(path)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _reject_json_constant(constant: str) -> Any:
     """Reject non-standard JSON constants (NaN, Infinity, -Infinity)."""
     raise ValueError(f"Non-standard JSON constant: {constant}")
@@ -115,7 +139,7 @@ def validate_database(
     unique_vehicles_set: set = set()
 
     # 1. Validate Slang Dictionary
-    if not os.path.exists(slang_path):
+    if not _safe_path_exists(slang_path):
         errors.append(f"Slang dictionary file not found: {slang_path}")
         slang_dict = {}
     else:
@@ -133,7 +157,7 @@ def validate_database(
             slang_dict = {}
 
     # 2. Validate Complaints Database
-    if not os.path.exists(complaints_path):
+    if not _safe_path_exists(complaints_path):
         errors.append(f"Complaints database file not found: {complaints_path}")
         return False, errors, stats
 
@@ -245,10 +269,10 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
         "popular_models_count": 0,
         "nationwide_depletion_rate": 0.0,
     }
-    path = Path(file_path)
-    if not path.exists():
-        errors.append(f"Subsidy data file not found: {path}")
+    if not _safe_path_exists(file_path):
+        errors.append(f"Subsidy data file not found: {file_path}")
         return False, errors, stats
+    path = Path(file_path)
 
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -433,7 +457,7 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                                 f"{prefix} Category '{cname}' depletion_rate ({rate}%) must be 0.0 when announced_units is 0"
                             )
 
-                    if status is not None and status not in expected_tiers:
+                    if status is not None and (not isinstance(status, str) or status not in expected_tiers):
                         errors.append(f"{prefix} Category '{cname}' unknown status '{status}', expected one of {expected_tiers}")
 
         munis = reg.get("municipalities")
@@ -483,7 +507,7 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                         )
 
                 m_status = muni.get("status")
-                if m_status is not None and m_status not in expected_tiers:
+                if m_status is not None and (not isinstance(m_status, str) or m_status not in expected_tiers):
                     errors.append(f"{prefix} Municipality '{m_name}' invalid status '{m_status}'")
 
     stats["total_municipalities"] = total_munis
@@ -548,10 +572,10 @@ def validate_models_matrix(file_path: Union[str, Path]) -> Tuple[bool, List[str]
         "manufacturers": [],
     }
     manufacturers_set: set = set()
-    path = Path(file_path)
-    if not path.exists():
-        errors.append(f"Models matrix file not found: {path}")
+    if not _safe_path_exists(file_path):
+        errors.append(f"Models matrix file not found: {file_path}")
         return False, errors, stats
+    path = Path(file_path)
 
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -641,10 +665,10 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
     }
     sources_set: set = set()
     categories_set: set = set()
-    path = Path(file_path)
-    if not path.exists():
-        errors.append(f"Daily reports file not found: {path}")
+    if not _safe_path_exists(file_path):
+        errors.append(f"Daily reports file not found: {file_path}")
         return False, errors, stats
+    path = Path(file_path)
 
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
@@ -766,7 +790,7 @@ def validate_data_parity(
     stats["directories"] = [f"{label}: {str(p)}" for label, p in dirs_to_check]
 
     for label, d in dirs_to_check:
-        if not d.exists() or not d.is_dir():
+        if not _safe_is_dir(d):
             errors.append(f"Directory {label} not found or not a directory: {d}")
 
     if errors:

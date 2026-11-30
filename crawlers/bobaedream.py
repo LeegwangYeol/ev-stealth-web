@@ -46,6 +46,83 @@ BOBAE_BASE_URL = "https://www.bobaedream.co.kr"
 BOBAE_LIST_URL = "https://www.bobaedream.co.kr/list"
 BOBAE_VIEW_URL = "https://www.bobaedream.co.kr/view"
 
+# Pre-compiled patterns for performance and ReDoS safety
+_RE_ACCESS_ERROR_TITLE = re.compile(
+    r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>",
+    re.IGNORECASE,
+)
+_RE_ABNORMAL_ACCESS = re.compile(r"(?:비정상적인|잘못된)\s*(?:접근|요청)입니다", re.IGNORECASE)
+_RE_IP_BLOCKED = re.compile(r"(?:접근이\s*차단되었습니다|(?:차단된|제한된)\s*(?:아이피|IP))", re.IGNORECASE)
+_RE_CAPTCHA_CHALLENGE = re.compile(r"(?:자동\s*방지\s*문자|보안\s*문자를\s*입력|reCAPTCHA|hCaptcha)", re.IGNORECASE)
+_RE_MAINTENANCE = re.compile(r"(?:서비스\s*점검\s*중|시스템\s*점검\s*중)", re.IGNORECASE)
+
+_DELETED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
+    (pat.startswith("alert"), re.compile(pat, re.IGNORECASE))
+    for pat in (
+        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*게시물",
+        r"alert\s*\(\s*['\"][^'\"]*존재하지\s*않는\s*게시물",
+        r"alert\s*\(\s*['\"][^'\"]*삭제되었거나\s*존재하지\s*않는",
+        r"alert\s*\(\s*['\"][^'\"]*해당\s*게시물이\s*(?:없|삭제)",
+        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*글",
+        r"alert\s*\(\s*['\"][^'\"]*게시글이\s*삭제",
+        r"삭제된\s*게시물입니다",
+        r"존재하지\s*않는\s*게시물입니다",
+        r"삭제되었거나\s*없는\s*게시물입니다",
+        r"해당\s*게시물이\s*없습니다",
+        r"요청하신\s*게시물을\s*찾을\s*수\s*없습니다",
+        r"관리자에\s*의해\s*삭제된\s*게시글",
+        r"작성자에\s*의해\s*삭제된\s*게시글",
+    )
+)
+
+_RESTRICTED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
+    (pat.startswith("alert"), re.compile(pat, re.IGNORECASE))
+    for pat in (
+        r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
+        r"alert\s*\(\s*['\"][^'\"]*작성자만\s*조회",
+        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
+        r"alert\s*\(\s*['\"][^'\"]*권한이\s*없습니다",
+        r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
+        r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",
+        r"비밀글\s*기능으로\s*보호된\s*글입니다",
+        r"작성자만\s*조회할\s*수\s*있는\s*비밀글",
+        r"로그인이\s*필요한\s*서비스입니다",
+        r"로그인\s*후\s*이용\s*(?:가능|바랍니다|하십시오)",
+        r"접근\s*권한이\s*없습니다",
+        r"성인\s*인증이\s*필요한\s*게시물입니다",
+    )
+)
+
+_RE_TS_JUST_NOW = re.compile(r"^방금(?:\s*전)?$")
+_RE_TS_MIN_AGO = re.compile(r"^(\d+)\s*분\s*전$")
+_RE_TS_HR_AGO = re.compile(r"^(\d+)\s*시간\s*전$")
+_RE_TS_DAY_AGO = re.compile(r"^(\d+)\s*일\s*전$")
+_RE_TS_TIME_SEARCH = re.compile(r"(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?", re.IGNORECASE)
+_RE_TS_TIME_ONLY = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+_RE_TS_AMPM_TIME = re.compile(r"^(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$", re.IGNORECASE)
+_RE_TS_KR_DATE = re.compile(
+    r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:(?:\s*\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+_RE_TS_FULL_DATE = re.compile(
+    r"(?<!\d)(\d{4})[./\-\s]+(\d{1,2})[./\-\s]+(\d{1,2})\.?(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+_RE_TS_YYMMDD_DATE = re.compile(
+    r"(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?!\.\d)(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+    re.IGNORECASE,
+)
+_RE_TS_MONTH_DAY = re.compile(
+    r"^(\d{1,2})[./\-](\d{1,2})(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+    re.IGNORECASE,
+)
+
+_RE_LIST_PRIMARY_VIEW = re.compile(r"(?:view(?:\.php)?\?|/(?:bbs_view|view)/)", re.IGNORECASE)
+_RE_LIST_POST_NO = re.compile(r"(?:[?&](?:b_|bm_)?no=(\d+)|/(?:bbs_view/[^/]+/|view/)(\d+))", re.IGNORECASE)
+_RE_LIST_CODE = re.compile(r"[?&]code=([a-zA-Z0-9_-]+)", re.IGNORECASE)
+_RE_LIST_PATH_CODE = re.compile(r"/(?:bbs_view|list)/([a-zA-Z0-9_-]+)/", re.IGNORECASE)
+_RE_LIST_ALT_NO = re.compile(r"[?&](?:b_|bm_)?no=(\d+)", re.IGNORECASE)
+
 # Supported target boards
 TARGET_BOARDS = {
     "national": "보배드림 국산차게시판",
@@ -175,7 +252,7 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
         or "challenges.cloudflare.com" in html_content
     ):
         return True, "cloudflare_challenge"
-    if re.search(r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>", html_content, re.IGNORECASE):
+    if _RE_ACCESS_ERROR_TITLE.search(html_content):
         return True, "access_denied"
 
     # 2. Check if page has actual substantial article body:
@@ -205,60 +282,29 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
             has_large_body = True
 
     if not has_large_body:
-        if re.search(r"(?:비정상적인|잘못된)\s*(?:접근|요청)입니다", masked_html, re.IGNORECASE):
+        if _RE_ABNORMAL_ACCESS.search(masked_html):
             return True, "abnormal_access_blocked"
-        if re.search(r"(?:접근이\s*차단되었습니다|(?:차단된|제한된)\s*(?:아이피|IP))", masked_html, re.IGNORECASE):
+        if _RE_IP_BLOCKED.search(masked_html):
             return True, "ip_blocked"
-        if re.search(r"(?:자동\s*방지\s*문자|보안\s*문자를\s*입력|reCAPTCHA|hCaptcha)", masked_html, re.IGNORECASE):
+        if _RE_CAPTCHA_CHALLENGE.search(masked_html):
             return True, "captcha_challenge"
-        if re.search(r"(?:서비스\s*점검\s*중|시스템\s*점검\s*중)", masked_html, re.IGNORECASE):
+        if _RE_MAINTENANCE.search(masked_html):
             return True, "service_maintenance"
 
     # Deleted or Non-existent posts
-    deleted_patterns = [
-        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*게시물",
-        r"alert\s*\(\s*['\"][^'\"]*존재하지\s*않는\s*게시물",
-        r"alert\s*\(\s*['\"][^'\"]*삭제되었거나\s*존재하지\s*않는",
-        r"alert\s*\(\s*['\"][^'\"]*해당\s*게시물이\s*(?:없|삭제)",
-        r"alert\s*\(\s*['\"][^'\"]*삭제된\s*글",
-        r"alert\s*\(\s*['\"][^'\"]*게시글이\s*삭제",
-        r"삭제된\s*게시물입니다",
-        r"존재하지\s*않는\s*게시물입니다",
-        r"삭제되었거나\s*없는\s*게시물입니다",
-        r"해당\s*게시물이\s*없습니다",
-        r"요청하신\s*게시물을\s*찾을\s*수\s*없습니다",
-        r"관리자에\s*의해\s*삭제된\s*게시글",
-        r"작성자에\s*의해\s*삭제된\s*게시글",
-    ]
-    for pat in deleted_patterns:
-        is_alert = pat.startswith("alert")
+    for is_alert, pat_re in _DELETED_PATTERNS:
         if has_large_body and not is_alert:
             continue
         target_str = html_content if is_alert else masked_html
-        if re.search(pat, target_str, re.IGNORECASE):
+        if pat_re.search(target_str):
             return True, "deleted_post"
 
     # 3. Secret / Restricted / Member-only posts
-    restricted_patterns = [
-        r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
-        r"alert\s*\(\s*['\"][^'\"]*작성자만\s*조회",
-        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
-        r"alert\s*\(\s*['\"][^'\"]*권한이\s*없습니다",
-        r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
-        r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",
-        r"비밀글\s*기능으로\s*보호된\s*글입니다",
-        r"작성자만\s*조회할\s*수\s*있는\s*비밀글",
-        r"로그인이\s*필요한\s*서비스입니다",
-        r"로그인\s*후\s*이용\s*(?:가능|바랍니다|하십시오)",
-        r"접근\s*권한이\s*없습니다",
-        r"성인\s*인증이\s*필요한\s*게시물입니다",
-    ]
-    for pat in restricted_patterns:
-        is_alert = pat.startswith("alert")
+    for is_alert, pat_re in _RESTRICTED_PATTERNS:
         if has_large_body and not is_alert:
             continue
         target_str = html_content if is_alert else masked_html
-        if re.search(pat, target_str, re.IGNORECASE):
+        if pat_re.search(target_str):
             return True, "restricted_post"
 
     return False, ""
@@ -288,11 +334,11 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
 
     # Case 1: Relative Korean formats
     # "방금", "방금 전", "방금전"
-    if re.match(r"^방금(?:\s*전)?$", raw):
+    if _RE_TS_JUST_NOW.match(raw):
         return now.isoformat()
 
     # "X분 전", "X분전"
-    min_match = re.match(r"^(\d+)\s*분\s*전$", raw)
+    min_match = _RE_TS_MIN_AGO.match(raw)
     if min_match:
         try:
             mins = int(min_match.group(1))
@@ -301,7 +347,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # "X시간 전", "X시간전"
-    hr_match = re.match(r"^(\d+)\s*시간\s*전$", raw)
+    hr_match = _RE_TS_HR_AGO.match(raw)
     if hr_match:
         try:
             hrs = int(hr_match.group(1))
@@ -312,7 +358,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
     # "어제 [(오전|오후|AM|PM) HH:MM[:SS]]"
     if raw.startswith("어제"):
         yesterday = now - datetime.timedelta(days=1)
-        time_part = re.search(r"(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?", raw, re.IGNORECASE)
+        time_part = _RE_TS_TIME_SEARCH.search(raw)
         if time_part:
             try:
                 meridiem = time_part.group(1).upper() if time_part.group(1) else None
@@ -329,7 +375,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
         return yesterday.isoformat()
 
     # "그저께" or "X일 전"
-    day_match = re.match(r"^(\d+)\s*일\s*전$", raw)
+    day_match = _RE_TS_DAY_AGO.match(raw)
     if day_match:
         try:
             days = int(day_match.group(1))
@@ -340,7 +386,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
         return (now - datetime.timedelta(days=2)).isoformat()
 
     # Case 2: Time only "14:25" or "14:25:30" (Today's post)
-    time_match = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw)
+    time_match = _RE_TS_TIME_ONLY.match(raw)
     if time_match:
         try:
             hour = int(time_match.group(1))
@@ -352,7 +398,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # Case 2b: AM/PM or 오전/오후 time "오전 10:15" / "오후 02:30"
-    ampm_time = re.match(r"^(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw, re.IGNORECASE)
+    ampm_time = _RE_TS_AMPM_TIME.match(raw)
     if ampm_time:
         try:
             meridiem = ampm_time.group(1).upper()
@@ -369,35 +415,27 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # Case 3: Korean format with 년, 월, 일: "2026년 9월 8일 10:15:00"
-    kr_date = re.search(
-        r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*(?:\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
-        raw,
-        re.IGNORECASE,
-    )
+    kr_date = _RE_TS_KR_DATE.search(raw)
     if kr_date:
         try:
             y = int(kr_date.group(1))
             m = int(kr_date.group(2))
             d = int(kr_date.group(3))
             meridiem = kr_date.group(4).upper() if kr_date.group(4) else None
-            h = int(kr_date.group(5)) if kr_date.group(5) else 12
+            h = int(kr_date.group(5)) if kr_date.group(5) is not None else 12
             if meridiem in ("오후", "PM") and h < 12:
                 h += 12
             elif meridiem in ("오전", "AM") and h == 12:
                 h = 0
-            mi = int(kr_date.group(6)) if kr_date.group(6) else 0
-            s = int(kr_date.group(7)) if kr_date.group(7) else 0
+            mi = int(kr_date.group(6)) if kr_date.group(6) is not None else 0
+            s = int(kr_date.group(7)) if kr_date.group(7) is not None else 0
             dt = datetime.datetime(y, m, d, h, mi, s, tzinfo=datetime.timezone.utc)
             return dt.isoformat()
         except (ValueError, OverflowError):
             return now.isoformat()
 
     # Case 4: "YYYY-MM-DD HH:MM:SS" or "YYYY.MM.DD (화) 오후 HH:MM" or "YYYY.M.D"
-    full_match = re.search(
-        r"(?<!\d)(\d{4})[./\-\s]+(\d{1,2})[./\-\s]+(\d{1,2})\.?(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
-        raw,
-        re.IGNORECASE,
-    )
+    full_match = _RE_TS_FULL_DATE.search(raw)
     if full_match:
         try:
             year = int(full_match.group(1))
@@ -417,11 +455,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # Case 5: "YY/MM/DD [오전/오후] [HH:MM[:SS]]"
-    yymmdd_match = re.search(
-        r"(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?!\.\d)(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?",
-        raw,
-        re.IGNORECASE,
-    )
+    yymmdd_match = _RE_TS_YYMMDD_DATE.search(raw)
     if yymmdd_match:
         try:
             yy = int(yymmdd_match.group(1))
@@ -442,11 +476,7 @@ def _normalize_iso_timestamp(raw_date_str: Optional[str]) -> str:
             return now.isoformat()
 
     # Case 6: "MM/DD [HH:MM[:SS]]" or "MM.DD [HH:MM]"
-    month_day_match = re.match(
-        r"^(\d{1,2})[./\-](\d{1,2})(?:[\sT]*(?:\([월화수목금토일A-Za-z]+\))?\s*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
-        raw,
-        re.IGNORECASE,
-    )
+    month_day_match = _RE_TS_MONTH_DAY.match(raw)
     if month_day_match:
         try:
             month = int(month_day_match.group(1))
@@ -607,12 +637,12 @@ class BobaeDreamCrawler(BaseCrawler):
         Build search URL with EUC-KR percent-encoded keyword parameter.
         URL format: https://www.bobaedream.co.kr/list?code={board_code}&s_cate=&s_key={s_key}&search={encoded_kw}&page={page}
         """
-        raw_code = str(board_code).strip() if board_code is not None else ""
+        raw_code = _strip_lone_surrogates(str(board_code).strip()) if board_code is not None else ""
         code = urllib.parse.quote(raw_code or "national", safe="")
         eff_page = _normalize_pages(page, default=1, max_pages=100000)
-        kw_str = str(keyword).strip() if keyword is not None else ""
+        kw_str = _strip_lone_surrogates(str(keyword).strip()) if keyword is not None else ""
         encoded_kw = encode_euc_kr_query(kw_str)
-        raw_key = str(s_key).strip() if s_key is not None else ""
+        raw_key = _strip_lone_surrogates(str(s_key).strip()) if s_key is not None else ""
         key = urllib.parse.quote(raw_key or "sub_bod", safe="")
         return (
             f"{BOBAE_LIST_URL}?code={code}&s_cate=&s_key={key}"
@@ -624,7 +654,7 @@ class BobaeDreamCrawler(BaseCrawler):
         Build general list URL without search filters.
         URL format: https://www.bobaedream.co.kr/list?code={board_code}&page={page}
         """
-        raw_code = str(board_code).strip() if board_code is not None else ""
+        raw_code = _strip_lone_surrogates(str(board_code).strip()) if board_code is not None else ""
         code = urllib.parse.quote(raw_code or "national", safe="")
         eff_page = _normalize_pages(page, default=1, max_pages=100000)
         return f"{BOBAE_LIST_URL}?code={code}&page={eff_page}"
@@ -685,12 +715,6 @@ class BobaeDreamCrawler(BaseCrawler):
             }
 
         # Linear-time O(N) anchor scanning across desktop, PHP script, and mobile view URLs
-        primary_view_re = re.compile(r"(?:view(?:\.php)?\?|/(?:bbs_view|view)/)", re.IGNORECASE)
-        no_re = re.compile(r"(?:[?&](?:b_|bm_)?no=(\d+)|/(?:bbs_view/[^/]+/|view/)(\d+))", re.IGNORECASE)
-        code_re = re.compile(r"[?&]code=([a-zA-Z0-9_-]+)", re.IGNORECASE)
-        path_code_re = re.compile(r"/(?:bbs_view|list)/([a-zA-Z0-9_-]+)/", re.IGNORECASE)
-        alt_no_re = re.compile(r"[?&](?:b_|bm_)?no=(\d+)", re.IGNORECASE)
-
         fallback_candidates: List[Tuple[str, str, str, str]] = []
         for _, a_attrs, raw_title in _iter_tag_elements(a_scan_html, a_scan_html, "a", allow_nesting=False):
             raw_href = _extract_attr_value(a_attrs, "href")
@@ -700,11 +724,11 @@ class BobaeDreamCrawler(BaseCrawler):
             if not full_href:
                 continue
 
-            if primary_view_re.search(full_href):
-                no_match = no_re.search(full_href)
+            if _RE_LIST_PRIMARY_VIEW.search(full_href):
+                no_match = _RE_LIST_POST_NO.search(full_href)
                 if no_match:
                     post_no = no_match.group(1) or no_match.group(2)
-                    code_match = code_re.search(full_href) or path_code_re.search(full_href)
+                    code_match = _RE_LIST_CODE.search(full_href) or _RE_LIST_PATH_CODE.search(full_href)
                     extracted_code = code_match.group(1) if code_match else board_code
                     item = _collect_item(raw_href, post_no, extracted_code, raw_title)
                     if item:
@@ -712,8 +736,8 @@ class BobaeDreamCrawler(BaseCrawler):
                     continue
 
             if "view" in full_href.lower():
-                no_m = alt_no_re.search(full_href)
-                code_m = code_re.search(full_href)
+                no_m = _RE_LIST_ALT_NO.search(full_href)
+                code_m = _RE_LIST_CODE.search(full_href)
                 if no_m and code_m:
                     fallback_candidates.append((full_href, no_m.group(1), code_m.group(1), raw_title))
 

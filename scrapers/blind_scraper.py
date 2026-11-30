@@ -28,6 +28,7 @@ from scrapers.common_utils import (
     SafeHttpClient,
     _find_tag_end,
     _strip_lone_surrogates,
+    attrs_has_class,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
@@ -35,8 +36,10 @@ from scrapers.common_utils import (
     extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
+    extract_first_balanced_tag,
     extract_meta_content,
     extract_slang_terms,
+    extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
     is_deleted_or_blocked_post_html,
@@ -185,7 +188,8 @@ class BlindScraper:
         """
         self.ensure_warm_up()
         results = []
-        encoded_topic = urllib.parse.quote(_strip_lone_surrogates(str(topic_name or "자동차")), safe="")
+        clean_topic = _strip_lone_surrogates(str(topic_name or "")).strip() or "자동차"
+        encoded_topic = urllib.parse.quote(clean_topic, safe="")
         topic_url = f"{BLIND_KR_URL}/topics/{encoded_topic}"
 
         logger.info(f"Fetching Blind topic feed: {topic_url}")
@@ -199,10 +203,10 @@ class BlindScraper:
         )
 
         if status == 200 and text:
-            items = self.parse_topic_feed(text, topic_name=str(topic_name or "자동차"))
+            items = self.parse_topic_feed(text, topic_name=clean_topic)
             results.extend(items)
 
-        logger.info(f"Found {len(results)} posts in Blind topic '{topic_name}'.")
+        logger.info(f"Found {len(results)} posts in Blind topic '{clean_topic}'.")
         return results
 
     @staticmethod
@@ -280,13 +284,16 @@ class BlindScraper:
                         continue
                     if _is_deleted_next_post(p):
                         continue
-                    post_id = str(p.get("id") or p.get("article_id") or "")
+                    raw_pid = p.get("id")
+                    if raw_pid is None or not str(raw_pid).strip():
+                        raw_pid = p.get("article_id")
+                    post_id = _strip_lone_surrogates(str(raw_pid).strip()) if raw_pid is not None and str(raw_pid).strip() else ""
                     if post_id and post_id in seen_ids:
                         continue
                     title = clean_html_text(str(p.get("title") or ""))
                     if not title or len(title) < 2:
                         continue
-                    slug = str(p.get("slug") or "")
+                    slug = _strip_lone_surrogates(str(p.get("slug") or "")).strip()
                     if slug.lower().startswith(("http://", "https://")) or slug.startswith("/"):
                         raw_url = slug
                     elif slug and post_id and not slug.endswith(f"-{post_id}") and slug != post_id:
@@ -303,13 +310,17 @@ class BlindScraper:
                         seen_ids.add(post_id)
                     user_obj = p.get("user") if isinstance(p.get("user"), dict) else {}
                     author_obj = p.get("author") if isinstance(p.get("author"), dict) else {}
-                    company = str(
-                        user_obj.get("companyName")
-                        or user_obj.get("company")
-                        or author_obj.get("companyName")
-                        or author_obj.get("company")
-                        or ""
-                    )
+                    company = _strip_lone_surrogates(
+                        clean_html_text(
+                            str(
+                                user_obj.get("companyName")
+                                or user_obj.get("company")
+                                or author_obj.get("companyName")
+                                or author_obj.get("company")
+                                or ""
+                            )
+                        )
+                    ).strip()
                     items.append({
                         "post_id": post_id,
                         "title": title,
@@ -322,14 +333,23 @@ class BlindScraper:
             except Exception as e:
                 logger.debug(f"Next.js SSR parsing notice for topic feed: {e}")
 
-        # Fallback to DOM regex extraction on comment/script-stripped HTML
-        # Pattern: <a ... href="/kr/post/..." or "https://www.teamblind.com/kr/post/..." ...>
+        # Fallback to linear O(N) DOM extraction on comment/script-stripped HTML
         body_html_region = strip_non_body_html(html_content)
-        pattern = r'<a\b[^>]*\bhref=["\']((?:https?://(?:www\.)?teamblind\.com)?/kr/post/[^"\']+)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
-        matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
+        post_href_re = re.compile(
+            r"^(?:https?://(?:www\.)?teamblind\.com)?/kr/post/.+",
+            re.IGNORECASE,
+        )
+        matches = extract_all_balanced_tag_contents(
+            body_html_region,
+            "a",
+            lambda attrs: bool(post_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            include_attrs=True,
+            include_unclosed=False,
+        )
         seen_urls = set()
 
-        for href, inner in matches:
+        for attrs, inner in matches:
+            href = extract_tag_attr(attrs, "href").strip()
             full_url = normalize_scraper_url(href, BLIND_BASE_URL)
             if not full_url or not is_allowed_domain_url(full_url, ("teamblind.com",)) or full_url in seen_urls:
                 continue
@@ -410,8 +430,10 @@ class BlindScraper:
                     body = str(post.get("body") or post.get("content") or "")
                     raw_user = post.get("user") if isinstance(post.get("user"), dict) else post.get("author")
                     user = raw_user if isinstance(raw_user, dict) else {}
-                    company = str(user.get("companyName") or user.get("company") or "블라인드 인증유저")
-                    published_at = str(post.get("created_at") or post.get("registered_at") or "")
+                    company = _strip_lone_surrogates(
+                        clean_html_text(str(user.get("companyName") or user.get("company") or ""))
+                    ).strip() or "블라인드 인증유저"
+                    published_at = _strip_lone_surrogates(str(post.get("created_at") or post.get("registered_at") or ""))
                     view_count = safe_non_negative_int(post.get("view_count") or post.get("count_views"), 0)
                     upvote_count = safe_non_negative_int(post.get("like_count") or post.get("count_likes"), 0)
 
@@ -427,7 +449,14 @@ class BlindScraper:
                         c_body = str(c.get("body") or c.get("content") or "")
                         raw_cu = c.get("user") if isinstance(c.get("user"), dict) else c.get("author")
                         c_user = raw_cu if isinstance(raw_cu, dict) else {}
-                        c_comp = str(c_user.get("companyName") or c_user.get("company") or "")
+                        c_comp = (
+                            _strip_lone_surrogates(
+                                clean_html_text(str(c_user.get("companyName") or c_user.get("company") or ""))
+                            )
+                            .replace("[", "")
+                            .replace("]", "")
+                            .strip()
+                        )
                         cleaned_c = clean_html_text(c_body)
                         if cleaned_c and len(cleaned_c) > 5:
                             prefix = f"[{c_comp}] " if c_comp else ""
@@ -452,49 +481,51 @@ class BlindScraper:
             except Exception as e:
                 logger.debug(f"Failed to parse Blind __NEXT_DATA__: {e}")
 
-        # 2. DOM & OpenGraph Fallback Extraction
+        # 2. DOM & OpenGraph Fallback Extraction (O(N) tag extraction)
         body_html_region = strip_non_body_html(html_content)
         title = ""
-        title_match = re.search(
-            r'<h1\b[^>]*\bclass=["\'][^"\']*\barticle-title\b[^"\']*["\'][^>]*>((?:(?!</?h1\b).)*?)</h1>',
+        title_html = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "h1",
+            lambda attrs: attrs_has_class(attrs, "article-title"),
         )
-        if title_match:
-            title = clean_html_text(title_match.group(1))
+        if title_html:
+            title = clean_html_text(title_html)
         if not title:
             title = extract_meta_content(html_content, "og:title")
 
         company = "블라인드 인증유저"
-        company_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bcompany\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+        company_html = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "company"),
         )
-        if not company_match:
-            author_info_html = extract_balanced_tag_content(
+        if not company_html:
+            author_info_html = extract_first_balanced_tag(
                 body_html_region,
-                r'<div\b[^>]*\bclass=["\'][^"\']*\bauthor-info\b[^"\']*["\'][^>]*>',
-                tag_name="div",
+                "div",
+                lambda attrs: attrs_has_class(attrs, "author-info"),
             )
             if author_info_html:
-                company_match = re.search(
-                    r'<span\b[^>]*>((?:(?!</?span\b).)*?)</span>',
+                company_html = extract_first_balanced_tag(
                     author_info_html,
-                    re.DOTALL | re.IGNORECASE,
+                    "span",
+                    lambda _attrs: True,
                 )
-        if company_match:
-            comp_clean = clean_html_text(company_match.group(1))
+        if company_html:
+            comp_clean = clean_html_text(company_html)
             if comp_clean:
                 company = comp_clean
 
         body = ""
         has_dom_body = False
-        for open_pat in (
-            r'<div\b[^>]*\bclass=["\'][^"\']*\barticle-content\b[^"\']*["\'][^>]*>',
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bpost-desc\b[^"\']*["\'][^>]*>',
-        ):
-            inner_html = extract_balanced_tag_content(body_html_region, open_pat, tag_name="div")
+        for body_cls in ("article-content", "post-desc"):
+            inner_html = extract_first_balanced_tag(
+                body_html_region,
+                "div",
+                lambda attrs, cls=body_cls: attrs_has_class(attrs, cls),
+                include_unclosed=True,
+            )
             if inner_html:
                 body = clean_html_text(inner_html)
                 if body:
@@ -504,21 +535,18 @@ class BlindScraper:
             body = extract_meta_content(html_content, "og:description")
 
         comments = []
-        comment_cls_re = re.compile(
-            r'(?<![\w-])class\s*=\s*(?:"[^"]*\bcomment-item\b[^"]*"|\'[^\']*\bcomment-item\b[^\']*\'|[^\s>]*\bcomment-item\b[^\s>]*)',
-            re.IGNORECASE,
-        )
         comment_matches = extract_all_balanced_tag_contents(
             body_html_region,
             "div",
-            lambda attrs: bool(comment_cls_re.search(attrs)),
+            lambda attrs: attrs_has_class(attrs, "comment-item"),
             close_unclosed_at_next=True,
         )
         if not comment_matches:
-            comment_matches = re.findall(
-                r'<p\b[^>]*\bclass=["\'][^"\']*\bcomment-text\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
+            comment_matches = extract_all_balanced_tag_contents(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "p",
+                lambda attrs: attrs_has_class(attrs, "comment-text"),
+                close_unclosed_at_next=True,
             )
 
         for c_html in comment_matches:
@@ -566,7 +594,7 @@ class BlindScraper:
             return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
-        company = str(post_data.get("company") or "블라인드 재직자")
+        company = str(post_data.get("company") or "").strip() or "블라인드 재직자"
         published_at = str(post_data.get("published_at") or "")
 
         # Check post body

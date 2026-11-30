@@ -573,16 +573,34 @@ export function normalizeSubsidyDataset(data: unknown): EVSubsidyDataset {
 }
 
 let cachedDatabase: EVSubsidyDataset | null = null;
+const KO_NUMBER_FORMATTER = new Intl.NumberFormat('ko-KR');
+
+function deepFreeze<T>(value: T): T {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      deepFreeze(value[i]);
+    }
+    return Object.freeze(value);
+  }
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    deepFreeze((value as Record<string, unknown>)[keys[i]]);
+  }
+  return Object.freeze(value);
+}
 
 /**
- * Returns the strongly-typed EV Subsidy Database.
+ * Returns the strongly-typed, deeply immutable EV Subsidy Database.
  */
 export function getSubsidyDatabase(): EVSubsidyDataset {
   if (cachedDatabase) {
     return cachedDatabase;
   }
   try {
-    cachedDatabase = normalizeSubsidyDataset(rawData);
+    cachedDatabase = deepFreeze(normalizeSubsidyDataset(rawData));
     return cachedDatabase;
   } catch (err) {
     console.error('Failed to load subsidy database, using fallback:', err);
@@ -753,9 +771,9 @@ export function getCategoryDepletion(
     remainingUnits: safeRemaining,
     depletionRate: safeRate,
     status,
-    formattedRemaining: safeRemaining.toLocaleString('ko-KR'),
-    formattedAnnounced: safeAnnounced.toLocaleString('ko-KR'),
-    formattedApplied: safeApplied.toLocaleString('ko-KR'),
+    formattedRemaining: KO_NUMBER_FORMATTER.format(safeRemaining),
+    formattedAnnounced: KO_NUMBER_FORMATTER.format(safeAnnounced),
+    formattedApplied: KO_NUMBER_FORMATTER.format(safeApplied),
   };
 }
 

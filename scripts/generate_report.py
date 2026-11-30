@@ -441,13 +441,17 @@ def main():
     report_content = generate_statistical_report_content(records, ranker, aggregator)
     from tracker.atomic_writer import atomic_write_text
 
-    atomic_write_text(
-        report_content,
-        args.output,
-        encoding="utf-8",
-        mode=0o644,
-        temp_prefix=".tmp_stat_report_",
-    )
+    try:
+        atomic_write_text(
+            report_content,
+            args.output,
+            encoding="utf-8",
+            mode=0o644,
+            temp_prefix=".tmp_stat_report_",
+        )
+    except (OSError, ValueError) as exc:
+        print(f"[ERROR] Failed to write statistical report {args.output}: {exc}")
+        sys.exit(1)
 
     print(f"[SUCCESS] STATISTICAL_REPORT.md generated: {args.output} ({len(report_content.encode('utf-8')):,} bytes)")
 

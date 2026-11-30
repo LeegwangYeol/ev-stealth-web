@@ -310,7 +310,7 @@ def parse_target_date(date_str: Optional[str]) -> Optional[str]:
         except ValueError as e:
             raise argparse.ArgumentTypeError(f"Invalid calendar date '{val}': {e}")
 
-    clean_iso = val.replace("Z", "+00:00")
+    clean_iso = val[:-1] + "+00:00" if val.endswith(("Z", "z")) else val
     try:
         dt = datetime.datetime.fromisoformat(clean_iso)
         if dt.tzinfo is None:
@@ -501,9 +501,49 @@ class ScraperPipeline:
         self.close()
         return False
 
+    @staticmethod
+    def _post_dedup_key(post: Any) -> Optional[str]:
+        if isinstance(post, dict):
+            raw_url = post.get("url") or post.get("post_url")
+            if raw_url is not None and str(raw_url).strip():
+                return f"url:{str(raw_url).strip()}"
+            raw_pid = post.get("post_id")
+            if raw_pid is None or not str(raw_pid).strip():
+                raw_pid = post.get("id")
+            if raw_pid is not None and str(raw_pid).strip():
+                scope = str(post.get("board_code") or post.get("gallery_id") or "").strip()
+                return f"id:{scope}:{str(raw_pid).strip()}"
+            return None
+        raw_url = getattr(post, "url", None) or getattr(post, "post_url", None)
+        if raw_url is not None and str(raw_url).strip():
+            return f"url:{str(raw_url).strip()}"
+        raw_pid = getattr(post, "post_id", None) or getattr(post, "id", None)
+        if raw_pid is not None and str(raw_pid).strip():
+            scope = str(getattr(post, "board_code", None) or getattr(post, "gallery_id", None) or "").strip()
+            return f"id:{scope}:{str(raw_pid).strip()}"
+        return None
+
+    @classmethod
+    def _extend_unique_posts(
+        cls,
+        target: List[Dict[str, Any]],
+        new_posts: Optional[Iterable[Any]],
+        seen_keys: Set[str],
+    ) -> None:
+        if not new_posts:
+            return
+        for post in new_posts:
+            key = cls._post_dedup_key(post)
+            if key is not None:
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+            target.append(post)
+
     def harvest_bobaedream(self, limit: int) -> List[Dict[str, Any]]:
         """Harvest recent EV discussions from BobaeDream boards."""
         posts: List[Dict[str, Any]] = []
+        seen_keys: Set[str] = set()
         target_boards = ["national", "electric", "import"]
 
         for board in target_boards:
@@ -517,7 +557,7 @@ class ScraperPipeline:
                 logger.info(f"Crawling BobaeDream board '{board}' (limit={remaining})...")
                 board_posts = self.bobae_crawler.crawl_board(board, pages=1, limit=remaining)
                 if board_posts:
-                    posts.extend(board_posts)
+                    self._extend_unique_posts(posts, board_posts, seen_keys)
                 if len(posts) >= limit:
                     break
             except Exception as e:
@@ -530,7 +570,7 @@ class ScraperPipeline:
                 logger.info(f"Searching BobaeDream for '전기차' (remaining limit={remaining})...")
                 search_posts = self.bobae_crawler.crawl_posts_by_keyword("전기차", boards=["national", "electric", "import"], limit=remaining)
                 if search_posts:
-                    posts.extend(search_posts)
+                    self._extend_unique_posts(posts, search_posts, seen_keys)
             except Exception as e:
                 logger.warning(f"Error while searching BobaeDream: {e}")
 
@@ -539,6 +579,7 @@ class ScraperPipeline:
     def harvest_dcinside(self, limit: int) -> List[Dict[str, Any]]:
         """Harvest recent EV discussions from DCInside galleries."""
         posts: List[Dict[str, Any]] = []
+        seen_keys: Set[str] = set()
         target_galleries = ["car_new1", "electriccar", "tesla", "ioniq", "byd"]
 
         for gall in target_galleries:
@@ -552,7 +593,7 @@ class ScraperPipeline:
                 logger.info(f"Crawling DCInside gallery '{gall}' (limit={remaining})...")
                 gall_posts = self.dc_crawler.crawl_gallery(gall, pages=1, limit=remaining)
                 if gall_posts:
-                    posts.extend(gall_posts)
+                    self._extend_unique_posts(posts, gall_posts, seen_keys)
                 if len(posts) >= limit:
                     break
             except Exception as e:
@@ -565,7 +606,7 @@ class ScraperPipeline:
                 logger.info(f"Searching DCInside for '전기차' (remaining limit={remaining})...")
                 search_posts = self.dc_crawler.crawl_posts_by_keyword("전기차", galleries=["car_new1", "electriccar", "tesla", "ioniq", "byd"], limit=remaining)
                 if search_posts:
-                    posts.extend(search_posts)
+                    self._extend_unique_posts(posts, search_posts, seen_keys)
             except Exception as e:
                 logger.warning(f"Error while searching DCInside: {e}")
 

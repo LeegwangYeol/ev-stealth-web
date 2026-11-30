@@ -1566,16 +1566,31 @@ export function calculateTcoComparison(
       ? Math.min(100_000, parsedCc)
       : 1998;
   let ratePerCc = safeCc <= 1000 ? 80 : safeCc <= 1600 ? 140 : 200;
+  let bestBoundedMaxCc = Infinity;
+  let bestBoundedRate: number | undefined;
+  let catchAllRate: number | undefined;
   for (const tier of taxParameters.ice_displacement_tiers) {
     if (!isPlainRecord(tier)) continue;
     if (tier.max_cc === null || tier.max_cc === undefined || tier.max_cc === Infinity) {
-      ratePerCc = Math.min(1e9, finiteNonNegOr(tier.rate_per_cc_krw, ratePerCc));
-      break;
+      if (catchAllRate === undefined) {
+        catchAllRate = Math.min(1e9, finiteNonNegOr(tier.rate_per_cc_krw, ratePerCc));
+      }
+      continue;
     }
-    if (typeof tier.max_cc === 'number' && Number.isFinite(tier.max_cc) && safeCc <= tier.max_cc) {
-      ratePerCc = Math.min(1e9, finiteNonNegOr(tier.rate_per_cc_krw, ratePerCc));
-      break;
+    if (
+      typeof tier.max_cc === 'number' &&
+      Number.isFinite(tier.max_cc) &&
+      safeCc <= tier.max_cc &&
+      tier.max_cc < bestBoundedMaxCc
+    ) {
+      bestBoundedMaxCc = tier.max_cc;
+      bestBoundedRate = Math.min(1e9, finiteNonNegOr(tier.rate_per_cc_krw, ratePerCc));
     }
+  }
+  if (bestBoundedRate !== undefined) {
+    ratePerCc = bestBoundedRate;
+  } else if (catchAllRate !== undefined) {
+    ratePerCc = catchAllRate;
   }
   const baseNominalIceTax =
     safeCc * ratePerCc * (1 + taxParameters.education_tax_multiplier);

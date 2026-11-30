@@ -830,11 +830,11 @@ class DefectTracker:
             if kw_lower:
                 combined_text = _norm_text(
                     " ".join([
-                        str(_extract_val(r, "title", "")),
-                        str(_extract_val(r, "defect_topic", "")),
-                        str(_extract_val(r, "summary", "")),
-                        str(_extract_val(r, "verbatim_quote", "")),
-                        str(_extract_val(r, "raw_quote", "")),
+                        _norm_text(_extract_val(r, "title", "")),
+                        _norm_text(_extract_val(r, "defect_topic", "")),
+                        _norm_text(_extract_val(r, "summary", "")),
+                        _norm_text(_extract_val(r, "verbatim_quote", "")),
+                        _norm_text(_extract_val(r, "raw_quote", "")),
                     ])
                 ).lower()
                 if kw_lower not in combined_text:
@@ -893,7 +893,16 @@ class DefectTracker:
                     if not target_mismatch:
                         full_data = self._cached_full_data
         if full_data is None:
-            full_data = self.load_full_report_data(file_path=file_path)
+            if (
+                "load_full_report_data" not in self.__dict__
+                and type(self).load_full_report_data is DefectTracker.load_full_report_data
+            ):
+                full_data = self.load_full_report_data(
+                    file_path=file_path,
+                    strict_json=(file_path is None),
+                )
+            else:
+                full_data = self.load_full_report_data(file_path=file_path)
         stats = _extract_val(full_data, "statistics")
         if stats and isinstance(stats, dict):
             stat_copy = dict(stats)
@@ -955,7 +964,7 @@ class DefectTracker:
                                     f_v = float(raw_item_cnt)
                                     if not (math.isnan(f_v) or math.isinf(f_v)):
                                         cat_name = _norm_text(item["category"]).strip() or "UNKNOWN"
-                                        cat_dist[cat_name] = int(f_v)
+                                        cat_dist[cat_name] = cat_dist.get(cat_name, 0) + int(f_v)
                                 except (ValueError, TypeError, OverflowError):
                                     pass
                     elif isinstance(top_cats, dict):

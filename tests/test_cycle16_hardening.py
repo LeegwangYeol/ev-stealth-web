@@ -697,8 +697,14 @@ class TestCycle16WCAGAccessibilityInvariants(unittest.TestCase):
     def test_19_recall_portal_accordion_toggle_accessible_labels(self) -> None:
         """RecallPortalClient.tsx campaign accordion toggles must declare contextual aria-labels and reset buttons visible focus."""
         rec_content = (APP_DIR / "recall-portal" / "RecallPortalClient.tsx").read_text(encoding="utf-8")
-        self.assertIn("${campaign.target_model}", rec_content)
-        self.assertIn("${campaign.defect_title}", rec_content)
+        self.assertTrue(
+            "${campaign.target_model}" in rec_content or "${targetModel}" in rec_content,
+            "RecallPortalClient.tsx must include target model in campaign accordion aria-label.",
+        )
+        self.assertTrue(
+            "${campaign.defect_title}" in rec_content or "${defectTitle}" in rec_content,
+            "RecallPortalClient.tsx must include defect title in campaign accordion aria-label.",
+        )
         self.assertIn("focus-visible:ring-2", rec_content)
         self.assertIn("focus-visible:ring-blue-400", rec_content)
 

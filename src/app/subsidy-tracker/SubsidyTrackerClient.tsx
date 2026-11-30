@@ -34,6 +34,9 @@ const hasOwn = (obj: object, key: string): boolean =>
 const toSafeNonNeg = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 
+const isValidNonNeg = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
 // Pure Helper: Normalize custom MSRP numeric input (strip non-digits, collapse leading zeros, cap at 10B KRW)
 const normalizeMsrpDigits = (raw: string): string => {
   const digits = raw.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '').slice(0, 11);
@@ -439,22 +442,26 @@ const TrackerHeader = React.memo(function TrackerHeader({
                 const seenCritKeys = new Set<string>();
                 return criticalRegions.map((crit, idx) => {
                   const critCat = crit.categories?.[selectedCategory] || crit.categories?.passenger;
-                  const critAnn = Number.isFinite(critCat?.announced_units) ? Math.max(0, critCat.announced_units) : 0;
-                  const critApp = Number.isFinite(critCat?.applied_units) ? Math.max(0, critCat.applied_units) : 0;
-                  const critRate = Number.isFinite(critCat?.depletion_rate)
-                    ? Math.max(0, critCat.depletion_rate)
+                  const critAnn = toSafeNonNeg(critCat?.announced_units);
+                  const critApp = toSafeNonNeg(critCat?.applied_units);
+                  const critRate = isValidNonNeg(critCat?.depletion_rate)
+                    ? toSafeNonNeg(critCat.depletion_rate)
                     : critAnn > 0
                     ? (critApp / critAnn) * 100
                     : 0;
-                  const baseCritKey = crit.region_id || crit.iso_code || crit.name_ko || `crit-${idx}`;
+                  const critRegionId =
+                    (typeof crit.region_id === 'string' && crit.region_id.trim()) ||
+                    (typeof crit.iso_code === 'string' && crit.iso_code.trim()) ||
+                    '';
+                  const critName = (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || '해당 지역';
+                  const baseCritKey = critRegionId || (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || `crit-${idx}`;
                   const critKey = seenCritKeys.has(baseCritKey) ? `${baseCritKey}-${idx}` : baseCritKey;
                   seenCritKeys.add(critKey);
-                  const critName = crit.name_ko || '해당 지역';
                   return (
                     <button
                       key={critKey}
                       type="button"
-                      onClick={() => onSelectCriticalRegion(crit.name_ko || '', crit.region_id || critKey)}
+                      onClick={() => onSelectCriticalRegion(typeof crit.name_ko === 'string' ? crit.name_ko : '', critRegionId || critKey)}
                       aria-label={`${critName} 소진율 ${critRate.toFixed(1)}%, 보조금 계산기로 이동`}
                       className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-500/50 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
                       title={`${critName} 보조금 계산기로 이동`}
@@ -617,7 +624,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
 
   // Optimized Filtered & Sorted Regions (dependent on deferredSearchQuery to keep typing responsive)
   const filteredRegions = useMemo(() => {
-    const trimmedQuery = deferredSearchQuery.trim().toLowerCase();
+    const trimmedQuery = deferredSearchQuery.trim().normalize('NFC').toLowerCase();
 
     const filtered = regions.filter((region) => {
       if (!region || typeof region !== 'object') return false;
@@ -627,15 +634,19 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
       if (!catMetrics) return false;
 
       // Zone filter
-      if (zoneFilter !== 'ALL' && getRegionZone(region.iso_code || region.region_id) !== zoneFilter) {
+      const zoneKey =
+        (typeof region.iso_code === 'string' && region.iso_code.trim()) ||
+        (typeof region.region_id === 'string' && region.region_id.trim()) ||
+        '';
+      if (zoneFilter !== 'ALL' && getRegionZone(zoneKey) !== zoneFilter) {
         return false;
       }
 
       // Alert filter (falls back to computed depletion rate when status is omitted)
-      const ann = Number.isFinite(catMetrics.announced_units) ? Math.max(0, catMetrics.announced_units) : 0;
-      const app = Number.isFinite(catMetrics.applied_units) ? Math.max(0, catMetrics.applied_units) : 0;
-      const rate = Number.isFinite(catMetrics.depletion_rate)
-        ? Math.max(0, catMetrics.depletion_rate)
+      const ann = toSafeNonNeg(catMetrics.announced_units);
+      const app = toSafeNonNeg(catMetrics.applied_units);
+      const rate = isValidNonNeg(catMetrics.depletion_rate)
+        ? toSafeNonNeg(catMetrics.depletion_rate)
         : ann > 0
         ? (app / ann) * 100
         : 0;
@@ -655,7 +666,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
       // Search Query
       if (trimmedQuery) {
         const matchRegion =
-          (typeof region.name_ko === 'string' ? region.name_ko : '').toLowerCase().includes(trimmedQuery) ||
+          (typeof region.name_ko === 'string' ? region.name_ko.normalize('NFC') : '').toLowerCase().includes(trimmedQuery) ||
           (typeof region.name_en === 'string' ? region.name_en : '').toLowerCase().includes(trimmedQuery) ||
           (typeof region.iso_code === 'string' ? region.iso_code : '').toLowerCase().includes(trimmedQuery) ||
           (typeof region.region_id === 'string' ? region.region_id : '').toLowerCase().includes(trimmedQuery);
@@ -665,7 +676,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
           region.municipalities.some(
             (m) =>
               m &&
-              ((typeof m.name_ko === 'string' && m.name_ko.toLowerCase().includes(trimmedQuery)) ||
+              ((typeof m.name_ko === 'string' && m.name_ko.normalize('NFC').toLowerCase().includes(trimmedQuery)) ||
                 (typeof m.name_en === 'string' && m.name_en.toLowerCase().includes(trimmedQuery)))
           );
 
@@ -685,9 +696,13 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
       if (!r || typeof r !== 'object') return false;
       const cat = r.categories?.[selectedCategory] || r.categories?.passenger;
       if (!cat) return false;
-      const ann = Number.isFinite(cat.announced_units) ? Math.max(0, cat.announced_units) : 0;
-      const app = Number.isFinite(cat.applied_units) ? Math.max(0, cat.applied_units) : 0;
-      const rate = Number.isFinite(cat.depletion_rate) ? Math.max(0, cat.depletion_rate) : ann > 0 ? (app / ann) * 100 : 0;
+      const ann = toSafeNonNeg(cat.announced_units);
+      const app = toSafeNonNeg(cat.applied_units);
+      const rate = isValidNonNeg(cat.depletion_rate)
+        ? toSafeNonNeg(cat.depletion_rate)
+        : ann > 0
+        ? (app / ann) * 100
+        : 0;
       const normalized =
         typeof cat.status === 'string' && cat.status.trim()
           ? normalizeAlertSeverity(cat.status, rate)
@@ -735,7 +750,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
   }, []);
 
   const handleSortChange = useCallback((newSort: RegionSortOption) => {
-    const normalized = String(newSort || 'DEPLETION_DESC').toUpperCase();
+    const normalized = String(newSort || 'DEPLETION_DESC').trim().toUpperCase();
     setSortOption(isSortOption(normalized) ? normalized : 'DEPLETION_DESC');
   }, []);
 
@@ -852,7 +867,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
 
   const activeCategoryShortLabel =
     selectedCategory === 'passenger' ? '전기승용' : selectedCategory === 'commercial' ? '전기화물' : '전기승합';
-  const normalizedSortValue = String(sortOption || 'DEPLETION_DESC').toUpperCase();
+  const normalizedSortValue = String(sortOption || 'DEPLETION_DESC').trim().toUpperCase();
 
   return (
     <div className="space-y-10 py-6 text-slate-100 max-w-6xl mx-auto">
@@ -1016,9 +1031,9 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
         <div className="flex items-center justify-between text-xs text-slate-300 pt-2 border-t border-slate-800">
           <span id="filter-feedback-status" role="status" aria-live="polite" aria-atomic="true">
             {(zoneFilter !== 'ALL' || alertFilter !== 'ALL' || deferredSearchQuery.trim() !== '' || supplementaryOnly) ? (
-              <>{activeCategoryShortLabel} · 필터 적용 중: 총 <strong>{filteredRegions.length}</strong>개 지역 표시 중 ({hasOwn(SORT_OPTION_LABELS, sortOption) ? SORT_OPTION_LABELS[sortOption] : ''})</>
+              <>{activeCategoryShortLabel} · 필터 적용 중: 총 <strong>{filteredRegions.length}</strong>개 지역 표시 중 ({hasOwn(SORT_OPTION_LABELS, normalizedSortValue) ? SORT_OPTION_LABELS[normalizedSortValue] : ''})</>
             ) : (
-              <>{activeCategoryShortLabel} · 전체 <strong>{filteredRegions.length}</strong>개 지역 표시 중 ({hasOwn(SORT_OPTION_LABELS, sortOption) ? SORT_OPTION_LABELS[sortOption] : ''})</>
+              <>{activeCategoryShortLabel} · 전체 <strong>{filteredRegions.length}</strong>개 지역 표시 중 ({hasOwn(SORT_OPTION_LABELS, normalizedSortValue) ? SORT_OPTION_LABELS[normalizedSortValue] : ''})</>
             )}
           </span>
           {(zoneFilter !== 'ALL' || alertFilter !== 'ALL' || searchQuery.trim() !== '' || supplementaryOnly) && (
@@ -1242,18 +1257,18 @@ const RegionCard = React.memo(function RegionCard({
 }: RegionCardProps) {
   const cat: CategoryMetrics = region?.categories?.[selectedCategory] ?? FALLBACK_CATEGORY_METRICS;
 
-  const announcedUnits = Number.isFinite(cat?.announced_units) ? Math.max(0, cat.announced_units) : 0;
+  const announcedUnits = toSafeNonNeg(cat?.announced_units);
   const safeAnnounced = announcedUnits > 0 ? announcedUnits : 1;
-  const safeDelivered = Number.isFinite(cat?.delivered_units) ? Math.max(0, cat.delivered_units) : 0;
-  const safeApplied = Number.isFinite(cat?.applied_units) ? Math.max(0, cat.applied_units) : 0;
+  const safeDelivered = toSafeNonNeg(cat?.delivered_units);
+  const safeApplied = toSafeNonNeg(cat?.applied_units);
   const pendingUnits = Math.max(0, safeApplied - safeDelivered);
-  const safeDepletion = Number.isFinite(cat?.depletion_rate)
-    ? Math.max(0, cat.depletion_rate)
+  const safeDepletion = isValidNonNeg(cat?.depletion_rate)
+    ? toSafeNonNeg(cat.depletion_rate)
     : announcedUnits > 0
     ? (safeApplied / safeAnnounced) * 100
     : 0;
-  const safeRemaining = Number.isFinite(cat?.remaining_units)
-    ? Math.max(0, cat.remaining_units)
+  const safeRemaining = isValidNonNeg(cat?.remaining_units)
+    ? toSafeNonNeg(cat.remaining_units)
     : Math.max(0, announcedUnits - safeApplied);
 
   const rawStatus = typeof cat?.status === 'string' ? cat.status.trim() : '';
@@ -1297,20 +1312,22 @@ const RegionCard = React.memo(function RegionCard({
     const seenMuniKeys = new Set<string>();
     return munis.map((muni, idx) => {
       if (!muni || typeof muni !== 'object') return null;
-      const muniAnnounced = Number.isFinite(muni.announced_units) ? Math.max(0, muni.announced_units) : 0;
-      const muniApplied = Number.isFinite(muni.applied_units) ? Math.max(0, muni.applied_units) : 0;
-      const muniRemaining = Number.isFinite(muni.remaining_units)
-        ? Math.max(0, muni.remaining_units)
+      const muniAnnounced = toSafeNonNeg(muni.announced_units);
+      const muniApplied = toSafeNonNeg(muni.applied_units);
+      const muniRemaining = isValidNonNeg(muni.remaining_units)
+        ? toSafeNonNeg(muni.remaining_units)
         : Math.max(0, muniAnnounced - muniApplied);
-      const muniDepletion = Number.isFinite(muni.depletion_rate)
-        ? Math.max(0, muni.depletion_rate)
+      const muniDepletion = isValidNonNeg(muni.depletion_rate)
+        ? toSafeNonNeg(muni.depletion_rate)
         : muniAnnounced > 0
         ? (muniApplied / muniAnnounced) * 100
         : 0;
-      const muniLocalSubsidy = Number.isFinite(muni.local_subsidy_krw) ? Math.max(0, muni.local_subsidy_krw) : 0;
+      const muniLocalSubsidy = toSafeNonNeg(muni.local_subsidy_krw);
       const muniRawStatus = typeof muni.status === 'string' ? muni.status.trim() : '';
       const muniStatus = normalizeAlertSeverity(muniRawStatus, muniDepletion);
-      const baseMuniKey = muni.muni_id || `${regionId}-${muni.name_ko || idx}`;
+      const rawMuniId = typeof muni.muni_id === 'string' && muni.muni_id.trim();
+      const muniNameSafe = (typeof muni.name_ko === 'string' && muni.name_ko.trim()) || `muni-${idx}`;
+      const baseMuniKey = rawMuniId || `${regionId}-${muniNameSafe}`;
       const muniKey = seenMuniKeys.has(baseMuniKey) ? `${baseMuniKey}-${idx}` : baseMuniKey;
       seenMuniKeys.add(muniKey);
 
@@ -1320,7 +1337,7 @@ const RegionCard = React.memo(function RegionCard({
           className="p-2 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]"
         >
           <div>
-            <span className="font-semibold text-slate-200">{muni.name_ko || '세부 지자체'}</span>
+            <span className="font-semibold text-slate-200">{(typeof muni.name_ko === 'string' && muni.name_ko.trim()) || '세부 지자체'}</span>
             <span className="text-slate-300 ml-2">
               {((muniLocalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
             </span>
@@ -1393,7 +1410,7 @@ const RegionCard = React.memo(function RegionCard({
         {/* Eligibility & Notes */}
         <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
           <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            거주 요건: {Number.isFinite(region?.residency_requirement_days) ? Math.max(0, region.residency_requirement_days) : 30}일 이상
+            거주 요건: {isValidNonNeg(region?.residency_requirement_days) ? region.residency_requirement_days : 30}일 이상
           </span>
           {region?.supplementary_budget_added && (
             <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40 font-semibold">
@@ -1520,6 +1537,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
   }, []);
 
   const handleCustomMsrpKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent?.isComposing) return;
     const input = e.currentTarget;
     const start = input.selectionStart;
     const end = input.selectionEnd;
@@ -1696,18 +1714,36 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <select
               id="model-select"
               aria-label="차량 모델 선택"
-              value={models.length === 0 ? '' : (activeModel?.model_id || activeModel?.name_ko || selectedModelId)}
+              value={
+                models.length === 0
+                  ? ''
+                  : (typeof activeModel?.model_id === 'string' && activeModel.model_id.trim()) ||
+                    (typeof activeModel?.name_ko === 'string' && activeModel.name_ko.trim()) ||
+                    selectedModelId
+              }
               onChange={handleModelSelectChange}
               className="w-full py-3 px-3.5 min-h-[44px] rounded-xl bg-slate-950 border border-slate-500 text-white text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer font-medium"
             >
               {models.length === 0 ? (
                 <option value="">등록된 차량 모델 없음</option>
               ) : (
-                models.map((model, idx) => (
-                  <option key={model.model_id || `model-${idx}`} value={model.model_id || model.name_ko || ''}>
-                    {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {((Number.isFinite(model.base_price_krw) ? Math.max(0, model.base_price_krw) : 0) / 10000).toLocaleString('ko-KR')}만 원)
-                  </option>
-                ))
+                (() => {
+                  const seenModelKeys = new Set<string>();
+                  return models.map((model, idx) => {
+                    const modelVal =
+                      (typeof model.model_id === 'string' && model.model_id.trim()) ||
+                      (typeof model.name_ko === 'string' && model.name_ko.trim()) ||
+                      '';
+                    const baseKey = modelVal || `model-${idx}`;
+                    const optKey = seenModelKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
+                    seenModelKeys.add(optKey);
+                    return (
+                      <option key={optKey} value={modelVal}>
+                        {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {(toSafeNonNeg(model.base_price_krw) / 10000).toLocaleString('ko-KR')}만 원)
+                      </option>
+                    );
+                  });
+                })()
               )}
             </select>
 
@@ -1715,18 +1751,18 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <div role="group" aria-label="인기 전기차 모델 빠른 선택" className="flex flex-wrap gap-1.5 pt-1">
               {topModels.map((m, idx) => {
                 const pillId =
-                  (typeof m.model_id === 'string' && m.model_id) ||
-                  (typeof m.name_ko === 'string' && m.name_ko) ||
+                  (typeof m.model_id === 'string' && m.model_id.trim()) ||
+                  (typeof m.name_ko === 'string' && m.name_ko.trim()) ||
                   '';
                 const activeId =
-                  (typeof activeModel?.model_id === 'string' && activeModel.model_id) ||
-                  (typeof activeModel?.name_ko === 'string' && activeModel.name_ko) ||
+                  (typeof activeModel?.model_id === 'string' && activeModel.model_id.trim()) ||
+                  (typeof activeModel?.name_ko === 'string' && activeModel.name_ko.trim()) ||
                   selectedModelId;
                 const isSelected = Boolean(pillId && activeId === pillId);
                 const displayName = (typeof m.name_ko === 'string' ? m.name_ko : (typeof m.model_id === 'string' ? m.model_id : '')).replace(BRAND_PREFIX_REGEX, '');
                 return (
                   <button
-                    key={pillId || `top-model-${idx}`}
+                    key={pillId ? `${pillId}-${idx}` : `top-model-${idx}`}
                     type="button"
                     aria-pressed={isSelected}
                     aria-label={`${(typeof m.name_ko === 'string' && m.name_ko) || displayName} 모델 선택`}
@@ -1748,7 +1784,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             {/* Selected Model Spec Card - Solid Opaque Background */}
             {activeModel && (
               <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between text-xs text-slate-300 gap-2">
-                <span>배터리: <strong>{activeModel.battery_type || 'N/A'}</strong> ({toSafeNonNeg(activeModel.battery_capacity_kwh)} kWh)</span>
+                <span>배터리: <strong>{(typeof activeModel.battery_type === 'string' && activeModel.battery_type.trim()) || 'N/A'}</strong> ({toSafeNonNeg(activeModel.battery_capacity_kwh)} kWh)</span>
                 <span>1회 충전 주행거리: <strong>{toSafeNonNeg(activeModel.rated_range_km)} km</strong></span>
                 <span>기본 출고가: <strong>{(toSafeNonNeg(activeModel.base_price_krw) / 10000).toLocaleString('ko-KR')}만 원</strong></span>
               </div>
@@ -1763,7 +1799,14 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             <select
               id="region-select"
               aria-label="거주 지자체 (시·도) 선택"
-              value={regions.length === 0 ? '' : (activeRegionForCalc?.region_id || activeRegionForCalc?.iso_code || activeRegionForCalc?.name_ko || selectedRegionId)}
+              value={
+                regions.length === 0
+                  ? ''
+                  : (typeof activeRegionForCalc?.region_id === 'string' && activeRegionForCalc.region_id.trim()) ||
+                    (typeof activeRegionForCalc?.iso_code === 'string' && activeRegionForCalc.iso_code.trim()) ||
+                    (typeof activeRegionForCalc?.name_ko === 'string' && activeRegionForCalc.name_ko.trim()) ||
+                    selectedRegionId
+              }
               onChange={handleRegionSelectChange}
               aria-describedby="region-residency-note"
               className="w-full py-3 px-3.5 min-h-[44px] rounded-xl bg-slate-950 border border-slate-500 text-white text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer font-medium"
@@ -1771,26 +1814,37 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               {regions.length === 0 ? (
                 <option value="">등록된 지자체 데이터 없음</option>
               ) : (
-                regions.map((reg, idx) => {
-                  const pCat = reg.categories?.passenger;
-                  const pAnn = Number.isFinite(pCat?.announced_units) ? Math.max(0, pCat!.announced_units) : 0;
-                  const pApp = Number.isFinite(pCat?.applied_units) ? Math.max(0, pCat!.applied_units) : 0;
-                  const pRate = Number.isFinite(pCat?.depletion_rate)
-                    ? Math.max(0, pCat!.depletion_rate)
-                    : pAnn > 0
-                    ? (pApp / pAnn) * 100
-                    : 0;
-                  const pStatus = normalizeAlertSeverity(pCat?.status, pRate);
-                  return (
-                    <option key={reg.region_id || reg.iso_code || `reg-${idx}`} value={reg.region_id || reg.iso_code || reg.name_ko || ''}>
-                      {reg.name_ko} ({pRate.toFixed(1)}% 소진, {getStatusLabel(pStatus)})
-                    </option>
-                  );
-                })
+                (() => {
+                  const seenRegionKeys = new Set<string>();
+                  return regions.map((reg, idx) => {
+                    const pCat = reg.categories?.passenger;
+                    const pAnn = toSafeNonNeg(pCat?.announced_units);
+                    const pApp = toSafeNonNeg(pCat?.applied_units);
+                    const pRate = isValidNonNeg(pCat?.depletion_rate)
+                      ? toSafeNonNeg(pCat.depletion_rate)
+                      : pAnn > 0
+                      ? (pApp / pAnn) * 100
+                      : 0;
+                    const pStatus = normalizeAlertSeverity(pCat?.status, pRate);
+                    const regVal =
+                      (typeof reg.region_id === 'string' && reg.region_id.trim()) ||
+                      (typeof reg.iso_code === 'string' && reg.iso_code.trim()) ||
+                      (typeof reg.name_ko === 'string' && reg.name_ko.trim()) ||
+                      '';
+                    const baseKey = regVal || `reg-${idx}`;
+                    const optKey = seenRegionKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
+                    seenRegionKeys.add(optKey);
+                    return (
+                      <option key={optKey} value={regVal}>
+                        {reg.name_ko || regVal || '해당 지역'} ({pRate.toFixed(1)}% 소진, {getStatusLabel(pStatus)})
+                      </option>
+                    );
+                  });
+                })()
               )}
             </select>
             <p id="region-residency-note" className="text-xs text-amber-300 flex items-center gap-1.5 pt-0.5">
-              <span aria-hidden="true">ℹ️</span> 해당 지자체 최소 <strong>{Number.isFinite(activeRegionForCalc?.residency_requirement_days) ? Math.max(0, activeRegionForCalc.residency_requirement_days) : 30}일 이상</strong> 연속 거주 요건 필요
+              <span aria-hidden="true">ℹ️</span> 해당 지자체 최소 <strong>{isValidNonNeg(activeRegionForCalc?.residency_requirement_days) ? activeRegionForCalc.residency_requirement_days : 30}일 이상</strong> 연속 거주 요건 필요
             </p>
           </div>
 
@@ -1834,7 +1888,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
                       hasInvalidCustomMsrp ? 'border-rose-400' : 'border-slate-500'
                     }`}
                   />
-                  <span aria-hidden="true" className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-300 text-xs font-semibold">
+                  <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-300 text-xs font-semibold">
                     원
                   </span>
                 </div>
@@ -2036,7 +2090,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
             </div>
             <p>{calculationResult.warningNotice}</p>
             <div className="text-[11px] text-slate-300 pt-1 border-t border-slate-800 flex flex-wrap justify-between gap-1">
-              <span>거주 요건: 최소 {Number.isFinite(calculationResult.residencyRequirementDays) ? Math.max(0, calculationResult.residencyRequirementDays) : 30}일 이상</span>
+              <span>거주 요건: 최소 {isValidNonNeg(calculationResult.residencyRequirementDays) ? calculationResult.residencyRequirementDays : 30}일 이상</span>
               <span>2년 의무 운행 기간 (관외 이전 시 환수)</span>
             </div>
           </div>

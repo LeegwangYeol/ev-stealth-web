@@ -430,9 +430,9 @@ def write_daily_reports(
         safe_existing_total = int(max(0, existing_total_scraped if existing_total_scraped is not None else len(existing_reports)))
         if total_scraped is not None:
             try:
-                safe_new_scraped = int(max(0, _safe_float(total_scraped, 0)))
+                safe_new_scraped = int(max(0, _safe_float(total_scraped, len(new_reports))))
             except Exception:
-                safe_new_scraped = 0
+                safe_new_scraped = len(new_reports)
             combined_total_scraped = safe_existing_total + safe_new_scraped
         else:
             combined_total_scraped = max(safe_existing_total, len(merged_reports))

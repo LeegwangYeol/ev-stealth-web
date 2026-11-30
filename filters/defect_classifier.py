@@ -291,7 +291,7 @@ _WATER_SYMPTOM_KEYS: Tuple[str, ...] = ("물 새", "물 샜", "물 차", "물 �
 _RE_CONCESSIVE_HANDE: re.Pattern[str] = re.compile(r"(?<![가-힣])한데")
 _RE_OPERATIONAL_MALFUNCTION: re.Pattern[str] = re.compile(
     r"(?:브레이크|제동|페달)(?:[가이도은는]|\s)+안\s*들"
-    r"|(?:충전|작동|동작|인식|연결|업데이트|제동|조향|가속|회생제동)(?:[이도은는]|\s)+안\s*(?:되|돼|됨|됐)"
+    r"|(?:충전|작동|동작|인식|연결|업데이트|제동|조향|가속|회생제동)(?:(?:[이도은는]|\s)+안\s*(?:되|돼|됨|됐)|(?:하지|되지)\s*않)"
 )
 
 
@@ -300,7 +300,7 @@ _RICE_COOKER_ACOUSTIC_CUES: Tuple[str, ...] = (
 )
 
 
-def _matches_symptom_predicate(symptom: str, text_str: str) -> bool:
+def _matches_symptom_predicate(symptom: str, text_str: str, text_lower: Optional[str] = None) -> bool:
     """Check a single SYMPTOM_PREDICATES term with water-leak and rice-cooker appliance guards."""
     if symptom in _WATER_SYMPTOM_KEYS:
         return _RE_WATER_LEAK.search(text_str) is not None
@@ -312,13 +312,17 @@ def _matches_symptom_predicate(symptom: str, text_str: str) -> bool:
         ):
             return False
         return True
+    if any("a" <= ch <= "z" or "A" <= ch <= "Z" for ch in symptom):
+        low = text_lower if text_lower is not None else text_str.lower()
+        return symptom.lower() in low
     return symptom in text_str
 
 
 def _has_symptom_predicate(text_str: str) -> bool:
     """Check SYMPTOM_PREDICATES against text_str with boundary safety for water-leak and rice-cooker terms."""
+    text_lower = text_str.lower()
     for symptom in SYMPTOM_PREDICATES:
-        if _matches_symptom_predicate(symptom, text_str):
+        if _matches_symptom_predicate(symptom, text_str, text_lower=text_lower):
             return True
     return _RE_OPERATIONAL_MALFUNCTION.search(text_str) is not None
 _SPACED_EOPDA_SUBJECTS: Tuple[str, ...] = (
@@ -384,6 +388,15 @@ _OPERATIONAL_OR_REMEDIATION_NOUNS: Tuple[str, ...] = (
     "도어캐치", "캐치", "창문", "트렁크", "히터", "에어컨", "와이퍼",
     "깜빡이", "v2l", "수리", "해결", "조치", "처리", "개선", "교체",
     "입고", "대차", "a/s",
+)
+_DEFECT_NEGATABLE_JI_EXACT_STEMS: Tuple[str, ...] = ("있", "들리", "보이", "느껴지", "새")
+_DEFECT_NEGATABLE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("심하", "심각하", "발생하", "나타나", "고장나", "문제되")
+_ATTACHED_AFFIRMATIVE_SUFFIXES: Tuple[str, ...] = (
+    "있음", "있고", "있다", "있어", "있는데", "있네요", "있습니다", "있어요",
+    "났음", "났다", "났는데", "났어", "났어요", "나서", "나고",
+    "심함", "심해", "심해서", "심한", "심하네", "심하다", "심합니다", "심해요",
+    "발생", "생김", "생겼", "생겨", "터짐", "터졌", "터져",
+    "됨", "됐다", "됐어", "됐는데", "돼서",
 )
 _SLANG_TERM_LOWER_PAIRS: Tuple[Tuple[SlangEntry, str, str], ...] = tuple(
     (entry, unicodedata.normalize("NFC", entry.term), unicodedata.normalize("NFC", entry.term).lower())
@@ -508,10 +521,13 @@ class DefectClassifier:
         
         text_lower = text_str.lower()
         if "깜빡이" in text_str and not any(mc in text_lower for mc in MALFUNCTION_CUES):
-            has_symptom = any(
-                _matches_symptom_predicate(symptom, text_str)
-                for symptom in SYMPTOM_PREDICATES
-                if symptom != "깜빡이"
+            has_symptom = (
+                any(
+                    _matches_symptom_predicate(symptom, text_str, text_lower=text_lower)
+                    for symptom in SYMPTOM_PREDICATES
+                    if symptom != "깜빡이"
+                )
+                or _RE_OPERATIONAL_MALFUNCTION.search(text_str) is not None
             )
         else:
             has_symptom = _has_symptom_predicate(text_str)
@@ -536,7 +552,7 @@ class DefectClassifier:
             "물 차", "물 새", "워터파크", "동력 상실", "경고등",
             "소음", "잡소리", "이음", "떨림", "흔들림", "진동", "단차",
             "iccu", "bms", "피시테일", "피쉬테일", "fishtail", "도어캐치", "스펀지 브레이크", "열폭주",
-            "꺼지", "꺼짐", "소리도 안"
+            "꺼지", "꺼짐", "꺼졌", "소리도 안"
         ]
         if any(
             (_RE_DEFECT_HAJA.search(text_lower) is not None)
@@ -762,6 +778,31 @@ class DefectClassifier:
                     return True
                 continue
 
+            # 2b. Korean '-지 않다' / '-지않다' negation with operational malfunction protection
+            ji_stem: Optional[str] = None
+            if w_strip.startswith("않") and j > 0:
+                prev_tok = window[j - 1]
+                for suf in ("지는", "지도", "지", "질", "진"):
+                    if prev_tok.endswith(suf):
+                        ji_stem = prev_tok[:-len(suf)]
+                        break
+            else:
+                for marker in ("지않", "질않", "진않"):
+                    m_idx = w_strip.find(marker)
+                    if m_idx > 0:
+                        ji_stem = w_strip[:m_idx]
+                        break
+
+            if ji_stem:
+                if self._is_defect_negating_ji_stem(
+                    ji_stem,
+                    window[:j],
+                    allow_emission_negation=allow_emission_negation,
+                ):
+                    return True
+                if w_strip.startswith("않"):
+                    continue
+
             # 3. Multi-character negators from NEGATORS with boundary guards
             for neg in _MULTI_CHAR_NEGATORS:
                 if neg == "1도":
@@ -779,6 +820,73 @@ class DefectClassifier:
                 elif neg in w_strip:
                     return True
 
+        return False
+
+    @staticmethod
+    def _is_defect_negating_ji_stem(
+        stem: str,
+        window_prefix: List[str],
+        allow_emission_negation: bool = False,
+    ) -> bool:
+        """Return True if a '-지' verb stem before '않' negates a defect rather than an operation."""
+        if not stem or "없어지" in stem:
+            return False
+        if stem in _DEFECT_NEGATABLE_JI_EXACT_STEMS or stem.endswith(_DEFECT_NEGATABLE_JI_SUFFIX_STEMS):
+            return True
+        if any(stem.endswith(dn + v) for dn in _PURE_DEFECT_NOUNS for v in ("있", "들리", "보이", "느껴지")):
+            return True
+        if allow_emission_negation and (
+            stem == "나" or any(stem.endswith(dn + "나") for dn in _PURE_DEFECT_NOUNS)
+        ):
+            return True
+        if stem == "되" or any(stem.endswith(dn + "되") for dn in _PURE_DEFECT_NOUNS):
+            prefix_lower = [tok.lower() for tok in window_prefix]
+            has_pure_defect = any(dn in tok for tok in prefix_lower for dn in _PURE_DEFECT_NOUNS)
+            has_operational = any(
+                op in tok or (op == "as" and RE_AS_KEYWORD.search(tok) is not None)
+                for tok in prefix_lower
+                for op in (*_OPERATIONAL_OR_REMEDIATION_NOUNS, "as")
+            )
+            if has_pure_defect and not has_operational:
+                return True
+        return False
+
+    @staticmethod
+    def _has_affirmative_occurrence(
+        tokens: List[str],
+        tok_lower: str,
+        dw_lower: str,
+        after_start: int,
+        affirmative_occurrences: Tuple[str, ...],
+        check_attached: bool = False,
+    ) -> bool:
+        """Return True if a defect occurrence is locally affirmed (attached or in trailing tokens)."""
+        if check_attached:
+            dw_idx = tok_lower.find(dw_lower)
+            if dw_idx >= 0:
+                suffix = tok_lower[dw_idx + len(dw_lower):]
+                if (
+                    suffix.startswith(_ATTACHED_AFFIRMATIVE_SUFFIXES)
+                    and not any(p in suffix for p in ("지않", "지못", "지안", "없"))
+                ):
+                    next_tok = tokens[after_start] if after_start < len(tokens) else ""
+                    if not (
+                        suffix.endswith(("지", "질", "진", "지는", "지도"))
+                        and next_tok.startswith(("않", "못", "안"))
+                    ):
+                        return True
+
+        after_end = min(len(tokens), after_start + 3)
+        for offset, t in enumerate(tokens[after_start:after_end]):
+            if not any(t.startswith(aff) for aff in affirmative_occurrences):
+                continue
+            if "지않" in t or "지못" in t or "지안" in t:
+                continue
+            tok_pos = after_start + offset
+            next_tok = tokens[tok_pos + 1] if tok_pos + 1 < len(tokens) else ""
+            if t.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
+                continue
+            return True
         return False
 
     def _detect_negated_defects_in_clause(
@@ -846,8 +954,9 @@ class DefectClassifier:
                 elif not (dw_lower in tok_lower or tok_lower.startswith(dw_lower)):
                     continue
 
-                after_slice = tokens[i + 1:min(len(tokens), i + 4)]
-                if any(any(t.startswith(aff) for aff in affirmative_occurrences) for t in after_slice):
+                if self._has_affirmative_occurrence(
+                    tokens, tok_lower, dw_lower, i + 1, affirmative_occurrences, check_attached=True
+                ):
                     saw_affirmed = True
                     continue
                 window_end = min(len(tokens), i + 5)
@@ -873,8 +982,9 @@ class DefectClassifier:
                     tokens_lower[i + k].startswith(parts_lower[k]) or parts_lower[k] in tokens_lower[i + k]
                     for k in range(1, m)
                 ):
-                    after_slice = tokens[i + m:min(len(tokens), i + m + 4)]
-                    if any(any(t.startswith(aff) for aff in affirmative_occurrences) for t in after_slice):
+                    if self._has_affirmative_occurrence(
+                        tokens, tokens_lower[i + m - 1], parts_lower[-1], i + m, affirmative_occurrences
+                    ):
                         saw_affirmed = True
                         continue
                     window_end = min(len(tokens), i + m + 5)
@@ -893,6 +1003,25 @@ class DefectClassifier:
         """Check if defect terms are negated by following negators."""
         negated, _ = self._detect_negated_defects_in_clause(tokens, text_str=text_str)
         return list(negated)
+
+    @staticmethod
+    def _is_negative_word_negated_in_clause(neg_word: str, clause_tokens: List[str]) -> bool:
+        """Return True if a severity negative lexicon word (e.g. '심각', '심함') is locally negated."""
+        if not clause_tokens:
+            return False
+        for idx, tok in enumerate(clause_tokens):
+            if neg_word not in tok:
+                continue
+            if "지않" in tok or "지안" in tok or tok.endswith(("안함", "아님")):
+                return True
+            if idx > 0 and clause_tokens[idx - 1] == "안":
+                return True
+            for offset, nxt in enumerate(clause_tokens[idx + 1:idx + 3]):
+                if nxt in ("안", "아님") or nxt.startswith(("않", "아니")):
+                    return True
+                if tok.endswith(("지", "질", "진", "지는", "지도")) and offset == 0 and nxt.startswith(("않", "안")):
+                    return True
+        return False
 
     @staticmethod
     def _is_positive_negated_in_clause(pos_word: str, clause_tokens: List[str]) -> bool:
@@ -1064,7 +1193,12 @@ class DefectClassifier:
                             continue
                         matched_clause_negs.append(neg_word)
                         base_val = NEGATIVE_LEXICON[neg_word]
-                        if any(dw in neg_word or neg_word in dw for dw in active_negated):
+                        is_negated_word = any(dw in neg_word or neg_word in dw for dw in active_negated)
+                        if not is_negated_word and neg_word in ("심각", "심함"):
+                            if clause_tokens is None:
+                                clause_tokens = RE_TOKENS.findall(clause)
+                            is_negated_word = self._is_negative_word_negated_in_clause(neg_word, clause_tokens)
+                        if is_negated_word:
                             term_polarity = 0.70
                         else:
                             term_polarity = base_val

@@ -32,6 +32,13 @@ except ImportError:
     from sentiment_engine import SentimentEngine
 
 
+_YEAR_REGEX = re.compile(r"(?<!\d)(202[4-6])(?:(?!\d)|(?=\d{4}(?!\d)))")
+_COMMERCIAL_KEYWORDS = ("t4k", "masada", "van", "truck", "마사다", "이티밴", "1톤", "포터", "봉고")
+_TESLA_KEYWORDS = ("tesla", "테슬라", "model 3", "model y", "model s", "model x", "사이버트럭", "하이랜드")
+_HMG_KEYWORDS = ("ioniq", "아이오닉", "ev6", "ev9", "현대", "기아", "코나", "니로", "gv60", "genesis", "제네시스", "eg80", "egv70", "iccu", "e-gmp")
+_GLOBAL_KEYWORDS = ("벤츠", "benz", "eqe", "eqs", "eqb", "bmw", "i4", "ix3", "ix", "i7", "타이칸", "taycan", "포르쉐", "폴스타", "polestar", "볼트", "bolt", "얼티엄")
+
+
 def _safe_finite_float(val: Any, default: float) -> float:
     """Return finite float value or default when val is None, bool, NaN, Inf, or non-numeric."""
     if val is None or isinstance(val, bool):
@@ -166,16 +173,16 @@ class CrossAggregator:
             combined = f"{veh} {quote} {title}"
 
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
-            cat = str(r.get("category") or "parking").strip() or "parking"
+            cat = str(r.get("category") or "parking").strip().lower() or "parking"
             dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
             pol = _safe_finite_float(r.get("polarity_score"), -0.5)
 
             # Classify Brand Family
-            if any(k in combined for k in ["tesla", "테슬라", "model 3", "model y", "model s", "model x", "사이버트럭", "하이랜드"]):
+            if any(k in combined for k in _TESLA_KEYWORDS):
                 target_key = "Tesla"
-            elif any(k in combined for k in ["ioniq", "아이오닉", "ev6", "ev9", "현대", "기아", "코나", "니로", "gv60", "genesis", "제네시스", "eg80", "egv70", "iccu", "e-gmp"]):
+            elif any(k in combined for k in _HMG_KEYWORDS):
                 target_key = "Hyundai_Kia_Genesis"
-            elif any(k in combined for k in ["벤츠", "benz", "eqe", "eqs", "eqb", "bmw", "i4", "ix3", "ix", "i7", "타이칸", "taycan", "포르쉐", "폴스타", "polestar", "볼트", "bolt", "얼티엄"]):
+            elif any(k in combined for k in _GLOBAL_KEYWORDS):
                 target_key = "Global_Imports"
             else:
                 target_key = "BYD_Chinese"
@@ -337,11 +344,11 @@ class CrossAggregator:
         clean_records = [r for r in (records or []) if isinstance(r, dict)]
         for r in clean_records:
             veh = str(r.get("target_vehicle") or "").strip() or "Unknown EV"
-            cat = str(r.get("category") or "parking").strip() or "parking"
+            cat = str(r.get("category") or "parking").strip().lower() or "parking"
             dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
 
             # Determine segment
-            is_commercial = any(c in veh.lower() for c in ["t4k", "masada", "van", "truck", "마사다", "이티밴", "1톤", "포터", "봉고"])
+            is_commercial = any(c in veh.lower() for c in _COMMERCIAL_KEYWORDS)
             segment = "Commercial EV" if is_commercial else "Passenger EV"
 
             group = vehicle_groups[veh]
@@ -454,11 +461,11 @@ class CrossAggregator:
                 (str(v).strip() for v in (r.get("collected_at"), r.get("date"), post_date) if v is not None and str(v).strip()),
                 "",
             )
-            match = re.search(r"(?<!\d)(202[4-6])(?:(?!\d)|(?=\d{4}(?!\d)))", ts)
+            match = _YEAR_REGEX.search(ts)
             year = match.group(1) if match else "2026"
 
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
-            cat = str(r.get("category") or "parking").strip() or "parking"
+            cat = str(r.get("category") or "parking").strip().lower() or "parking"
             dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
 
             grp = temporal_groups.get(year, temporal_groups["2026"])
@@ -519,11 +526,6 @@ class CrossAggregator:
         brand_cat_matrix: List[List[int]] = [[0] * len(categories) for _ in brand_families]
         brand_sent_matrix: List[List[int]] = [[0] * len(sentiment_tiers) for _ in brand_families]
 
-        commercial_keywords = ("t4k", "masada", "van", "truck", "마사다", "이티밴", "1톤", "포터", "봉고")
-        tesla_keywords = ("tesla", "테슬라", "model 3", "model y", "model s", "model x", "사이버트럭", "하이랜드")
-        hmg_keywords = ("ioniq", "아이오닉", "ev6", "ev9", "현대", "기아", "코나", "니로", "gv60", "genesis", "제네시스", "eg80", "egv70", "iccu", "e-gmp")
-        global_keywords = ("벤츠", "benz", "eqe", "eqs", "eqb", "bmw", "i4", "ix3", "ix", "i7", "타이칸", "taycan", "포르쉐", "폴스타", "polestar", "볼트", "bolt", "얼티엄")
-
         # Single O(N) pass over clean_records to populate all 4 contingency matrices
         for r in clean_records:
             plat = str(r.get("platform") or "").strip().lower()
@@ -532,11 +534,11 @@ class CrossAggregator:
             target_veh_lower = str(r.get("target_vehicle") or "").lower()
             combined = f"{r.get('target_vehicle') or ''} {r.get('raw_quote') or ''} {r.get('post_title') or ''}".lower()
 
-            if any(k in combined for k in tesla_keywords):
+            if any(k in combined for k in _TESLA_KEYWORDS):
                 brand_idx = brand_idx_map["Tesla"]
-            elif any(k in combined for k in hmg_keywords):
+            elif any(k in combined for k in _HMG_KEYWORDS):
                 brand_idx = brand_idx_map["Hyundai_Kia_Genesis"]
-            elif any(k in combined for k in global_keywords):
+            elif any(k in combined for k in _GLOBAL_KEYWORDS):
                 brand_idx = brand_idx_map["Global_Imports"]
             else:
                 brand_idx = brand_idx_map["BYD_Chinese"]
@@ -549,7 +551,7 @@ class CrossAggregator:
                 plat_sent_matrix[p_idx][t_idx] += 1
 
             if c_idx is not None:
-                seg_idx = 1 if any(v in target_veh_lower for v in commercial_keywords) else 0
+                seg_idx = 1 if any(v in target_veh_lower for v in _COMMERCIAL_KEYWORDS) else 0
                 cat_seg_matrix[c_idx][seg_idx] += 1
                 brand_cat_matrix[brand_idx][c_idx] += 1
 

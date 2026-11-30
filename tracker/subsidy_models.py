@@ -13,6 +13,7 @@ from enum import Enum
 import math
 import re
 from typing import Any, Dict, List, Optional, Union
+import unicodedata
 
 _RE_PLAIN_INT = re.compile(r"^[+-]?\d+$")
 
@@ -27,7 +28,7 @@ def _safe_int(val: Any, default: int = 0) -> int:
     if type(val) is int:
         return val
     if isinstance(val, Decimal):
-        if not val.is_finite():
+        if not val.is_finite() or val.adjusted() > 4300:
             return default
         try:
             return int(val)
@@ -701,21 +702,22 @@ class RegionRecord:
         """Safely lookup lower-tier municipality by ID or name (Korean/English)."""
         if not muni_name_or_id or not self.municipalities or not isinstance(self.municipalities, (list, tuple)):
             return None
-        target = str(muni_name_or_id).strip().lower()
+        raw_target = muni_name_or_id.value if isinstance(muni_name_or_id, Enum) else muni_name_or_id
+        target = unicodedata.normalize("NFC", str(raw_target)).strip().lower()
         if not target:
             return None
         for m in self.municipalities:
             if isinstance(m, dict):
-                m_id = str(m.get("muni_id", "")).strip().lower()
-                m_ko = str(m.get("name_ko", "")).strip().lower()
-                m_en = str(m.get("name_en", "")).strip().lower()
+                m_id = unicodedata.normalize("NFC", str(m.get("muni_id", ""))).strip().lower()
+                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko", ""))).strip().lower()
+                m_en = unicodedata.normalize("NFC", str(m.get("name_en", ""))).strip().lower()
                 if target in (m_id, m_ko, m_en):
                     return MunicipalityMetrics.from_dict(m)
             elif hasattr(m, "muni_id"):
                 if target in (
-                    str(getattr(m, "muni_id", "") or "").strip().lower(),
-                    str(getattr(m, "name_ko", "") or "").strip().lower(),
-                    str(getattr(m, "name_en", "") or "").strip().lower(),
+                    unicodedata.normalize("NFC", str(getattr(m, "muni_id", "") or "")).strip().lower(),
+                    unicodedata.normalize("NFC", str(getattr(m, "name_ko", "") or "")).strip().lower(),
+                    unicodedata.normalize("NFC", str(getattr(m, "name_en", "") or "")).strip().lower(),
                 ):
                     return m
         return None
@@ -977,22 +979,27 @@ class PopularModelEntry:
         """Safely retrieve local subsidy for a region code, handling missing, case variations, or malformed samples."""
         if not region_code or not self.regional_subsidy_samples or not isinstance(self.regional_subsidy_samples, dict):
             return 0
-        entry = self.regional_subsidy_samples.get(region_code)
+        raw_code = region_code.value if isinstance(region_code, Enum) else region_code
+        code_str = unicodedata.normalize("NFC", str(raw_code)).strip()
+        if not code_str:
+            return 0
+        entry = self.regional_subsidy_samples.get(raw_code)
+        if entry is None and code_str != raw_code:
+            entry = self.regional_subsidy_samples.get(code_str)
         if entry is None:
-            code_upper = str(region_code).strip().upper()
+            code_upper = code_str.upper()
             for k, v in self.regional_subsidy_samples.items():
-                if str(k).strip().upper() == code_upper:
+                if unicodedata.normalize("NFC", str(k)).strip().upper() == code_upper:
                     entry = v
                     break
         if entry is None:
-            code_str = str(region_code).strip()
             code_lower = code_str.lower()
             mapped_en = _ISO_ALIAS_MAP.get(code_str.upper())
             if mapped_en:
                 iso_cands = _EN_TO_ISO_CODES.get(mapped_en, ())
                 ko_cands = _EN_TO_KO_ALIASES.get(mapped_en, ())
                 for k, v in self.regional_subsidy_samples.items():
-                    k_lower = str(k).strip().lower()
+                    k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
                     if (
                         mapped_en in k_lower
                         or k_lower in iso_cands
@@ -1006,7 +1013,7 @@ class PopularModelEntry:
                         iso_cands = _EN_TO_ISO_CODES.get(en_key, ())
                         ko_cands = _EN_TO_KO_ALIASES.get(en_key, ())
                         for k, v in self.regional_subsidy_samples.items():
-                            k_lower = str(k).strip().lower()
+                            k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
                             if (
                                 en_key in k_lower
                                 or k_lower in iso_cands
@@ -1427,26 +1434,27 @@ class SubsidyPayload:
         """Find region by region_id, iso_code, code, Korean/English name, or common alias."""
         if not region_id_or_name or not self.regions or not isinstance(self.regions, (list, tuple)):
             return None
-        target = str(region_id_or_name).strip().lower()
+        raw_target = region_id_or_name.value if isinstance(region_id_or_name, Enum) else region_id_or_name
+        target = unicodedata.normalize("NFC", str(raw_target)).strip().lower()
         if not target:
             return None
 
         # 1. Exact match on ID, ISO code, code, Korean name, or English name
         for r in self.regions:
             if isinstance(r, dict):
-                r_id = str(r.get("region_id") or r.get("code") or "").strip().lower()
-                r_iso = str(r.get("iso_code") or "").strip().lower()
-                r_code = str(r.get("code") or "").strip().lower()
-                r_ko = str(r.get("name_ko") or "").strip().lower()
-                r_en = str(r.get("name_en") or "").strip().lower()
+                r_id = unicodedata.normalize("NFC", str(r.get("region_id") or r.get("code") or "")).strip().lower()
+                r_iso = unicodedata.normalize("NFC", str(r.get("iso_code") or "")).strip().lower()
+                r_code = unicodedata.normalize("NFC", str(r.get("code") or "")).strip().lower()
+                r_ko = unicodedata.normalize("NFC", str(r.get("name_ko") or "")).strip().lower()
+                r_en = unicodedata.normalize("NFC", str(r.get("name_en") or "")).strip().lower()
                 if target in (r_id, r_iso, r_code, r_ko, r_en):
                     return RegionRecord.from_dict(r)
             elif hasattr(r, "region_id"):
-                r_id = str(r.region_id or "").strip().lower()
-                r_iso = str(r.iso_code or "").strip().lower()
-                r_code = str(getattr(r, "code", "") or "").strip().lower()
-                r_ko = str(r.name_ko or "").strip().lower()
-                r_en = str(r.name_en or "").strip().lower()
+                r_id = unicodedata.normalize("NFC", str(r.region_id or "")).strip().lower()
+                r_iso = unicodedata.normalize("NFC", str(r.iso_code or "")).strip().lower()
+                r_code = unicodedata.normalize("NFC", str(getattr(r, "code", "") or "")).strip().lower()
+                r_ko = unicodedata.normalize("NFC", str(r.name_ko or "")).strip().lower()
+                r_en = unicodedata.normalize("NFC", str(r.name_en or "")).strip().lower()
                 if target in (r_id, r_iso, r_code, r_ko, r_en):
                     return r
 
@@ -1455,18 +1463,18 @@ class SubsidyPayload:
         if mapped_keys:
             for cand in mapped_keys:
                 for r in self.regions:
-                    r_id = str((r.get("region_id") if isinstance(r, dict) else getattr(r, "region_id", "")) or "").strip().lower()
-                    r_iso = str((r.get("iso_code") if isinstance(r, dict) else getattr(r, "iso_code", "")) or "").strip().lower()
-                    r_code = str((r.get("code") if isinstance(r, dict) else getattr(r, "code", "")) or "").strip().lower()
-                    r_ko = str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "").strip().lower()
-                    r_en = str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "").strip().lower()
+                    r_id = unicodedata.normalize("NFC", str((r.get("region_id") if isinstance(r, dict) else getattr(r, "region_id", "")) or "")).strip().lower()
+                    r_iso = unicodedata.normalize("NFC", str((r.get("iso_code") if isinstance(r, dict) else getattr(r, "iso_code", "")) or "")).strip().lower()
+                    r_code = unicodedata.normalize("NFC", str((r.get("code") if isinstance(r, dict) else getattr(r, "code", "")) or "")).strip().lower()
+                    r_ko = unicodedata.normalize("NFC", str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
+                    r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
                     if cand in (r_id, r_iso, r_code, r_ko, r_en):
                         return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
 
         # 3. Substring match on Korean name or English name
         for r in self.regions:
-            r_ko = str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "").strip().lower()
-            r_en = str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "").strip().lower()
+            r_ko = unicodedata.normalize("NFC", str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
+            r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
             if (r_ko and target in r_ko) or (r_en and target in r_en):
                 return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
             if r_ko and r_ko in target:
@@ -1478,29 +1486,30 @@ class SubsidyPayload:
         """Find popular vehicle model by model_id, Korean name, or model alias/substring."""
         if not model_id_or_name or not self.popular_models_matrix or not isinstance(self.popular_models_matrix, (list, tuple)):
             return None
-        target = str(model_id_or_name).strip().lower()
+        raw_target = model_id_or_name.value if isinstance(model_id_or_name, Enum) else model_id_or_name
+        target = unicodedata.normalize("NFC", str(raw_target)).strip().lower()
         if not target:
             return None
 
         # 1. Exact match on model_id or name_ko
         for m in self.popular_models_matrix:
             if isinstance(m, dict):
-                m_id = str(m.get("model_id") or m.get("id") or "").strip().lower()
-                m_ko = str(m.get("name_ko") or m.get("name") or "").strip().lower()
+                m_id = unicodedata.normalize("NFC", str(m.get("model_id") or m.get("id") or "")).strip().lower()
+                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko") or m.get("name") or "")).strip().lower()
                 if target in (m_id, m_ko):
                     return PopularModelEntry.from_dict(m)
             elif hasattr(m, "model_id"):
                 if target in (
-                    str(m.model_id or "").strip().lower(),
-                    str(m.name_ko or "").strip().lower(),
+                    unicodedata.normalize("NFC", str(m.model_id or "")).strip().lower(),
+                    unicodedata.normalize("NFC", str(m.name_ko or "")).strip().lower(),
                 ):
                     return m
 
         # 2. Substring / prefix match on model_id or name_ko
         clean_target = target.replace(" ", "").replace("-", "")
         for m in self.popular_models_matrix:
-            m_id = str((m.get("model_id") if isinstance(m, dict) else getattr(m, "model_id", "")) or "").strip().lower()
-            m_ko = str((m.get("name_ko") if isinstance(m, dict) else getattr(m, "name_ko", "")) or "").strip().lower()
+            m_id = unicodedata.normalize("NFC", str((m.get("model_id") if isinstance(m, dict) else getattr(m, "model_id", "")) or "")).strip().lower()
+            m_ko = unicodedata.normalize("NFC", str((m.get("name_ko") if isinstance(m, dict) else getattr(m, "name_ko", "")) or "")).strip().lower()
             clean_id = m_id.replace(" ", "").replace("-", "")
             clean_ko = m_ko.replace(" ", "").replace("-", "")
             if (clean_id and clean_target in clean_id) or (clean_ko and clean_target in clean_ko):

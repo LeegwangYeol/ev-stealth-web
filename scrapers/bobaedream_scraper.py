@@ -26,6 +26,7 @@ from scrapers.common_utils import (
     ComplaintRecord,
     SafeHttpClient,
     _strip_lone_surrogates,
+    attrs_has_class,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
@@ -34,8 +35,10 @@ from scrapers.common_utils import (
     extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
+    extract_first_balanced_tag,
     extract_meta_content,
     extract_slang_terms,
+    extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
     is_deleted_or_blocked_post_html,
@@ -177,8 +180,10 @@ class BobaedreamScraper:
         self._last_search_failed = False
         results = []
         kw_str = _strip_lone_surrogates(str(keyword or ""))
-        safe_code = urllib.parse.quote(_strip_lone_surrogates(str(board_code or "national").strip()), safe="")
-        safe_s_key = urllib.parse.quote(_strip_lone_surrogates(str(s_key or "sub_bod").strip()), safe="")
+        clean_code = _strip_lone_surrogates(str(board_code or "")).strip() or "national"
+        clean_s_key = _strip_lone_surrogates(str(s_key or "")).strip() or "sub_bod"
+        safe_code = urllib.parse.quote(clean_code, safe="")
+        safe_s_key = urllib.parse.quote(clean_s_key, safe="")
         try:
             eff_pages = max(1, int(max_pages))
         except (ValueError, TypeError, OverflowError):
@@ -229,12 +234,23 @@ class BobaedreamScraper:
             return []
         body_html_region = strip_non_body_html(html_content)
         items = []
-        # Match list entries with view links without polynomial regex backtracking
-        pattern = r'<a\b[^>]*\bhref=["\']([^"\'>\s]*view(?:\.php)?\?[^"\'>\s]*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
-        matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
+        view_href_re = re.compile(r"view(?:\.php)?\?", re.IGNORECASE)
+
+        def _is_board_href(attrs: str) -> bool:
+            href_val = extract_tag_attr(attrs, "href").strip()
+            return bool(href_val and not any(c.isspace() for c in href_val) and view_href_re.search(href_val))
+
+        matches = extract_all_balanced_tag_contents(
+            body_html_region,
+            "a",
+            _is_board_href,
+            include_attrs=True,
+            include_unclosed=False,
+        )
 
         seen_nos = set()
-        for href, raw_title in matches:
+        for attrs, raw_title in matches:
+            href = extract_tag_attr(attrs, "href").strip()
             if not re.search(r"(?:^|[?&])(?:amp;)?code=[a-zA-Z0-9_]+", href, re.IGNORECASE):
                 continue
             no_match = re.search(r"[?&](?:amp;)?no=(\d+)", href, re.IGNORECASE)
@@ -274,7 +290,7 @@ class BobaedreamScraper:
         self.ensure_warm_up()
         self._last_search_failed = False
         results = []
-        kw_str = str(keyword or "")
+        kw_str = _strip_lone_surrogates(str(keyword or ""))
         try:
             eff_pages = max(1, int(max_pages))
         except (ValueError, TypeError, OverflowError):
@@ -332,10 +348,28 @@ class BobaedreamScraper:
         body_html_region = strip_non_body_html(html_content)
         items = []
         seen_keys = set()
-        pattern = r'<dt[^>]*>\s*<a\b[^>]*\bhref=["\']([^"\']*view(?:\.php)?\?[^"\']*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
-        matches = re.findall(pattern, body_html_region, re.IGNORECASE | re.DOTALL)
+        view_href_re = re.compile(r"view(?:\.php)?\?", re.IGNORECASE)
+        dt_blocks = extract_all_balanced_tag_contents(
+            body_html_region,
+            "dt",
+            lambda _attrs: True,
+            close_unclosed_at_next=True,
+        )
 
-        for href, raw_title in matches:
+        for dt_inner in dt_blocks:
+            dt_trimmed = dt_inner.lstrip()
+            if not dt_trimmed.lower().startswith("<a"):
+                continue
+            a_attrs, raw_title = extract_first_balanced_tag(
+                dt_trimmed,
+                "a",
+                lambda attrs: bool(view_href_re.search(extract_tag_attr(attrs, "href"))),
+                include_attrs=True,
+                include_unclosed=False,
+            )
+            if not a_attrs:
+                continue
+            href = extract_tag_attr(a_attrs, "href").strip()
             clean_title = clean_html_text(raw_title)
             if not clean_title or len(clean_title) < 2:
                 continue
@@ -407,53 +441,50 @@ class BobaedreamScraper:
             return {}
         body_html_region = strip_non_body_html(html_content)
 
-        # Title extraction
+        # Title extraction (O(N))
         title = ""
-        title_match = re.search(
-            r'<strong\b[^>]*\bclass=["\'][^"\']*\btitle\b[^"\']*["\'][^>]*>((?:(?!</?strong\b).)*?)</strong>',
+        title_html = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "strong",
+            lambda attrs: attrs_has_class(attrs, "title"),
         )
-        if not title_match:
-            title_match = re.search(
-                r'<dt\b[^>]*\bclass=["\'][^"\']*\btit\b[^"\']*["\'][^>]*>((?:(?!</?dt\b).)*?)</dt>',
+        if not title_html:
+            title_html = extract_first_balanced_tag(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "dt",
+                lambda attrs: attrs_has_class(attrs, "tit"),
             )
-        if title_match:
-            title = clean_html_text(title_match.group(1))
+        if title_html:
+            title = clean_html_text(title_html)
         if not title:
             title = extract_meta_content(html_content, "og:title")
 
         # Metadata extraction (author, date, views)
         author = ""
-        author_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bauthor\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+        author_html = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "author"),
         )
-        if not author_match:
-            author_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\buserNick\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+        if not author_html:
+            author_html = extract_first_balanced_tag(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "span",
+                lambda attrs: attrs_has_class(attrs, "userNick"),
             )
-        if author_match:
-            author = clean_html_text(author_match.group(1))
+        if author_html:
+            author = clean_html_text(author_html)
 
         published_at = ""
-        count_container_html = extract_balanced_tag_content(
+        count_container_html = extract_first_balanced_tag(
             body_html_region,
-            r'<span\b[^>]*\bclass=["\'][^"\']*\b(?:countGroup|writerInfo)\b[^"\']*["\'][^>]*>',
-            tag_name="span",
+            "span",
+            lambda attrs: attrs_has_class(attrs, "countGroup", "writerInfo"),
         )
-        date_container_html = (
-            count_container_html
-            or extract_balanced_tag_content(
-                body_html_region,
-                r'<span\b[^>]*\bclass=["\'][^"\']*\b(?:date|regdate)\b[^"\']*["\'][^>]*>',
-                tag_name="span",
-            )
+        date_container_html = count_container_html or extract_first_balanced_tag(
+            body_html_region,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "date", "regdate"),
         )
         date_search_target = date_container_html if date_container_html else body_html_region
         date_match = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)', date_search_target)
@@ -493,12 +524,17 @@ class BobaedreamScraper:
 
         # Body extraction
         body_text = ""
-        for open_pat in (
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bbodyCont\b[^"\']*["\'][^>]*>',
-            r'<div\b[^>]*\bid=["\']print_area["\'][^>]*>',
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bcontent01\b[^"\']*["\'][^>]*>',
+        for pred in (
+            lambda attrs: attrs_has_class(attrs, "bodyCont"),
+            lambda attrs: extract_tag_attr(attrs, "id").lower() == "print_area",
+            lambda attrs: attrs_has_class(attrs, "content01"),
         ):
-            inner_html = extract_balanced_tag_content(body_html_region, open_pat, tag_name="div")
+            inner_html = extract_first_balanced_tag(
+                body_html_region,
+                "div",
+                pred,
+                include_unclosed=True,
+            )
             if inner_html:
                 body_text = clean_html_text(inner_html)
                 if body_text:
@@ -572,7 +608,7 @@ class BobaedreamScraper:
         comments = raw_comments if isinstance(raw_comments, list) else []
         b_name = board_name or "보배드림 커뮤니티"
         published_at = str(post_data.get("published_at") or "")
-        author = str(post_data.get("author") or "보배드림 유저")
+        author = str(post_data.get("author") or "").strip() or "보배드림 유저"
 
         # Check post body
         combined_post = f"{title}\n{body}"
@@ -681,6 +717,7 @@ def main():
     eff_limit = max(0, int(args.limit))
     with BobaedreamScraper() as scraper:
         all_records = []
+        seen_urls = set()
         consecutive_failures = 0
 
         for b_code in args.boards:
@@ -703,7 +740,11 @@ def main():
                 else:
                     consecutive_failures = 0
                 for item in items[:eff_limit]:
-                    post_data = scraper.fetch_post_detail(item["url"])
+                    item_url = item.get("url")
+                    if not item_url or item_url in seen_urls:
+                        continue
+                    seen_urls.add(item_url)
+                    post_data = scraper.fetch_post_detail(item_url)
                     if post_data:
                         records = scraper.extract_complaint_records(post_data, board_name=BOBAE_BOARDS.get(b_code, f"보배드림 ({b_code})"))
                         all_records.extend(records)

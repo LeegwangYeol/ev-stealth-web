@@ -498,7 +498,7 @@ export function getBrandWithFallback(
  * Defaults baselineIndustryDsi to master database average if omitted.
  */
 export function calculateStealthScore(input?: StealthScoreInput | null): StealthScoreResult {
-  const safeInput = input && typeof input === 'object' ? input : {};
+  const safeInput = isPlainRecord(input) ? (input as StealthScoreInput) : {};
   let baseline = safeInput.baselineIndustryDsi;
   if (baseline === undefined || baseline === null) {
     try {

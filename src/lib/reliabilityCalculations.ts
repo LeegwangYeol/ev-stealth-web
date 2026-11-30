@@ -1273,34 +1273,22 @@ export function getModelYearEvaluation(
   if (!modelId || typeof modelId !== 'string') return undefined;
   const numYear = parseFiniteNumber(year);
   if (numYear === null) return undefined;
+  const targetYear = Math.floor(numYear);
 
-  const defects = getDefectsForModel(modelId, data);
-  if (!defects || defects.length === 0) return undefined;
+  const chosen = findRawModelReliabilityById(modelId, data);
+  const rawEvaluations = chosen?.model?.year_evaluations;
+  if (!Array.isArray(rawEvaluations) || rawEvaluations.length === 0) return undefined;
 
-  const target = defects.find((y) => {
-    if (!y) return false;
+  const target = rawEvaluations.find((y) => {
+    if (!isPlainRecord(y) || typeof y.verdict !== 'string' || !y.verdict.trim()) {
+      return false;
+    }
     const yNum = parseFiniteNumber(y.year);
-    return yNum !== null && Math.floor(yNum) === Math.floor(numYear);
+    return yNum !== null && Math.floor(yNum) === targetYear;
   });
   if (!target) return undefined;
 
-  const parsedIncident = parseFiniteNumber(target.incident_rate);
-  return {
-    ...target,
-    year: Math.floor(numYear) + 0,
-    verdict: sanitizeVerdict(target.verdict),
-    dsi_score: normalizeReliabilityScore(target.dsi_score, 50.0),
-    incident_rate:
-      parsedIncident !== null
-        ? Math.max(0, Math.min(100, parsedIncident)) + 0
-        : 0,
-    chronic_symptoms: Array.isArray(target.chronic_symptoms)
-      ? target.chronic_symptoms.filter((s): s is string => typeof s === 'string')
-      : [],
-    primary_defect: typeof target.primary_defect === 'string' ? target.primary_defect : '',
-    estimated_repair_cost: typeof target.estimated_repair_cost === 'string' ? target.estimated_repair_cost : '',
-    raw_quote: typeof target.raw_quote === 'string' ? target.raw_quote : '',
-  };
+  return normalizeYearEvaluation(target, 50.0);
 }
 
 const BRAND_ALIAS_TO_ID: Readonly<Record<string, string>> = Object.freeze({

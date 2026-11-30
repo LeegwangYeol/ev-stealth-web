@@ -12,6 +12,9 @@ export interface SubsidyBadgeProps {
   className?: string;
 }
 
+const LEADING_EMOJI_SPACE_RE = /^[^a-zA-Z0-9가-힣]+\s*/;
+const LEADING_EMOJI_RE = /^[^a-zA-Z0-9가-힣]+/;
+
 export const SubsidyBadge = React.memo(function SubsidyBadge({
   status,
   showIcon = true,
@@ -19,8 +22,8 @@ export const SubsidyBadge = React.memo(function SubsidyBadge({
 }: SubsidyBadgeProps) {
   const label = getStatusLabel(status);
   const style = getBadgeStyle(status);
-  const cleanLabel = label.replace(/^[^a-zA-Z0-9가-힣]+\s*/, '');
-  const emoji = label.match(/^[^a-zA-Z0-9가-힣]+/)?.[0]?.trim() || '';
+  const cleanLabel = label.replace(LEADING_EMOJI_SPACE_RE, '');
+  const emoji = label.match(LEADING_EMOJI_RE)?.[0]?.trim() || '';
 
   return (
     <span

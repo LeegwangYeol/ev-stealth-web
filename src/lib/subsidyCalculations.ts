@@ -267,7 +267,7 @@ const REGION_SUFFIX_RE = /(특별시|광역시|특별자치시|특별자치도|�
 const MODEL_CLEAN_RE = /[\s\-_]+/g;
 const DATE_ONLY_RE = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?:\s*(?:Z|UTC|GMT))?$/i;
 const US_DATE_ONLY_RE = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4})(?:\s*(?:Z|UTC|GMT))?$/i;
-const DATETIME_RE = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})[Tt ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:\s*(?:(Z|UTC|GMT)|(?:UTC|GMT)?\s*([+-])(?:(\d{2})(\d{2})|(\d{1,2})(?::(\d{2}))?)))?(?:\s*\([^)]*\))?$/i;
+const DATETIME_RE = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})[Tt ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:\s*(?:(Z|UTC|GMT)|(?:(?:UTC|GMT)\s*)?([+-])(?:(\d{2})(\d{2})|(\d{1,2})(?::(\d{2}))?)))?(?:\s*\([^)]*\))?$/i;
 const EXPLICIT_TZ_RE = /(?:(?:GMT|UTC)\s*([+-])(?:(\d{2})(\d{2})|(\d{1,2})(?::(\d{2}))?)|([+-])(\d{2}):?(\d{2})|\b(GMT|UTC|UT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)|Z)(?:\s*\([^)]*\))?\s*$/i;
 const TZ_ABBR_OFFSET_MINUTES: Readonly<Record<string, number>> = {
   Z: 0,
@@ -295,15 +295,20 @@ const MONTH_NAME_TO_INDEX: Readonly<Record<string, number>> = {
 const STRICT_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const STRICT_UNIT_NUMBER_RE = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const LEADING_SIGN_RE = /^([+-])?\s*(.*)$/;
-const EOK_RE = /([\d.,]+)\s*억/;
-const CHEON_MAN_RE = /([\d.,]+)\s*천\s*만/;
-const MAN_RE = /([\d.,]+)\s*만/;
-const CHEON_RE = /([\d.,]+)\s*천(?!\s*만)/;
+const EOK_RE = /(?:^|[^\d.,])([\d.,]+)\s*억/;
+const CHEON_MAN_RE = /(?:^|[^\d.,])([\d.,]+)\s*천\s*만/;
+const MAN_RE = /(?:^|[^\d.,])([\d.,]+)\s*만/;
+const CHEON_RE = /(?:^|[^\d.,])([\d.,]+)\s*천(?!\s*만)/;
 const COMMA_RE = /,/g;
 const CURRENCY_STRIP_RE = /krw|[,원₩\s]/gi;
 
 const KO_COLLATOR = new Intl.Collator('ko');
 const DEFAULT_COLLATOR = new Intl.Collator('en');
+const KO_NUMBER_FORMATTER = new Intl.NumberFormat('ko-KR');
+const KO_DECIMAL_1_FORMATTER = new Intl.NumberFormat('ko-KR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 interface RegionLookupIndex {
   length: number;
@@ -507,8 +512,11 @@ export function getRegionByIdFromList(
       if (strippedAliasMatch) return strippedAliasMatch;
     }
 
+    const exactStripped = index.strippedKoMap.get(stripped);
+    if (exactStripped) return exactStripped;
+
     if (stripped.length < 2) {
-      return index.strippedKoMap.get(stripped);
+      return undefined;
     }
 
     const koEntries = index.koEntries;
@@ -516,7 +524,6 @@ export function getRegionByIdFromList(
       const entry = koEntries[i];
       const { lowerKo, rStripped } = entry;
       if (
-        (rStripped && rStripped === stripped) ||
         lowerKo.includes(stripped) ||
         (rStripped && stripped.includes(rStripped))
       ) {
@@ -861,6 +868,9 @@ function parseUtcStartDate(startDate?: Date | string | null): Date | null {
   if (!s) {
     return new Date();
   }
+  if (s.length > 256) {
+    return null;
+  }
 
   // Date-only formats: YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD
   const dateOnly = DATE_ONLY_RE.exec(s);
@@ -1095,7 +1105,7 @@ export function parseSubsidyNumber(
   }
 
   const raw = input.trim().normalize('NFC');
-  if (!raw) {
+  if (!raw || raw.length > 256) {
     return fallback;
   }
 
@@ -1109,9 +1119,10 @@ export function parseSubsidyNumber(
 
   let total = 0;
   let matchedKoreanUnit = false;
+  const hasMan = clean.includes('만');
 
   // 1. Match '억'
-  const eokMatch = EOK_RE.exec(clean);
+  const eokMatch = clean.includes('억') ? EOK_RE.exec(clean) : null;
   if (eokMatch) {
     const numStr = eokMatch[1].replace(COMMA_RE, '');
     const val = STRICT_UNIT_NUMBER_RE.test(numStr) ? parseFloat(numStr) : NaN;
@@ -1122,7 +1133,7 @@ export function parseSubsidyNumber(
   }
 
   // 2. Match '천만' (e.g. 5천만원)
-  const cheonManMatch = CHEON_MAN_RE.exec(clean);
+  const cheonManMatch = hasMan && clean.includes('천') ? CHEON_MAN_RE.exec(clean) : null;
   if (cheonManMatch) {
     const numStr = cheonManMatch[1].replace(COMMA_RE, '');
     const val = STRICT_UNIT_NUMBER_RE.test(numStr) ? parseFloat(numStr) : NaN;
@@ -1132,7 +1143,7 @@ export function parseSubsidyNumber(
     }
   } else {
     // 3. Match '만' (e.g. 650만원, 5,500만 원, 650만)
-    const manMatch = MAN_RE.exec(clean);
+    const manMatch = hasMan ? MAN_RE.exec(clean) : null;
     if (manMatch) {
       const numStr = manMatch[1].replace(COMMA_RE, '');
       const val = STRICT_UNIT_NUMBER_RE.test(numStr) ? parseFloat(numStr) : NaN;
@@ -1144,7 +1155,7 @@ export function parseSubsidyNumber(
   }
 
   // 4. Match standalone '천' (not followed by '만', e.g. 5천원)
-  const cheonMatch = CHEON_RE.exec(clean);
+  const cheonMatch = clean.includes('천') ? CHEON_RE.exec(clean) : null;
   if (cheonMatch) {
     const numStr = cheonMatch[1].replace(COMMA_RE, '');
     const val = STRICT_UNIT_NUMBER_RE.test(numStr) ? parseFloat(numStr) : NaN;
@@ -2026,16 +2037,16 @@ export function calculateSubsidyStatistics(dataset?: Partial<EVSubsidyDataset> |
         depletedCount++;
         criticalCount++;
         criticalList.push({
-          regionId: safeString(r.region_id),
-          nameKo: safeString(r.name_ko),
+          regionId: safeString(r.region_id).normalize('NFC'),
+          nameKo: safeString(r.name_ko).normalize('NFC'),
           depletionRate: rate,
           remainingUnits: rem,
         });
       } else if (rate >= 95.0) {
         criticalCount++;
         criticalList.push({
-          regionId: safeString(r.region_id),
-          nameKo: safeString(r.name_ko),
+          regionId: safeString(r.region_id).normalize('NFC'),
+          nameKo: safeString(r.name_ko).normalize('NFC'),
           depletionRate: rate,
           remainingUnits: rem,
         });
@@ -2105,18 +2116,18 @@ export function calculateSubsidyStatistics(dataset?: Partial<EVSubsidyDataset> |
 
 export function formatCurrencyKrw(krw: number): string {
   if (!Number.isFinite(krw) || krw <= 0) return '0원';
-  return `${Math.round(krw).toLocaleString('ko-KR')}원`;
+  return `${KO_NUMBER_FORMATTER.format(Math.round(krw))}원`;
 }
 
 export function formatManwon(krw: number): string {
   if (!Number.isFinite(krw) || krw <= 0) return '0만 원';
   const manwon = Math.round(krw / 10_000);
-  return `${manwon.toLocaleString('ko-KR')}만 원`;
+  return `${KO_NUMBER_FORMATTER.format(manwon)}만 원`;
 }
 
 export function formatBillionKrw(billion: number): string {
   if (!Number.isFinite(billion) || billion <= 0) return '0억 원';
-  return `${billion.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}억 원`;
+  return `${KO_DECIMAL_1_FORMATTER.format(billion)}억 원`;
 }
 
 export function formatDepletionRate(rate: number): string {
@@ -2265,13 +2276,14 @@ export function classifyRegionGroup(
 
   if (!isPlainObject(region)) return 'other';
 
-  const rawCode =
-    safeString(region.iso_code) ||
-    safeString(region.region_id) ||
-    safeString(region.code);
-  const code = rawCode.trim() ? resolveRegionAliasCode(rawCode) : '';
-  if (METROPOLITAN_CITY_CODE_SET.has(code)) return 'metropolitan_cities';
-  if (PROVINCE_CODE_SET.has(code)) return 'provinces';
+  const rawCodes = [region.iso_code, region.region_id, region.code];
+  for (let i = 0; i < rawCodes.length; i++) {
+    const candidate = safeString(rawCodes[i]).trim();
+    if (!candidate) continue;
+    const code = resolveRegionAliasCode(candidate);
+    if (METROPOLITAN_CITY_CODE_SET.has(code)) return 'metropolitan_cities';
+    if (PROVINCE_CODE_SET.has(code)) return 'provinces';
+  }
 
   const nameKo = safeString(region.name_ko).trim().normalize('NFC');
   for (const city of METROPOLITAN_CITIES) {

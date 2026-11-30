@@ -1,6 +1,7 @@
 'use client';
 
 import React, { memo } from 'react';
+import { resolveAlertSeverity } from '@/lib/subsidyCalculations';
 import { getStatusLabel } from './SubsidyBadge';
 
 export interface SubsidyProgressBarProps {
@@ -61,8 +62,13 @@ export const getDepletionColor = (rate: number, status?: string) => {
   };
 };
 
+const LEADING_EMOJI_SPACE_RE = /^[^a-zA-Z0-9가-힣]+\s*/;
+
 const toSafeNonNeg = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+
+const isValidNonNeg = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 export const SubsidyProgressBar = memo(function SubsidyProgressBar({
   depletionRate,
@@ -72,21 +78,21 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
   announcedUnits,
   regionName,
   categoryLabel,
-  status = 'available',
+  status,
   showDetails = true,
 }: SubsidyProgressBarProps) {
-  const safeRegionName = (regionName || '해당 지역').trim();
-  const safeCategoryLabel = (categoryLabel || '전기차').trim();
+  const safeRegionName = (typeof regionName === 'string' && regionName.trim()) || '해당 지역';
+  const safeCategoryLabel = (typeof categoryLabel === 'string' && categoryLabel.trim()) || '전기차';
   const displayAnnounced = toSafeNonNeg(announcedUnits);
   const safeAnnounced = displayAnnounced > 0 ? displayAnnounced : 1;
   const safeDelivered = toSafeNonNeg(deliveredUnits);
   const safeApplied = toSafeNonNeg(appliedUnits);
-  const safeDepletion = Number.isFinite(depletionRate)
+  const safeDepletion = isValidNonNeg(depletionRate)
     ? toSafeNonNeg(depletionRate)
     : displayAnnounced > 0
     ? ((safeApplied / safeAnnounced) * 100) || 0
     : 0;
-  const safeRemaining = Number.isFinite(remainingUnits)
+  const safeRemaining = isValidNonNeg(remainingUnits)
     ? toSafeNonNeg(remainingUnits)
     : Math.max(0, displayAnnounced - safeApplied) || 0;
 
@@ -96,8 +102,12 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
   const pendingPct = Number.isFinite(rawPendingPct) ? Math.max(0, Math.min(100 - deliveredPct, rawPendingPct)) || 0 : 0;
   const remainingPct = Math.max(0, 100 - (deliveredPct + pendingPct)) || 0;
   const pendingCount = Math.max(0, safeApplied - safeDelivered) || 0;
-  const colorScheme = getDepletionColor(safeDepletion, status);
-  const cleanStatusLabel = getStatusLabel(status).replace(/^[^a-zA-Z0-9가-힣]+\s*/, '');
+  const effectiveStatus =
+    typeof status === 'string' && status.trim()
+      ? status
+      : resolveAlertSeverity(undefined, safeDepletion);
+  const colorScheme = getDepletionColor(safeDepletion, effectiveStatus);
+  const cleanStatusLabel = getStatusLabel(effectiveStatus).replace(LEADING_EMOJI_SPACE_RE, '');
 
   return (
     <div className="space-y-1.5 pt-1">

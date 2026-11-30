@@ -27,7 +27,9 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _find_tag_end,
     _strip_lone_surrogates,
+    attrs_has_class,
     bounded_cache_set,
     classify_ev_text,
     clean_html_text,
@@ -35,8 +37,10 @@ from scrapers.common_utils import (
     extract_all_balanced_tag_contents,
     extract_balanced_tag_content,
     extract_defect_topic,
+    extract_first_balanced_tag,
     extract_meta_content,
     extract_slang_terms,
+    extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
     is_deleted_or_blocked_post_html,
@@ -247,7 +251,6 @@ class DCInsideScraper:
         # <tr class="ub-content us-post" data-no="12345">
         # <td class="gall_tit ub-word"><a href="...">제목</a>
         data_no_re = re.compile(r'\bdata-no=["\'](\d+)["\']', re.IGNORECASE)
-        tit_pattern = r'<td[^>]*class=["\'][^"\']*\bgall_tit\b[^"\']*["\'][^>]*>(?:(?!</td>).)*?<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>((?:(?!</?a\b).)*?)</a>'
         rows = extract_all_balanced_tag_contents(
             body_html_region,
             "tr",
@@ -265,10 +268,23 @@ class DCInsideScraper:
             post_no = no_m.group(1)
             if post_no in seen_nos:
                 continue
-            tit_match = re.search(tit_pattern, row_body, re.IGNORECASE | re.DOTALL)
-            if not tit_match:
+            tit_cell = extract_first_balanced_tag(
+                row_body,
+                "td",
+                lambda attrs: attrs_has_class(attrs, "gall_tit"),
+            )
+            if not tit_cell:
                 continue
-            href, raw_title = tit_match.group(1), tit_match.group(2)
+            a_attrs, raw_title = extract_first_balanced_tag(
+                tit_cell,
+                "a",
+                lambda attrs: bool(extract_tag_attr(attrs, "href").strip()),
+                include_attrs=True,
+                include_unclosed=False,
+            )
+            if not a_attrs:
+                continue
+            href = extract_tag_attr(a_attrs, "href").strip()
             clean_title = clean_html_text(raw_title)
             if (
                 not clean_title
@@ -463,6 +479,81 @@ class DCInsideScraper:
         logger.warning(f"Failed to fetch DC post {gallery_id}/{post_id}")
         return {}
 
+    @staticmethod
+    def _extract_headtext_sibling_span(html_str: str) -> str:
+        """Extract inner HTML of the <span> immediately following <span class='...title_headtext...'>...</span> in O(N)."""
+        if not html_str or "title_headtext" not in html_str.lower():
+            return ""
+        span_token_re = re.compile(r"<(/?)span(?=[\s>/])", re.IGNORECASE)
+        pos = 0
+        n = len(html_str)
+        while pos < n:
+            m = span_token_re.search(html_str, pos)
+            if not m:
+                break
+            gt_idx = _find_tag_end(html_str, m.end())
+            if gt_idx == -1:
+                break
+            pos = gt_idx + 1
+            if m.group(1):
+                continue
+            attrs = html_str[m.end() : gt_idx]
+            if attrs.rstrip().endswith("/") or not attrs_has_class(attrs, "title_headtext"):
+                continue
+            depth = 1
+            head_end = -1
+            while pos < n:
+                im = span_token_re.search(html_str, pos)
+                if not im:
+                    return ""
+                igt = _find_tag_end(html_str, im.end())
+                if igt == -1:
+                    return ""
+                pos = igt + 1
+                if im.group(1):
+                    depth -= 1
+                    if depth == 0:
+                        head_end = pos
+                        break
+                elif not html_str[im.end() : igt].rstrip().endswith("/"):
+                    depth += 1
+            if head_end == -1:
+                return ""
+            idx = head_end
+            while idx < n and html_str[idx].isspace():
+                idx += 1
+            if idx + 5 <= n and html_str[idx : idx + 5].lower() == "<span" and (
+                idx + 5 == n or html_str[idx + 5] in " \t\r\n>/"
+            ):
+                return extract_first_balanced_tag(html_str[idx:], "span", lambda _a: True)
+        return ""
+
+    @staticmethod
+    def _extract_esno_input(html_str: str) -> str:
+        """Extract value of <input id/name='e_s_n_o'> in O(N) time."""
+        if not html_str or "e_s_n_o" not in html_str.lower():
+            return ""
+        input_re = re.compile(r"<input(?=[\s>/])", re.IGNORECASE)
+        pos = 0
+        n = len(html_str)
+        while pos < n:
+            m = input_re.search(html_str, pos)
+            if not m:
+                break
+            gt_idx = _find_tag_end(html_str, m.end())
+            if gt_idx == -1:
+                break
+            attrs = html_str[m.end() : gt_idx]
+            pos = gt_idx + 1
+            if (
+                extract_tag_attr(attrs, "id").strip().lower() == "e_s_n_o"
+                or extract_tag_attr(attrs, "name").strip().lower() == "e_s_n_o"
+            ):
+                val = extract_tag_attr(attrs, "value")
+                if val:
+                    return _strip_lone_surrogates(html.unescape(val))
+        return ""
+
     def parse_post_detail(
         self,
         html_content: str,
@@ -476,79 +567,86 @@ class DCInsideScraper:
             return {}
         body_html_region = strip_non_body_html(html_content)
 
-        # Title extraction
+        # Title extraction (O(N))
         title = ""
-        title_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_subject\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+        title_html = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "title_subject"),
         )
-        if not title_match:
-            title_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\btitle_headtext\b[^"\']*["\'][^>]*>(?:(?!</?span\b).)*?</span>\s*<span\b[^>]*>((?:(?!</?span\b).)*?)</span>',
-                body_html_region,
-                re.DOTALL | re.IGNORECASE,
-            )
-        if title_match:
-            title = clean_html_text(title_match.group(1))
+        if not title_html:
+            title_html = self._extract_headtext_sibling_span(body_html_region)
+        if title_html:
+            title = clean_html_text(title_html)
         if not title:
             title = extract_meta_content(html_content, "og:title")
 
         # Author / IP Badge extraction
         author_badge = ""
         author_type = "dc_fixed_nick"
-        writer_open = re.search(
-            r'<(td|div)\b[^>]*\bclass=["\'][^"\']*\bgall_writer\b[^"\']*["\'][^>]*>',
+        w_attrs, writer_region = extract_first_balanced_tag(
             body_html_region,
-            re.IGNORECASE,
+            "td",
+            lambda attrs: attrs_has_class(attrs, "gall_writer"),
+            include_attrs=True,
         )
-        writer_region = (
-            extract_balanced_tag_content(
+        if not w_attrs:
+            w_attrs, writer_region = extract_first_balanced_tag(
                 body_html_region,
-                r'<(?:td|div)\b[^>]*\bclass=["\'][^"\']*\bgall_writer\b[^"\']*["\'][^>]*>',
-                tag_name=writer_open.group(1),
+                "div",
+                lambda attrs: attrs_has_class(attrs, "gall_writer"),
+                include_attrs=True,
             )
-            if writer_open
-            else ""
-        )
+        writer_open = bool(w_attrs)
         if writer_region:
-            nick_match = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\bnickname\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+            nick_html = extract_first_balanced_tag(
                 writer_region,
-                re.DOTALL | re.IGNORECASE,
+                "span",
+                lambda attrs: attrs_has_class(attrs, "nickname"),
             )
-            if nick_match:
-                author_badge = clean_html_text(nick_match.group(1))
+            if nick_html:
+                author_badge = clean_html_text(nick_html)
         ip_search_region = writer_region if writer_open else body_html_region.split("writing_view_box", 1)[0]
-        ip_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bip\b[^"\']*["\'][^>]*>\(([0-9.*]+)\)</span>',
+        ip_inner = extract_first_balanced_tag(
             ip_search_region,
-            re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "ip"),
         )
+        ip_match = re.match(r"^\s*\(([0-9.*]+)\)\s*$", ip_inner) if ip_inner else None
         if ip_match:
             author_badge = f"{author_badge or 'ㅇㅇ'} ({ip_match.group(1)})"
             author_type = "dc_masked_ip"
         elif not author_badge:
-            mob_author = re.search(
-                r'<span\b[^>]*\bclass=["\'][^"\']*\bginfo\b[^"\']*["\'][^>]*>(?:(?!</?(?:div|li|ul|section)\b).)*?<span\b[^>]*\bclass=["\'][^"\']*\buser\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+            ginfo_html = extract_first_balanced_tag(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "span",
+                lambda attrs: attrs_has_class(attrs, "ginfo"),
             )
-            if mob_author:
-                author_badge = clean_html_text(mob_author.group(1))
+            user_html = (
+                extract_first_balanced_tag(
+                    ginfo_html,
+                    "span",
+                    lambda attrs: attrs_has_class(attrs, "user"),
+                )
+                if ginfo_html
+                else ""
+            )
+            if user_html:
+                author_badge = clean_html_text(user_html)
             else:
                 author_badge = "ㅇㅇ"
 
         # Timestamp & View count extraction
         published_at = ""
-        date_tag = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bgall_date\b[^"\']*["\'][^>]*>((?:(?!</?span\b).)*?)</span>',
+        date_attrs, date_inner = extract_first_balanced_tag(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "gall_date"),
+            include_attrs=True,
         )
-        if date_tag:
-            title_attr = re.search(r'\btitle=["\']([^"\']+)["\']', date_tag.group(0), re.IGNORECASE)
-            raw_date = title_attr.group(1) if title_attr else date_tag.group(1)
+        if date_attrs:
+            title_attr_val = extract_tag_attr(date_attrs, "title")
+            raw_date = title_attr_val if title_attr_val else date_inner
             published_at = clean_html_text(raw_date).replace(".", "-").replace("/", "-")
         if not published_at:
             date_match = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)', body_html_region)
@@ -556,11 +654,12 @@ class DCInsideScraper:
                 published_at = clean_html_text(date_match.group(1)).replace(".", "-").replace("/", "-")
 
         view_count = 0
-        view_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bgall_count\b[^"\']*["\'][^>]*>조회수?\s*(?:<[^>]+>\s*)*([0-9,]+)',
+        count_html = extract_first_balanced_tag(
             body_html_region,
-            re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "gall_count"),
         )
+        view_match = re.search(r'조회수?\s*[:]?\s*([0-9,]+)', clean_html_text(count_html)) if count_html else None
         if view_match:
             try:
                 view_count = int(view_match.group(1).replace(",", ""))
@@ -568,62 +667,68 @@ class DCInsideScraper:
                 pass
 
         upvote_count = 0
-        upvote_match = re.search(
-            r'<span\b[^>]*\bclass=["\'][^"\']*\bgall_reply_num\b[^"\']*["\'][^>]*>추천\s*(?:<[^>]+>\s*)*([0-9,]+)',
+        reply_num_html = extract_first_balanced_tag(
             body_html_region,
-            re.IGNORECASE,
+            "span",
+            lambda attrs: attrs_has_class(attrs, "gall_reply_num"),
         )
+        upvote_match = re.search(r'추천\s*[:]?\s*([0-9,]+)', clean_html_text(reply_num_html)) if reply_num_html else None
         if not upvote_match:
-            upvote_match = re.search(
-                r'<p\b[^>]*\bclass=["\'][^"\']*\bup_num\b[^"\']*["\'][^>]*>(?:<[^>]+>\s*)*([0-9,]+)',
+            up_num_html = extract_first_balanced_tag(
                 body_html_region,
-                re.IGNORECASE,
+                "p",
+                lambda attrs: attrs_has_class(attrs, "up_num"),
             )
+            if up_num_html:
+                upvote_match = re.search(r'([0-9,]+)', clean_html_text(up_num_html))
         if upvote_match:
             try:
                 upvote_count = int(upvote_match.group(1).replace(",", ""))
             except ValueError:
                 pass
 
-        # e_s_n_o token for comment AJAX (handles arbitrary attribute ordering and quotes)
-        e_s_n_o = ""
-        token_tag = re.search(r'<input\b[^>]*\b(?:id|name)=["\']e_s_n_o["\'][^>]*>', body_html_region, re.IGNORECASE)
-        if token_tag:
-            val_match = re.search(r'\bvalue=["\']([^"\']+)["\']', token_tag.group(0), re.IGNORECASE)
-            if val_match:
-                e_s_n_o = html.unescape(val_match.group(1))
+        # e_s_n_o token for comment AJAX (handles arbitrary attribute ordering and quotes in O(N))
+        e_s_n_o = self._extract_esno_input(body_html_region)
 
         # Body extraction
         body_text = ""
-        for open_pat in (
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bwriting_view_box\b[^"\']*["\'][^>]*>',
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bwrite_div\b[^"\']*["\'][^>]*>',
-            r'<div\b[^>]*\bclass=["\'][^"\']*\bthum-txt[^"\']*["\'][^>]*>',
+        for pred in (
+            lambda attrs: attrs_has_class(attrs, "writing_view_box"),
+            lambda attrs: attrs_has_class(attrs, "write_div"),
+            lambda attrs: any(tok.startswith("thum-txt") for tok in extract_tag_attr(attrs, "class").lower().split()),
         ):
-            inner_html = extract_balanced_tag_content(body_html_region, open_pat, tag_name="div")
+            inner_html = extract_first_balanced_tag(
+                body_html_region,
+                "div",
+                pred,
+                include_unclosed=True,
+            )
             if inner_html:
                 body_text = clean_html_text(inner_html)
                 if body_text:
                     break
 
-        # Comments extraction from DOM
+        # Comments extraction from DOM (O(N))
         comments = []
-        comment_matches = re.findall(
-            r'<p\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
+        comment_matches = extract_all_balanced_tag_contents(
             body_html_region,
-            re.DOTALL | re.IGNORECASE,
+            "p",
+            lambda attrs: attrs_has_class(attrs, "usertxt"),
+            include_unclosed=False,
         )
         if not comment_matches:
-            comment_matches = re.findall(
-                r'<p\b[^>]*\bclass=["\'][^"\']*\btxt\b[^"\']*["\'][^>]*>((?:(?!</?p\b).)*?)</p>',
+            comment_matches = extract_all_balanced_tag_contents(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "p",
+                lambda attrs: attrs_has_class(attrs, "txt"),
+                include_unclosed=False,
             )
         if not comment_matches:
-            comment_matches = re.findall(
-                r'<dd\b[^>]*\bclass=["\'][^"\']*\busertxt\b[^"\']*["\'][^>]*>((?:(?!</?dd\b).)*?)</dd>',
+            comment_matches = extract_all_balanced_tag_contents(
                 body_html_region,
-                re.DOTALL | re.IGNORECASE,
+                "dd",
+                lambda attrs: attrs_has_class(attrs, "usertxt"),
+                include_unclosed=False,
             )
 
         for c_html in comment_matches:
@@ -677,8 +782,8 @@ class DCInsideScraper:
         comments = raw_comments if isinstance(raw_comments, list) else []
         gallery_id = str(post_data.get("gallery_id") or "electriccar")
         b_name = board_name or f"디시인사이드 {GALLERIES.get(gallery_id, {}).get('name', gallery_id)}"
-        author_badge = str(post_data.get("author_badge") or "ㅇㅇ")
-        author_type = str(post_data.get("author_type") or "dc_fixed_nick")
+        author_badge = str(post_data.get("author_badge") or "").strip() or "ㅇㅇ"
+        author_type = str(post_data.get("author_type") or "").strip() or "dc_fixed_nick"
         published_at = str(post_data.get("published_at") or "")
 
         # Check post body
@@ -788,6 +893,7 @@ def main():
     eff_limit = max(0, int(args.limit))
     with DCInsideScraper() as scraper:
         all_records = []
+        seen_post_keys = set()
         consecutive_failures = 0
 
         for gall in args.galleries:
@@ -809,7 +915,14 @@ def main():
                 else:
                     consecutive_failures = 0
                 for item in items[:eff_limit]:
-                    post_data = scraper.fetch_post_detail(gall, item["post_id"])
+                    pid = item.get("post_id")
+                    if not pid:
+                        continue
+                    dedup_key = f"{gall}:{pid}"
+                    if dedup_key in seen_post_keys:
+                        continue
+                    seen_post_keys.add(dedup_key)
+                    post_data = scraper.fetch_post_detail(gall, pid)
                     if post_data:
                         records = scraper.extract_complaint_records(post_data)
                         all_records.extend(records)

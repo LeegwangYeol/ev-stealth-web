@@ -743,9 +743,10 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
     if strict:
         raw_dc = _get("defect_category")
         raw_c = _get("category")
-        if isinstance(raw_dc, bool) or (raw_dc is None and isinstance(raw_c, bool)):
+        dc_is_blank = raw_dc is None or (isinstance(raw_dc, str) and not raw_dc.strip())
+        if isinstance(raw_dc, bool) or (dc_is_blank and isinstance(raw_c, bool)):
             return False, "Invalid bool value for defect_category"
-        cat = raw_dc if raw_dc not in (None, "") else raw_c
+        cat = raw_c if dc_is_blank else raw_dc
         if cat is not None and str(cat).strip():
             s_cat_nfc = unicodedata.normalize("NFC", str(cat)).strip()
             s_cat = s_cat_nfc.upper()
@@ -1562,7 +1563,10 @@ class DailyReportPayload:
         )
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self.to_dict().get(key, default)
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
     def keys(self):
         return self.to_dict().keys()

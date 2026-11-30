@@ -152,8 +152,63 @@ class SentimentEngine:
         "저렴": 0.50, "추천": 0.70, "합리적": 0.60, "넓음": 0.55, "도움": 0.50
     }
 
+    # Pre-allocated DSI matching rules: (keywords_tuple, weight, description)
+    _DSI_SAFETY_RULES: Tuple[Tuple[Tuple[str, ...], float, str], ...] = (
+        (("화재", "불쇼", "시한폭탄", "자폭차", "황천길", "급발진", "파라시스폭탄", "볼트화재"), 9.8, "화재 포비아 및 열폭주 안전 불신"),
+        (("옥토밸브", "얼음방", "냉동고타이칸", "히터찬바람"), 9.6, "혹한기 열관리/히터 고장 및 앞유리 성에 시야 상실"),
+        (("ICCU", "전원공급시스템", "통합충전제어장치"), 9.6, "ICCU 파워모듈 소손 및 고속 주행 셧다운"),
+        (("벽돌페달", "스펀지브레이크", "허당브레이크", "브레이크"), 9.4, "전자식 통합 브레이크 부스트 상실 및 제동 밀림"),
+        (("피쉬테일", "수막현상", "배트맨타이어", "스케이트", "빙판"), 9.2, "빗길 타이어 수막현상 및 회생제동 피쉬테일"),
+        (("정신병와이퍼", "마른와이퍼질", "블라인드에디션", "뒤유리걸레짝"), 9.0, "우천 시 시야 차단 (오토와이퍼 오류 / 리어와이퍼 부재)"),
+        (("팬텀", "유령", "고스트브레이킹", "램프꽂힘", "갈지자"), 8.8, "ADAS / 주차 램프 센서 오인식 유령 급제동"),
+        (("롤백", "뒤로밀림", "밀림", "오토홀드"), 8.5, "경사로 정차 후 출발 시 롤백 덜컹"),
+        (("벽돌", "방전", "0%"), 8.5, "주행 중 BMS SOC 급락 및 벽돌 셧다운"),
+    )
+    _DSI_FUNCTIONAL_RULES: Tuple[Tuple[Tuple[str, ...], float, str], ...] = (
+        (("완속반토막", "3.5kW", "꼼수리콜"), 8.8, "완속 충전 과열 3.5kW 강제 다운그레이드 패치"),
+        (("튕김", "PLC", "통신에러", "통신락", "환경부", "세션", "CCU"), 8.5, "공용 급속 충전기 PLC 통신 오류 및 세션 튕김"),
+        (("TCAM", "티캠", "페이스커넥트"), 8.5, "통신 모듈 먹통 및 스마트키 / 키리스 엔트리 불가"),
+        (("12V", "보조배터리", "방전", "먹통", "MCU블랙아웃", "하이퍼스크린"), 8.4, "12V 저전압 배터리 방전 / 디스플레이 블랙아웃"),
+        (("거북이", "쓰로틀링", "과열", "출력제한", "등판불능", "프리컨"), 8.0, "산길 등판 모터 발열 쓰로틀링 (거북이모드)"),
+        (("고착", "물림", "안빠짐", "락결빙", "충전구결빙"), 7.8, "충전 커넥터 락 고착 및 충전구 결빙 분리 불가"),
+    )
+    _DSI_ECONOMIC_RULES: Tuple[Tuple[Tuple[str, ...], float, str], ...] = (
+        (("기가캐스팅", "전손", "7천만원", "2천만원", "배터리교체", "하부긁힘"), 9.8, "경미한 하부 충돌/단차에도 수천만원 배터리·차체 통교체 전손"),
+        (("할증", "보험료", "자차거부"), 9.2, "높은 손해율로 인한 자차 보험료 폭등 및 인수 거절"),
+        (("감가폭탄", "감가상각", "중고차", "반값", "똥값"), 9.0, "중고차 시장 기피 및 극심한 감가폭탄"),
+        (("부품수급", "3개월", "블루핸즈거부", "블핸퇴짜", "하이테크유배", "서비스센터"), 8.5, "직영 AS 정비 인력 부족 및 수개월 수리 대기 유배"),
+    )
+    _DSI_SOCIAL_RULES: Tuple[Tuple[Tuple[str, ...], float, str], ...] = (
+        (("입차거부", "입차금지", "지하주차장", "입대의", "주민", "포스트잇"), 9.5, "아파트 지하주차장 입차 거부 및 주민 갈등"),
+        (("이중주차", "N단", "중립"), 8.8, "N단 중립 이중주차 불가로 인한 주차장 멱살잡이"),
+        (("짱깨차", "짱차", "테슬람", "알리익스프레스", "조롱", "왕따"), 8.5, "특정 전기차 브랜드를 향한 사회적 비하 및 멸칭"),
+    )
+    _DSI_CONVENIENCE_RULES: Tuple[Tuple[Tuple[str, ...], float, str], ...] = (
+        (("뱀파이어드레인", "센트리", "감시모드"), 8.8, "센트리 모드 배터리 상시 방전 (뱀파이어 드레인)"),
+        (("휠빵", "위버터빈", "원격주차", "RSPA", "연석"), 8.5, "돌출 림 및 주차 센서 오판으로 인한 휠 연석 긁힘"),
+        (("귀신소리", "어퍼암", "자석핸들", "골병승차감"), 8.5, "하체 삐걱 소음 / 스티어링 걸림 / 딱딱한 승차감"),
+        (("어라운드뷰", "왜곡", "진흙반죽", "어안", "프레임드랍"), 8.0, "3D 어라운드뷰 왜곡 및 비전 주차 거리 오차"),
+        (("굼벵이", "저온충전", "슈차지옥"), 8.0, "충전소 대기 체증 및 저온 충전 속도 저하"),
+        (("단차", "누수", "웨더스트립", "워터파크"), 7.8, "차체 단차로 인한 풍절음 및 빗물 누수"),
+    )
+
     def __init__(self, tokenizer: Optional[DomainTokenizer] = None):
         self.tokenizer = tokenizer or DomainTokenizer()
+
+    @staticmethod
+    def _apply_dsi_rules(
+        raw: str,
+        stem: str,
+        current_score: float,
+        rules: Tuple[Tuple[Tuple[str, ...], float, str], ...],
+        detected_complaints: List[str],
+    ) -> float:
+        """Apply first matching DSI rule for a dimension and record complaint label."""
+        for keywords, weight, label in rules:
+            if any(kw in stem or kw in raw for kw in keywords):
+                detected_complaints.append(label)
+                return max(current_score, weight)
+        return current_score
 
     def classify(
         self,
@@ -224,101 +279,11 @@ class SentimentEngine:
                 current_multiplier = 1.0
 
             # 5. DSI Multi-Dimensional Attribute Scoring
-            # Safety Hazard Dimension (35%)
-            if (
-                any(kw in stem or kw in raw for kw in ["화재", "불쇼", "시한폭탄", "자폭차", "황천길", "급발진", "파라시스폭탄", "볼트화재"])
-            ):
-                s_safety = max(s_safety, 9.8)
-                detected_complaints.append("화재 포비아 및 열폭주 안전 불신")
-            elif any(kw in stem or kw in raw for kw in ["옥토밸브", "얼음방", "냉동고타이칸", "히터찬바람"]):
-                s_safety = max(s_safety, 9.6)
-                detected_complaints.append("혹한기 열관리/히터 고장 및 앞유리 성에 시야 상실")
-            elif any(kw in stem or kw in raw for kw in ["ICCU", "전원공급시스템", "통합충전제어장치"]):
-                s_safety = max(s_safety, 9.6)
-                detected_complaints.append("ICCU 파워모듈 소손 및 고속 주행 셧다운")
-            elif any(kw in stem or kw in raw for kw in ["벽돌페달", "스펀지브레이크", "허당브레이크", "브레이크"]):
-                s_safety = max(s_safety, 9.4)
-                detected_complaints.append("전자식 통합 브레이크 부스트 상실 및 제동 밀림")
-            elif any(kw in stem or kw in raw for kw in ["피쉬테일", "수막현상", "배트맨타이어", "스케이트", "빙판"]):
-                s_safety = max(s_safety, 9.2)
-                detected_complaints.append("빗길 타이어 수막현상 및 회생제동 피쉬테일")
-            elif any(kw in stem or kw in raw for kw in ["정신병와이퍼", "마른와이퍼질", "블라인드에디션", "뒤유리걸레짝"]):
-                s_safety = max(s_safety, 9.0)
-                detected_complaints.append("우천 시 시야 차단 (오토와이퍼 오류 / 리어와이퍼 부재)")
-            elif any(kw in stem or kw in raw for kw in ["팬텀", "유령", "고스트브레이킹", "램프꽂힘", "갈지자"]):
-                s_safety = max(s_safety, 8.8)
-                detected_complaints.append("ADAS / 주차 램프 센서 오인식 유령 급제동")
-            elif any(kw in stem or kw in raw for kw in ["롤백", "뒤로밀림", "밀림", "오토홀드"]):
-                s_safety = max(s_safety, 8.5)
-                detected_complaints.append("경사로 정차 후 출발 시 롤백 덜컹")
-            elif any(kw in stem or kw in raw for kw in ["벽돌", "방전", "0%"]):
-                s_safety = max(s_safety, 8.5)
-                detected_complaints.append("주행 중 BMS SOC 급락 및 벽돌 셧다운")
-
-            # Functional Breakdown Dimension (25%)
-            if any(kw in stem or kw in raw for kw in ["완속반토막", "3.5kW", "꼼수리콜"]):
-                s_functional = max(s_functional, 8.8)
-                detected_complaints.append("완속 충전 과열 3.5kW 강제 다운그레이드 패치")
-            elif any(kw in stem or kw in raw for kw in ["튕김", "PLC", "통신에러", "통신락", "환경부", "세션", "CCU"]):
-                s_functional = max(s_functional, 8.5)
-                detected_complaints.append("공용 급속 충전기 PLC 통신 오류 및 세션 튕김")
-            elif any(kw in stem or kw in raw for kw in ["TCAM", "티캠", "페이스커넥트"]):
-                s_functional = max(s_functional, 8.5)
-                detected_complaints.append("통신 모듈 먹통 및 스마트키 / 키리스 엔트리 불가")
-            elif any(kw in stem or kw in raw for kw in ["12V", "보조배터리", "방전", "먹통", "MCU블랙아웃", "하이퍼스크린"]):
-                s_functional = max(s_functional, 8.4)
-                detected_complaints.append("12V 저전압 배터리 방전 / 디스플레이 블랙아웃")
-            elif any(kw in stem or kw in raw for kw in ["거북이", "쓰로틀링", "과열", "출력제한", "등판불능", "프리컨"]):
-                s_functional = max(s_functional, 8.0)
-                detected_complaints.append("산길 등판 모터 발열 쓰로틀링 (거북이모드)")
-            elif any(kw in stem or kw in raw for kw in ["고착", "물림", "안빠짐", "락결빙", "충전구결빙"]):
-                s_functional = max(s_functional, 7.8)
-                detected_complaints.append("충전 커넥터 락 고착 및 충전구 결빙 분리 불가")
-
-            # Economic Loss & AS Dimension (15%)
-            if any(kw in stem or kw in raw for kw in ["기가캐스팅", "전손", "7천만원", "2천만원", "배터리교체", "하부긁힘"]):
-                s_economic = max(s_economic, 9.8)
-                detected_complaints.append("경미한 하부 충돌/단차에도 수천만원 배터리·차체 통교체 전손")
-            elif any(kw in stem or kw in raw for kw in ["할증", "보험료", "자차거부"]):
-                s_economic = max(s_economic, 9.2)
-                detected_complaints.append("높은 손해율로 인한 자차 보험료 폭등 및 인수 거절")
-            elif any(kw in stem or kw in raw for kw in ["감가폭탄", "감가상각", "중고차", "반값", "똥값"]):
-                s_economic = max(s_economic, 9.0)
-                detected_complaints.append("중고차 시장 기피 및 극심한 감가폭탄")
-            elif any(kw in stem or kw in raw for kw in ["부품수급", "3개월", "블루핸즈거부", "블핸퇴짜", "하이테크유배", "서비스센터"]):
-                s_economic = max(s_economic, 8.5)
-                detected_complaints.append("직영 AS 정비 인력 부족 및 수개월 수리 대기 유배")
-
-            # Social Conflict Dimension (15%)
-            if any(kw in stem or kw in raw for kw in ["입차거부", "입차금지", "지하주차장", "입대의", "주민", "포스트잇"]):
-                s_social = max(s_social, 9.5)
-                detected_complaints.append("아파트 지하주차장 입차 거부 및 주민 갈등")
-            elif any(kw in stem or kw in raw for kw in ["이중주차", "N단", "중립"]):
-                s_social = max(s_social, 8.8)
-                detected_complaints.append("N단 중립 이중주차 불가로 인한 주차장 멱살잡이")
-            elif any(kw in stem or kw in raw for kw in ["짱깨차", "짱차", "테슬람", "알리익스프레스", "조롱", "왕따"]):
-                s_social = max(s_social, 8.5)
-                detected_complaints.append("특정 전기차 브랜드를 향한 사회적 비하 및 멸칭")
-
-            # Convenience Discomfort Dimension (10%)
-            if any(kw in stem or kw in raw for kw in ["뱀파이어드레인", "센트리", "감시모드"]):
-                s_convenience = max(s_convenience, 8.8)
-                detected_complaints.append("센트리 모드 배터리 상시 방전 (뱀파이어 드레인)")
-            elif any(kw in stem or kw in raw for kw in ["휠빵", "위버터빈", "원격주차", "RSPA", "연석"]):
-                s_convenience = max(s_convenience, 8.5)
-                detected_complaints.append("돌출 림 및 주차 센서 오판으로 인한 휠 연석 긁힘")
-            elif any(kw in stem or kw in raw for kw in ["귀신소리", "어퍼암", "자석핸들", "골병승차감"]):
-                s_convenience = max(s_convenience, 8.5)
-                detected_complaints.append("하체 삐걱 소음 / 스티어링 걸림 / 딱딱한 승차감")
-            elif any(kw in stem or kw in raw for kw in ["어라운드뷰", "왜곡", "진흙반죽", "어안", "프레임드랍"]):
-                s_convenience = max(s_convenience, 8.0)
-                detected_complaints.append("3D 어라운드뷰 왜곡 및 비전 주차 거리 오차")
-            elif any(kw in stem or kw in raw for kw in ["굼벵이", "저온충전", "슈차지옥"]):
-                s_convenience = max(s_convenience, 8.0)
-                detected_complaints.append("충전소 대기 체증 및 저온 충전 속도 저하")
-            elif any(kw in stem or kw in raw for kw in ["단차", "누수", "웨더스트립", "워터파크"]):
-                s_convenience = max(s_convenience, 7.8)
-                detected_complaints.append("차체 단차로 인한 풍절음 및 빗물 누수")
+            s_safety = self._apply_dsi_rules(raw, stem, s_safety, self._DSI_SAFETY_RULES, detected_complaints)
+            s_functional = self._apply_dsi_rules(raw, stem, s_functional, self._DSI_FUNCTIONAL_RULES, detected_complaints)
+            s_economic = self._apply_dsi_rules(raw, stem, s_economic, self._DSI_ECONOMIC_RULES, detected_complaints)
+            s_social = self._apply_dsi_rules(raw, stem, s_social, self._DSI_SOCIAL_RULES, detected_complaints)
+            s_convenience = self._apply_dsi_rules(raw, stem, s_convenience, self._DSI_CONVENIENCE_RULES, detected_complaints)
 
         # Compute Final Polarity
         if score_count > 0:

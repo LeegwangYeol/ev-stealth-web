@@ -13,7 +13,7 @@ import {
   type DailyReportData,
   type DefectReportItem,
 } from '@/lib/reportCalculations';
-import { isExternalUrl, safeJsonParse } from '@/lib/sanitizeUrl';
+import { isExternalUrl, safeJsonParse, sanitizeText } from '@/lib/sanitizeUrl';
 import ClientTimestamp from '@/components/ClientTimestamp';
 
 export function formatSentimentPercent(score: unknown): number {
@@ -23,9 +23,10 @@ export function formatSentimentPercent(score: unknown): number {
 
 function maskReportPii(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const stripped = stripHtmlTags(raw).trim();
+  const stripped = sanitizeText(stripHtmlTags(raw));
   if (!stripped) return '';
-  return maskAuthor(stripped).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******');
+  const masked = maskAuthor(stripped).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******');
+  return masked === '익명 제보자' && stripped !== '익명 제보자' ? '' : masked;
 }
 
 /**
@@ -34,6 +35,7 @@ function maskReportPii(raw: unknown): string {
 export function normalizeBrand(rawBrand?: string): string {
   if (!rawBrand || typeof rawBrand !== 'string') return '기타';
   const clean = rawBrand.trim();
+  if (!clean) return '기타';
   const lower = clean.toLowerCase();
   if (lower === 'hyundai' || lower === '현대' || lower.includes('현대')) return '현대';
   if (lower === 'kia' || lower === '기아' || lower.includes('기아')) return '기아';
@@ -199,6 +201,22 @@ const SEVERITY_WEIGHT: Record<string, number> = {
   INFO: 0,
 };
 
+function getSeverityWeight(severity?: string): number {
+  const sev = String(severity || '').trim().toUpperCase();
+  if (!sev) return 0;
+  if (Object.prototype.hasOwnProperty.call(SEVERITY_WEIGHT, sev)) {
+    return SEVERITY_WEIGHT[sev];
+  }
+  if (sev.includes('CRITICAL')) return SEVERITY_WEIGHT.CRITICAL;
+  return 0;
+}
+
+function toFiniteDsiScore(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? (Object.is(value, -0) ? 0 : value)
+    : 0;
+}
+
 interface DefectReportWithTimestamp extends AdminDefectReportItem {
   _uid: string;
   _timestamp: number;
@@ -242,7 +260,7 @@ function getCategoryBadgeClass(category: string) {
 
 // Helper for severity badge styling
 function getSeverityBadge(severity: string) {
-  const sev = String(severity || '').toUpperCase();
+  const sev = String(severity || '').trim().toUpperCase();
   if (sev.includes('CRITICAL')) {
     return (
       <span
@@ -642,11 +660,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         }
         const safeDsi: DsiBreakdown | undefined = rawDsi && typeof rawDsi === 'object' && !Array.isArray(rawDsi)
           ? {
-              safety: typeof (rawDsi as Record<string, unknown>).safety === 'number' && Number.isFinite((rawDsi as Record<string, unknown>).safety) ? (rawDsi as Record<string, unknown>).safety as number : 0,
-              functional: typeof (rawDsi as Record<string, unknown>).functional === 'number' && Number.isFinite((rawDsi as Record<string, unknown>).functional) ? (rawDsi as Record<string, unknown>).functional as number : 0,
-              economic: typeof (rawDsi as Record<string, unknown>).economic === 'number' && Number.isFinite((rawDsi as Record<string, unknown>).economic) ? (rawDsi as Record<string, unknown>).economic as number : 0,
-              social: typeof (rawDsi as Record<string, unknown>).social === 'number' && Number.isFinite((rawDsi as Record<string, unknown>).social) ? (rawDsi as Record<string, unknown>).social as number : 0,
-              convenience: typeof (rawDsi as Record<string, unknown>).convenience === 'number' && Number.isFinite((rawDsi as Record<string, unknown>).convenience) ? (rawDsi as Record<string, unknown>).convenience as number : 0,
+              safety: toFiniteDsiScore((rawDsi as Record<string, unknown>).safety),
+              functional: toFiniteDsiScore((rawDsi as Record<string, unknown>).functional),
+              economic: toFiniteDsiScore((rawDsi as Record<string, unknown>).economic),
+              social: toFiniteDsiScore((rawDsi as Record<string, unknown>).social),
+              convenience: toFiniteDsiScore((rawDsi as Record<string, unknown>).convenience),
             }
           : undefined;
 
@@ -655,12 +673,13 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         const maskedQuote = maskReportPii(r.verbatim_quote) || '원문 없음';
         const maskedAuthor = r.author ? maskAuthor(stripHtmlTags(r.author)).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******') : '익명 제보자';
         const cleanModel = maskReportPii(r.vehicle_model) || '미상 모델';
-        const normBrand = normalizeBrand(r.vehicle_brand);
-        const cleanBrand = maskReportPii(r.vehicle_brand) || normBrand;
+        const maskedBrand = maskReportPii(r.vehicle_brand);
+        const normBrand = normalizeBrand(maskedBrand);
+        const cleanBrand = maskedBrand || normBrand;
         const safeCatKo = maskReportPii(catKo) || catKo;
 
         const rawSafeId =
-          (typeof r.id === 'string' || typeof r.id === 'number') && String(r.id).trim()
+          (typeof r.id === 'string' || (typeof r.id === 'number' && Number.isFinite(r.id))) && String(r.id).trim()
             ? String(r.id).trim()
             : `report_${idx + 1}`;
         const safeId = typeof r.id === 'string' ? (maskReportPii(rawSafeId) || `report_${idx + 1}`) : rawSafeId;
@@ -668,6 +687,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           maskSensitiveData(stripHtmlTags(typeof r.source === 'string' ? r.source : ''))
             .trim()
             .toLowerCase() || 'bobaedream';
+        const uidSlug = `${cleanSource}-${safeId}-${idx}`.replace(/\s+/g, '_');
 
         const searchTokens = [
           maskedTitle,
@@ -698,7 +718,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         return {
           ...r,
           id: safeId,
-          _uid: `${cleanSource}-${safeId}-${idx}`,
+          _uid: uidSlug,
           date: displayDate,
           source: cleanSource,
           url: sanitizeReportUrl(r.url),
@@ -742,9 +762,16 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           ? Number((reports.reduce((acc, r) => acc + (typeof r.sentiment_score === 'number' && Number.isFinite(r.sentiment_score) ? r.sentiment_score : 0), 0) / reports.length).toFixed(2))
           : 0.0);
 
+    const safeTopModel = typeof rawStats?.top_model === 'string'
+      ? maskReportPii(rawStats.top_model)
+      : '';
+    const safeTopPlatform = typeof rawStats?.top_platform === 'string'
+      ? maskReportPii(rawStats.top_platform)
+      : '';
+
     let computedTopModel = '해당 없음 (0건)';
     let computedTopPlatform = '해당 없음 (0%)';
-    if (reports.length > 0 && (!rawStats?.top_model || !rawStats?.top_platform)) {
+    if (reports.length > 0 && (!safeTopModel || !safeTopPlatform)) {
       const modelFreq = new Map<string, number>();
       const sourceFreq = new Map<string, number>();
       for (const r of reports) {
@@ -763,13 +790,6 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
       const topSrcEntry = Array.from(sourceFreq.entries()).sort((a, b) => b[1] - a[1])[0];
       if (topSrcEntry) computedTopPlatform = topSrcEntry[0];
     }
-
-    const safeTopModel = typeof rawStats?.top_model === 'string'
-      ? maskReportPii(rawStats.top_model)
-      : '';
-    const safeTopPlatform = typeof rawStats?.top_platform === 'string'
-      ? maskReportPii(rawStats.top_platform)
-      : '';
 
     return {
       total_scraped: totalScraped,
@@ -955,14 +975,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
       })
       .sort((a, b) => {
         if (sortBy === 'critical') {
-          const sevA = String(a.severity || '').trim().toUpperCase();
-          const sevB = String(b.severity || '').trim().toUpperCase();
-          const weightA = Object.prototype.hasOwnProperty.call(SEVERITY_WEIGHT, sevA)
-            ? SEVERITY_WEIGHT[sevA]
-            : 0;
-          const weightB = Object.prototype.hasOwnProperty.call(SEVERITY_WEIGHT, sevB)
-            ? SEVERITY_WEIGHT[sevB]
-            : 0;
+          const weightA = getSeverityWeight(a.severity);
+          const weightB = getSeverityWeight(b.severity);
           if (weightB !== weightA) return weightB - weightA;
           if ((b.sentiment_score || 0) !== (a.sentiment_score || 0)) {
             return (b.sentiment_score || 0) - (a.sentiment_score || 0);
@@ -977,14 +991,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           if (b._timestamp !== a._timestamp) {
             return b._timestamp - a._timestamp;
           }
-          const sevA = String(a.severity || '').trim().toUpperCase();
-          const sevB = String(b.severity || '').trim().toUpperCase();
-          const weightA = Object.prototype.hasOwnProperty.call(SEVERITY_WEIGHT, sevA)
-            ? SEVERITY_WEIGHT[sevA]
-            : 0;
-          const weightB = Object.prototype.hasOwnProperty.call(SEVERITY_WEIGHT, sevB)
-            ? SEVERITY_WEIGHT[sevB]
-            : 0;
+          const weightA = getSeverityWeight(a.severity);
+          const weightB = getSeverityWeight(b.severity);
           if (weightB !== weightA) return weightB - weightA;
           if ((b.sentiment_score || 0) !== (a.sentiment_score || 0)) {
             return (b.sentiment_score || 0) - (a.sentiment_score || 0);
@@ -1931,7 +1939,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${getCategoryBadgeClass(
@@ -1955,7 +1963,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 type="button"
                 onClick={handleCloseModal}
                 aria-label="결함 상세 대화상자 닫기"
-                className="p-2 min-w-[44px] min-h-[44px] rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                className="shrink-0 p-2 min-w-[44px] min-h-[44px] rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
               >
                 <svg className="w-5 h-5" width="20" height="20" focusable="false" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />

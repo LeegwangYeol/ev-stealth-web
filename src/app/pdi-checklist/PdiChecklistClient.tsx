@@ -253,13 +253,18 @@ export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): Checkli
         const legacyVal = window.localStorage.getItem(legacyKey);
         if (legacyVal) {
           const migrated = parseStoredChecklistState(legacyVal, defaultItems);
+          const hasChecked = migrated.some((item) => item.checked);
           try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+            if (hasChecked) {
+              window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+            }
             window.localStorage.removeItem(legacyKey);
           } catch {
             // Ignore migration write errors in restricted/quota environments
           }
-          return migrated;
+          if (hasChecked) {
+            return migrated;
+          }
         }
       }
     }
@@ -284,6 +289,14 @@ export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): Checkli
 
 let lastActiveStorageMedium: 'localStorage' | 'sessionStorage' | 'memory' | null = null;
 
+function clearStaleSessionFallback(): void {
+  try {
+    window.sessionStorage?.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore stale sessionStorage cleanup errors
+  }
+}
+
 /**
  * Safely writes checklist state to storage with QuotaExceeded recovery and private browsing fallbacks.
  * 1. Writes to localStorage.
@@ -306,6 +319,7 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
     if (window.localStorage) {
       try {
         window.localStorage.setItem(STORAGE_KEY, serialized);
+        clearStaleSessionFallback();
         lastActiveStorageMedium = 'localStorage';
         return true;
       } catch (err) {
@@ -321,6 +335,7 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
           // Retry write after purge
           try {
             window.localStorage.setItem(STORAGE_KEY, serialized);
+            clearStaleSessionFallback();
             lastActiveStorageMedium = 'localStorage';
             return true;
           } catch {
@@ -391,6 +406,7 @@ export interface PdiItemRowProps {
 export const PdiItemRow = memo(function PdiItemRow({ item, onToggle }: PdiItemRowProps) {
   // WCAG AA Keyboard Navigation: Space and Enter both toggle checklist items
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.code === 'Space') {
       e.preventDefault();
       if (e.repeat) return;
@@ -401,7 +417,7 @@ export const PdiItemRow = memo(function PdiItemRow({ item, onToggle }: PdiItemRo
   return (
     <label
       htmlFor={`pdi-task-${item.id}`}
-      className="flex items-start min-h-[48px] p-4 hover:bg-slate-50 cursor-pointer transition-colors rounded-xl focus-within:ring-2 focus-within:ring-blue-500 print:min-h-0 print:py-2 print:px-2 print:hover:bg-transparent print:rounded-none print:break-inside-avoid"
+      className="flex items-start min-h-[48px] p-4 hover:bg-slate-50 cursor-pointer transition-colors rounded-xl focus-within:ring-2 focus-within:ring-inset focus-within:ring-blue-500 print:min-h-0 print:py-2 print:px-2 print:hover:bg-transparent print:rounded-none print:break-inside-avoid"
     >
       <input
         id={`pdi-task-${item.id}`}
@@ -560,7 +576,9 @@ export default function PdiChecklistClient() {
   const allCategories = useMemo(() => ['ALL', ...categories], [categories]);
 
   const handleTabKeyDown = useCallback((e: React.KeyboardEvent, currentIndex: number) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const count = allCategories.length;
+    if (count === 0) return;
     let nextIndex = -1;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -819,7 +837,7 @@ export default function PdiChecklistClient() {
                   aria-expanded={!isCollapsed}
                   aria-controls={contentId}
                   aria-label={`${category} (${categoryStats[category]?.checked || 0}/${categoryStats[category]?.total || 0} 완료)`}
-                  className="w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-t-2xl transition print:p-2 print:hover:text-black print:cursor-default"
+                  className="w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 rounded-t-2xl transition print:p-2 print:hover:text-black print:cursor-default"
                 >
                   <span>{category}</span>
                   <span className="flex items-center gap-2 text-xs font-normal text-slate-600 print:hidden">

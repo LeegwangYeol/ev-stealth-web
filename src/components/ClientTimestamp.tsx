@@ -57,7 +57,11 @@ function areTimestampPropsEqual(
   if (prevKeys.length !== nextKeys.length) {
     return false;
   }
-  return prevKeys.every((key) => prevProps.options![key] === nextProps.options![key]);
+  return prevKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(nextProps.options, key) &&
+      prevProps.options![key] === nextProps.options![key]
+  );
 }
 
 /**

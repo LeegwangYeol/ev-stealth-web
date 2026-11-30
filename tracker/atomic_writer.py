@@ -306,7 +306,9 @@ class FileLock:
                             pass
                         break
                     except (BlockingIOError, OSError) as exc:
-                        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK) and not (
+                            isinstance(exc, BlockingIOError) and exc.errno is None
+                        ):
                             raise
 
                         try:
@@ -489,7 +491,9 @@ class FileLock:
                             pass
                         break
                     except (BlockingIOError, OSError) as exc:
-                        if exc.errno not in (errno.EACCES, getattr(errno, "EDEADLK", 36), getattr(errno, "EAGAIN", 11)):
+                        if exc.errno not in (errno.EACCES, getattr(errno, "EDEADLK", 36), getattr(errno, "EAGAIN", 11)) and not (
+                            isinstance(exc, BlockingIOError) and exc.errno is None
+                        ):
                             raise
                         should_break, holder_pid, is_dead_holder, lock_age = self._inspect_stale_lock()
 
@@ -880,13 +884,13 @@ def quarantine_corrupted_file(
 
         quarantine_path = p.with_name(target_name)
 
-        # Avoid accidental overwrite of valid existing files or destination collision
-        if quarantine_path.exists() or quarantine_path.resolve() == p.resolve():
+        # Avoid accidental overwrite of valid existing files, dangling symlinks, or destination collision
+        if os.path.lexists(quarantine_path) or quarantine_path.resolve() == p.resolve():
             counter = 1
             base_stem = quarantine_path.stem
             base_suffix = quarantine_path.suffix
             candidate = quarantine_path
-            while candidate.exists() or candidate.resolve() == p.resolve():
+            while os.path.lexists(candidate) or candidate.resolve() == p.resolve():
                 candidate = p.with_name(f"{base_stem}_{counter}{base_suffix}")
                 counter += 1
             quarantine_path = candidate

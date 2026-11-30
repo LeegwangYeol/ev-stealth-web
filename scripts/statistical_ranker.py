@@ -33,6 +33,8 @@ except ImportError:
     from sentiment_engine import SentimentEngine
 
 
+_WHITESPACE_RE = re.compile(r"\s+")
+
 # Stopwords to filter from ranking
 KOREAN_STOPWORDS: Set[str] = {
     "이", "그", "저", "것", "수", "등", "및", "더", "때", "곳", "개", "번", "건",
@@ -199,7 +201,11 @@ class StatisticalRanker:
             # Tokenize once and reuse tokens in SentimentEngine
             tokens = self.tokenizer.tokenize(full_text)
             sent_res = self.sentiment_engine.classify(full_text, tokens=tokens)
-            dsi = sent_res.dsi_score
+            raw_dsi = getattr(sent_res, "dsi_score", 0.0)
+            if isinstance(raw_dsi, bool) or not isinstance(raw_dsi, (int, float)) or not math.isfinite(raw_dsi):
+                dsi = 0.0
+            else:
+                dsi = 0.0 if raw_dsi == 0.0 else float(raw_dsi)
             self.doc_sentiments.append(sent_res)
             self.doc_dsi_scores.append(dsi)
             doc_stems: List[str] = []
@@ -424,7 +430,7 @@ class StatisticalRanker:
             # Representative Quote
             best_quote = quotes_pool[0] if quotes_pool else f"{topic_name} 관련 실사용자 불만 코멘트"
             # Format snippet
-            clean_snippet = re.sub(r'\s+', ' ', best_quote).strip()
+            clean_snippet = _WHITESPACE_RE.sub(' ', best_quote).strip()
             if len(clean_snippet) > 85:
                 clean_snippet = clean_snippet[:82] + "..."
 
@@ -552,7 +558,7 @@ class StatisticalRanker:
             mean_dsi = (round(sum(dsi_vals) / len(dsi_vals), 1) + 0.0) if dsi_vals else 7.0
             category = TERM_CATEGORY_MAP.get(term, "General Defect")
             quotes = sub_term_sample_quotes.get(term, [])
-            sample_q = re.sub(r'\s+', ' ', quotes[0]).strip() if quotes else f"{term} 관련 결함 이슈"
+            sample_q = _WHITESPACE_RE.sub(' ', quotes[0]).strip() if quotes else f"{term} 관련 결함 이슈"
             if len(sample_q) > 85:
                 sample_q = sample_q[:82] + "..."
 
@@ -563,7 +569,7 @@ class StatisticalRanker:
                 "share_pct": round((count / total_tokens) * 100, 2),
                 "tfidf": round(count * smooth_idf, 2),
                 "mean_dsi": mean_dsi,
-                "ccs_score": round(ccs, 2),
+                "ccs_score": round(ccs, 2) + 0.0,
                 "representative_quote": sample_q,
             })
 

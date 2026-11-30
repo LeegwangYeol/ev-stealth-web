@@ -224,6 +224,7 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
         return None
     try:
         parsed = urllib.parse.urlsplit(eff_url)
+        _ = parsed.port
     except Exception:
         return None
     if (
@@ -240,6 +241,7 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
         candidate = f"{base_scheme}:{eff_url}"
         try:
             cand_parsed = urllib.parse.urlsplit(candidate)
+            _ = cand_parsed.port
         except Exception:
             return None
         if (
@@ -2150,7 +2152,7 @@ class SafeHttpClient:
 
         # Check HTML meta charset in initial bytes (ignoring HTML comments and scripts/styles)
         head_bytes = bytes(raw_bytes[:16384]) if isinstance(raw_bytes, (bytearray, memoryview)) else raw_bytes[:16384]
-        prefix = _RE_COMMENT_OR_SCRIPT_STYLE.sub(" ", head_bytes.decode("ascii", "ignore"))
+        prefix = _strip_comments_and_scripts_linear(head_bytes.decode("ascii", "ignore"))
         meta_match = re.search(r'<meta\b[^>]*\bcharset\s*=\s*["\']?([\w\-]+)', prefix, re.IGNORECASE)
         if meta_match:
             return meta_match.group(1).strip().lower()
@@ -2232,8 +2234,10 @@ def extract_balanced_tag_content(
     tag_name: str = "div",
     start_pos: int = 0,
 ) -> str:
-    """Extract inner HTML of a balanced container tag matched by open_tag_pattern."""
+    """Extract inner HTML of a balanced container tag matched by open_tag_pattern in O(N) time."""
     if not html_content or not isinstance(html_content, str):
+        return ""
+    if ">" not in html_content[start_pos:]:
         return ""
     if isinstance(open_tag_pattern, re.Pattern):
         m = open_tag_pattern.search(html_content, start_pos)
@@ -2245,26 +2249,52 @@ def extract_balanced_tag_content(
         return ""
     start = m.end()
     esc_tag = re.escape(tag_name)
-    token_re = re.compile(
-        rf"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>|<(/?){esc_tag}\b[^>]*>",
-        re.IGNORECASE | re.DOTALL,
+    scan_re = re.compile(
+        rf"<!--|<(script|style)(?=[\s>/])|<(/?){esc_tag}(?=[\s>/])",
+        re.IGNORECASE,
     )
+    last_comment_end = html_content.rfind("-->", start)
     depth = 1
-    for tm in token_re.finditer(html_content, start):
-        close_slash = tm.group(2)
-        if close_slash is None:
+    pos = start
+    n = len(html_content)
+    first_close_start = -1
+    while pos < n:
+        tm = scan_re.search(html_content, pos)
+        if not tm:
+            break
+        tok = tm.group(0)
+        if tok == "<!--":
+            if last_comment_end == -1 or tm.end() > last_comment_end:
+                pos = tm.end()
+                continue
+            end_c = html_content.find("-->", tm.end())
+            pos = (end_c + 3) if end_c != -1 else tm.end()
             continue
-        token = tm.group(0)
-        if close_slash == "/":
+        gt_idx = _find_tag_end(html_content, tm.end())
+        if gt_idx == -1:
+            break
+        if tm.group(1) is not None:
+            if html_content[tm.end() : gt_idx].rstrip().endswith("/"):
+                pos = gt_idx + 1
+                continue
+            close_re = _RE_CLOSE_SCRIPT_TAG if tm.group(1).lower() == "script" else _RE_CLOSE_STYLE_TAG
+            close_m = close_re.search(html_content, gt_idx + 1)
+            if close_m is None:
+                break
+            pos = close_m.end()
+            continue
+        pos = gt_idx + 1
+        if tm.group(2) == "/":
+            if first_close_start == -1:
+                first_close_start = tm.start()
             depth -= 1
             if depth == 0:
                 return html_content[start : tm.start()]
-        elif not token.rstrip().endswith("/>"):
+        elif not html_content[tm.end() : gt_idx].rstrip().endswith("/"):
             depth += 1
     # Unclosed tag fallback: up to first closing tag or end
-    close_m = re.compile(rf"</{esc_tag}\s*>", re.IGNORECASE).search(html_content, start)
-    if close_m:
-        return html_content[start : close_m.start()]
+    if first_close_start != -1:
+        return html_content[start:first_close_start]
     return html_content[start:]
 
 
@@ -2310,9 +2340,35 @@ _RE_COMMENT_OR_SCRIPT_STYLE = re.compile(
 _RE_OPEN_COMMENT_OR_SCRIPT_STYLE = re.compile(r"<!--|<(script|style)\b[^>]*>", re.IGNORECASE)
 _RE_CLOSE_SCRIPT_TAG = re.compile(r"</script\s*>", re.IGNORECASE)
 _RE_CLOSE_STYLE_TAG = re.compile(r"</style\s*>", re.IGNORECASE)
+_RE_OPEN_HEAD_TAG = re.compile(r"<head(?=[\s>/])", re.IGNORECASE)
+_RE_CLOSE_HEAD_TAG = re.compile(r"</head\s*>", re.IGNORECASE)
+_RE_OPEN_META_TAG = re.compile(r"<meta(?=[\s>/])", re.IGNORECASE)
 _RE_HEAD_BLOCK = re.compile(r"<head\b[^>]*>.*?</head>", re.DOTALL | re.IGNORECASE)
 _RE_HORIZONTAL_WS = re.compile(r"[ \t]+")
 _BLOCK_HTML_TAGS = frozenset({"br", "p", "div", "li", "tr", "dt", "dd"})
+
+
+def extract_tag_attr(attrs: str, attr_name: str) -> str:
+    """Extract the raw value of an HTML attribute from a single tag's attribute string."""
+    if not attrs or not attr_name:
+        return ""
+    m = re.search(
+        rf'(?<![\w\-]){re.escape(attr_name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+))',
+        attrs,
+        re.IGNORECASE,
+    )
+    if not m:
+        return ""
+    return next((g for g in m.groups() if g is not None), "")
+
+
+def attrs_has_class(attrs: str, *class_names: str) -> bool:
+    """Return True if a tag attribute string contains any of the specified CSS class tokens."""
+    cls_val = extract_tag_attr(attrs, "class")
+    if not cls_val:
+        return False
+    tokens = cls_val.lower().split()
+    return any(name.lower() in tokens for name in class_names)
 
 
 def _find_tag_end(html_str: str, start: int) -> int:
@@ -2352,6 +2408,8 @@ def extract_all_balanced_tag_contents(
     attr_predicate: Any,
     include_attrs: bool = False,
     close_unclosed_at_next: bool = False,
+    include_unclosed: bool = True,
+    first_only: bool = False,
 ) -> List[Any]:
     """Extract top-level balanced <tag>...</tag> containers matching attr_predicate in a single O(N) pass."""
     if not html_content or not isinstance(html_content, str) or not tag_name:
@@ -2377,6 +2435,8 @@ def extract_all_balanced_tag_contents(
                 if is_target:
                     target_depth = max(0, target_depth - 1)
                     collected.append((b_start, t_attrs, html_content[b_start : m.start()]))
+                    if first_only and not close_unclosed_at_next and target_depth == 0:
+                        break
         else:
             attrs = html_content[m.end() : gt_idx]
             if attrs.rstrip().endswith("/"):
@@ -2386,7 +2446,7 @@ def extract_all_balanced_tag_contents(
                 target_depth += 1
             stack.append((m.start(), pos, attrs, is_target))
 
-    if stack:
+    if include_unclosed and stack and not (first_only and collected):
         unclosed_targets = [entry for entry in stack if entry[3]]
         for idx, (t_start, b_start, t_attrs, _) in enumerate(unclosed_targets):
             if close_unclosed_at_next and idx + 1 < len(unclosed_targets):
@@ -2394,11 +2454,34 @@ def extract_all_balanced_tag_contents(
             else:
                 end_idx = n
             collected.append((b_start, t_attrs, html_content[b_start:end_idx]))
+            if first_only:
+                break
 
     collected.sort(key=lambda item: item[0])
     if include_attrs:
         return [(attrs, inner) for _, attrs, inner in collected]
     return [inner for _, _, inner in collected]
+
+
+def extract_first_balanced_tag(
+    html_content: str,
+    tag_name: str,
+    attr_predicate: Any,
+    include_attrs: bool = False,
+    include_unclosed: bool = False,
+) -> Any:
+    """Extract the first balanced <tag>...</tag> container matching attr_predicate in O(N) time."""
+    matches = extract_all_balanced_tag_contents(
+        html_content,
+        tag_name,
+        attr_predicate,
+        include_attrs=include_attrs,
+        include_unclosed=include_unclosed,
+        first_only=True,
+    )
+    if matches:
+        return matches[0]
+    return ("", "") if include_attrs else ""
 
 
 def _strip_comments_and_scripts_linear(html_str: str) -> str:
@@ -2588,20 +2671,57 @@ def clean_html_text(raw_html: Union[str, bytes, bytearray, memoryview, Any]) -> 
     return "\n".join([line for line in lines if line])
 
 
+def _strip_head_blocks_linear(html_str: str) -> str:
+    """Strip <head>...</head> blocks in strict O(N) time."""
+    if not html_str or "</head" not in html_str.lower():
+        return html_str
+    parts: List[str] = []
+    pos = 0
+    n = len(html_str)
+    while pos < n:
+        m = _RE_OPEN_HEAD_TAG.search(html_str, pos)
+        if not m:
+            parts.append(html_str[pos:])
+            break
+        gt_idx = _find_tag_end(html_str, m.end())
+        if gt_idx == -1:
+            parts.append(html_str[pos:])
+            break
+        if html_str[m.end() : gt_idx].rstrip().endswith("/"):
+            parts.append(html_str[pos : gt_idx + 1])
+            pos = gt_idx + 1
+            continue
+        close_m = _RE_CLOSE_HEAD_TAG.search(html_str, gt_idx + 1)
+        if close_m is None:
+            parts.append(html_str[pos:])
+            break
+        parts.append(html_str[pos : m.start()])
+        parts.append(" ")
+        pos = close_m.end()
+    return "".join(parts)
+
+
 def extract_meta_content(html_content: str, prop_name: str) -> str:
-    """Extract content from a <meta> tag matching property/name regardless of attribute order."""
+    """Extract content from a <meta> tag matching property/name regardless of attribute order in O(N) time."""
     if not html_content or not isinstance(html_content, str) or not prop_name:
         return ""
-    scrubbed = _RE_COMMENT_OR_SCRIPT_STYLE.sub(" ", html_content)
-    prop_pat = re.compile(
-        rf'\b(?:property|name)\s*=\s*(?:"{re.escape(prop_name)}"|\'{re.escape(prop_name)}\')',
-        re.IGNORECASE,
-    )
+    scrubbed = _strip_comments_and_scripts_linear(html_content)
+    target = prop_name.strip().lower()
     content_pat = re.compile(r'\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
-    for meta_m in re.finditer(r'''<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>''', scrubbed, re.IGNORECASE):
-        tag = meta_m.group(0)
-        if prop_pat.search(tag):
-            cm = content_pat.search(tag)
+    pos = 0
+    n = len(scrubbed)
+    while pos < n:
+        m = _RE_OPEN_META_TAG.search(scrubbed, pos)
+        if not m:
+            break
+        gt_idx = _find_tag_end(scrubbed, m.end())
+        if gt_idx == -1:
+            break
+        attrs = scrubbed[m.end() : gt_idx]
+        pos = gt_idx + 1
+        prop_val = extract_tag_attr(attrs, "property") or extract_tag_attr(attrs, "name")
+        if prop_val.strip().lower() == target:
+            cm = content_pat.search(attrs)
             if cm:
                 val = cm.group(1) if cm.group(1) is not None else (cm.group(2) or "")
                 return clean_html_text(val)
@@ -2609,11 +2729,11 @@ def extract_meta_content(html_content: str, prop_name: str) -> str:
 
 
 def strip_non_body_html(html_content: str) -> str:
-    """Remove <head>, <script>, <style>, and HTML comments before fallback metadata searches."""
+    """Remove <head>, <script>, <style>, and HTML comments in O(N) time before fallback searches."""
     if not html_content or not isinstance(html_content, str):
         return ""
-    cleaned = _RE_COMMENT_OR_SCRIPT_STYLE.sub(" ", html_content)
-    cleaned = _RE_HEAD_BLOCK.sub(" ", cleaned)
+    cleaned = _strip_comments_and_scripts_linear(html_content)
+    cleaned = _strip_head_blocks_linear(cleaned)
     return cleaned
 
 

@@ -23,6 +23,11 @@ export interface SubsidyTableViewProps {
 const toSafeNonNeg = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 
+const isValidNonNeg = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const LEADING_EMOJI_SPACE_RE = /^[^a-zA-Z0-9가-힣]+\s*/;
+
 // Module-level frozen fallbacks (Zero-GC pressure)
 const EMPTY_REGIONS: readonly RegionEntry[] = Object.freeze([]);
 const EMPTY_MUNIS: readonly MunicipalityMetrics[] = Object.freeze([]);
@@ -68,7 +73,7 @@ function getSortAria(
   col: 'NAME' | 'REMAINING' | 'DEPLETION' | 'LOCAL_SUBSIDY',
   sortOption: SortOption
 ): 'ascending' | 'descending' | 'none' {
-  const normSort = String(sortOption || 'DEPLETION_DESC').toUpperCase();
+  const normSort = String(sortOption || 'DEPLETION_DESC').trim().toUpperCase();
   switch (col) {
     case 'NAME':
       return normSort === 'NAME_ASC'
@@ -119,10 +124,10 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
   const cat: CategoryMetrics = region?.categories?.[selectedCategory] ?? FALLBACK_CATEGORY_METRICS;
   const announced = toSafeNonNeg(cat?.announced_units);
   const applied = toSafeNonNeg(cat?.applied_units);
-  const remaining = Number.isFinite(cat?.remaining_units)
+  const remaining = isValidNonNeg(cat?.remaining_units)
     ? toSafeNonNeg(cat.remaining_units)
     : Math.max(0, announced - applied) || 0;
-  const depletionRate = Number.isFinite(cat?.depletion_rate)
+  const depletionRate = isValidNonNeg(cat?.depletion_rate)
     ? toSafeNonNeg(cat.depletion_rate)
     : announced > 0
     ? ((applied / announced) * 100) || 0
@@ -175,24 +180,26 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
       if (!muni || typeof muni !== 'object') return null;
       const muniAnnounced = toSafeNonNeg(muni.announced_units);
       const muniApplied = toSafeNonNeg(muni.applied_units);
-      const muniRemaining = Number.isFinite(muni.remaining_units)
+      const muniRemaining = isValidNonNeg(muni.remaining_units)
         ? toSafeNonNeg(muni.remaining_units)
         : Math.max(0, muniAnnounced - muniApplied) || 0;
-      const muniDepletion = Number.isFinite(muni.depletion_rate)
+      const muniDepletion = isValidNonNeg(muni.depletion_rate)
         ? toSafeNonNeg(muni.depletion_rate)
         : muniAnnounced > 0
         ? ((muniApplied / muniAnnounced) * 100) || 0
         : 0;
       const muniLocalSubsidy = toSafeNonNeg(muni.local_subsidy_krw);
       const muniStatus = normalizeTableStatus(muni.status, muniDepletion);
-      const baseMuniKey = muni.muni_id || `${regionId}-${muni.name_ko || 'muni'}-${idx}`;
+      const rawMuniId = typeof muni.muni_id === 'string' && muni.muni_id.trim();
+      const muniNameSafe = (typeof muni.name_ko === 'string' && muni.name_ko.trim()) || 'muni';
+      const baseMuniKey = rawMuniId || `${regionId}-${muniNameSafe}-${idx}`;
       const muniKey = seenMuniKeys.has(baseMuniKey) ? `${baseMuniKey}-${idx}` : baseMuniKey;
       seenMuniKeys.add(muniKey);
 
       return (
         <tr key={muniKey} className="group hover:bg-slate-900/50">
           <th scope="row" className="p-2 font-medium text-slate-200 sticky left-0 bg-slate-950 group-hover:bg-slate-900 z-10 border-r border-slate-800">
-            {muni.name_ko || '세부 지자체'}
+            {(typeof muni.name_ko === 'string' && muni.name_ko.trim()) || '세부 지자체'}
           </th>
           <td className="p-2 text-right font-mono text-slate-300">
             {((muniLocalSubsidy) / 10000).toLocaleString('ko-KR')}만 원
@@ -211,7 +218,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
     });
   }, [shouldRenderMunis, munis, regionId]);
 
-  const cleanStatus = getStatusLabel(effectiveStatus).replace(/^[^a-zA-Z0-9가-힣]+\s*/, '');
+  const cleanStatus = getStatusLabel(effectiveStatus).replace(LEADING_EMOJI_SPACE_RE, '');
 
   return (
     <React.Fragment>
@@ -410,7 +417,7 @@ export const SubsidyTableView = memo(function SubsidyTableView({
   onToggleExpand,
   onSelectForCalc,
 }: SubsidyTableViewProps) {
-  const normSort = String(sortOption || 'DEPLETION_DESC').toUpperCase();
+  const normSort = String(sortOption || 'DEPLETION_DESC').trim().toUpperCase();
 
   const handleSortName = useCallback(() => {
     onSortChange(normSort === 'NAME_ASC' ? 'NAME_DESC' : 'NAME_ASC');
@@ -435,6 +442,7 @@ export const SubsidyTableView = memo(function SubsidyTableView({
   );
 
   const renderedRows = useMemo(() => {
+    const safeExpanded = expandedRegions && typeof expandedRegions === 'object' ? expandedRegions : EMPTY_EXPANDED;
     const seenKeys = new Set<string>();
     return validRegions.map((region, idx) => {
       const baseKey =
@@ -444,8 +452,8 @@ export const SubsidyTableView = memo(function SubsidyTableView({
         `region-${idx}`;
       const regionKey = seenKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
       seenKeys.add(regionKey);
-      const isExpanded = Object.prototype.hasOwnProperty.call(expandedRegions, regionKey)
-        ? Boolean(expandedRegions[regionKey])
+      const isExpanded = Object.prototype.hasOwnProperty.call(safeExpanded, regionKey)
+        ? Boolean(safeExpanded[regionKey])
         : false;
       return (
         <SubsidyTableRow

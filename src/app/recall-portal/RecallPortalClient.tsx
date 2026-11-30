@@ -337,7 +337,7 @@ function SearchParamsWatcher({
 
     const rawVinParam = searchParams.get('vin');
     const vinParam = rawVinParam ? sanitizeText(rawVinParam) : null;
-    if (vinParam && onSelectVin) {
+    if (vinParam && normalizeVinInput(vinParam) && onSelectVin) {
       lastAppliedRef.current = currentParamString;
       onSelectVin(vinParam);
       return;
@@ -461,8 +461,10 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
   const focusResultSection = useCallback(() => {
     if (scrollTimerRef.current) {
       clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = null;
     }
     scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
       const el = document.getElementById('search-result-section');
       if (el) {
         const prefersReducedMotion =
@@ -514,6 +516,13 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     () => (Array.isArray(initialDatabase?.vin_prefixes) ? initialDatabase.vin_prefixes : EMPTY_VIN_PREFIXES),
     [initialDatabase?.vin_prefixes]
   );
+  const sampleVinPrefixes = useMemo(
+    () =>
+      vinPrefixes
+        .filter((item): item is VinPrefixMapping => Boolean(item && typeof item === 'object'))
+        .slice(0, 6),
+    [vinPrefixes]
+  );
   const metadata = useMemo(
     () => initialDatabase?.metadata ?? DEFAULT_RECALL_METADATA,
     [initialDatabase?.metadata]
@@ -547,6 +556,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     (vin: string) => {
       if (vinDebounceTimerRef.current) {
         clearTimeout(vinDebounceTimerRef.current);
+        vinDebounceTimerRef.current = null;
       }
       setIsSearchingVin(false);
       const cleanVin = normalizeVinInput(vin);
@@ -597,6 +607,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
     if (vinDebounceTimerRef.current) {
       clearTimeout(vinDebounceTimerRef.current);
+      vinDebounceTimerRef.current = null;
     }
 
     // Invalidate stale VIN check result if length is incomplete
@@ -616,6 +627,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
       }
       setIsSearchingVin(true);
       vinDebounceTimerRef.current = setTimeout(() => {
+        vinDebounceTimerRef.current = null;
         setIsSearchingVin(false);
         const result = decodeVinAndCheckRecalls(clean, initialDatabase);
         setCheckResult(result);
@@ -647,6 +659,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     setVinSubmitted(true);
     if (vinDebounceTimerRef.current) {
       clearTimeout(vinDebounceTimerRef.current);
+      vinDebounceTimerRef.current = null;
     }
     setIsSearchingVin(false);
     const clean = normalizeVinInput(vinInput);
@@ -661,6 +674,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     if (!cleanSample) return;
     if (vinDebounceTimerRef.current) {
       clearTimeout(vinDebounceTimerRef.current);
+      vinDebounceTimerRef.current = null;
     }
     setIsSearchingVin(false);
     setActiveCheckerMode('VIN');
@@ -1118,10 +1132,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     onKeyDown={(e) => {
                       if (e.key === 'Escape' && vinInput) {
                         e.stopPropagation();
-                        if (vinDebounceTimerRef.current) {
-                          clearTimeout(vinDebounceTimerRef.current);
-                        }
-                        setIsSearchingVin(false);
+                        cancelPendingVinSearch();
                         vinInputRef.current = '';
                         setVinInput('');
                         setVinTouched(false);
@@ -1206,10 +1217,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   type="button"
                   aria-label="차대번호 입력 초기화"
                   onClick={() => {
-                    if (vinDebounceTimerRef.current) {
-                      clearTimeout(vinDebounceTimerRef.current);
-                    }
-                    setIsSearchingVin(false);
+                    cancelPendingVinSearch();
                     vinInputRef.current = '';
                     setVinInput('');
                     setVinTouched(false);
@@ -1234,7 +1242,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 <span className="text-[11px] text-slate-300">실제 KDM 출고 규격</span>
               </div>
               <div role="group" aria-label="실제 KDM 출고 규격 예시 차대번호 빠른 선택 목록" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                {vinPrefixes.slice(0, 6).map((item, idx) => {
+                {sampleVinPrefixes.map((item, idx) => {
                   const normalizedSample = normalizeVinInput(item.sample_full_vin, 17);
                   const isSampleSelected = Boolean(normalizedSample) && vinInput === normalizedSample;
                   return (
@@ -2244,7 +2252,7 @@ export const RecallCard = React.memo(function RecallCard({
             </span>
           </div>
           <h4 id={`${panelIdPrefix}title-${campaign.id}`} className="text-base font-bold text-white">
-            {campaign.defect_title}
+            {defectTitle}
           </h4>
         </div>
 
@@ -2253,7 +2261,7 @@ export const RecallCard = React.memo(function RecallCard({
           type="button"
           aria-expanded={isExpanded}
           aria-controls={`${panelIdPrefix}${campaign.id}`}
-          aria-label={`${campaign.target_model} ${campaign.defect_title} ${isExpanded ? '상세 닫기' : '상세 및 행동요령 펼치기'}`}
+          aria-label={`${targetModel} ${defectTitle} ${isExpanded ? '상세 닫기' : '상세 및 행동요령 펼치기'}`}
           onClick={() => toggleRecallExpansion(campaign.id)}
           className="self-start text-xs text-blue-300 hover:text-blue-200 font-semibold px-2.5 py-1 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded bg-slate-800 border border-slate-700 hover:bg-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
@@ -2507,7 +2515,7 @@ export const RecallTableView = React.memo(function RecallTableView({
                       id={`table-toggle-${campaign.id}`}
                       aria-expanded={isExpanded}
                       aria-controls={`${panelIdPrefix}${campaign.id}`}
-                      aria-label={`${campaign.target_model} ${campaign.defect_title} ${isExpanded ? '상세 닫기' : '상세 펼치기'}`}
+                      aria-label={`${targetModel} ${defectTitle} ${isExpanded ? '상세 닫기' : '상세 펼치기'}`}
                       onClick={() => toggleRecallExpansion(campaign.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape' && isExpanded) {

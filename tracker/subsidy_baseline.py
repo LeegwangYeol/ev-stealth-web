@@ -97,7 +97,7 @@ def _safe_int_val(val: Any, default: int = 0) -> int:
     if type(val) is int:
         return val
     if isinstance(val, Decimal):
-        if not val.is_finite():
+        if not val.is_finite() or val.adjusted() > 4300:
             return default
         try:
             return int(val)
@@ -183,7 +183,7 @@ def _coerce_non_negative_int(v: Any) -> int:
     if type(v) is int:
         return v if v > 0 else 0
     if isinstance(v, Decimal):
-        if not v.is_finite() or v <= _DEC_ZERO:
+        if not v.is_finite() or v <= _DEC_ZERO or v.adjusted() > 4300:
             return 0
         try:
             return int(v)
@@ -936,7 +936,7 @@ def build_initial_baseline(regions: Optional[List[Any]] = None) -> SubsidyPayloa
         if r is None:
             continue
         munis = r.get("municipalities", []) if isinstance(r, dict) else getattr(r, "municipalities", [])
-        total_municipalities += len(munis or []) if isinstance(munis, (list, tuple)) else 0
+        total_municipalities += sum(1 for m in munis if m is not None) if isinstance(munis, (list, tuple)) else 0
         status_val = (r.get("overall_status") or r.get("status")) if isinstance(r, dict) else getattr(r, "overall_status", "")
         status_val = getattr(status_val, "value", status_val)
         status_key = str(status_val or "").split(".")[-1].strip().lower()

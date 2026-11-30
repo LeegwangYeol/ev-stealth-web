@@ -808,7 +808,7 @@ export function isModelMatchForCampaign(queryModel: string, campaignTargetModel:
     return true;
   };
 
-  const rawTargets = campaignTargetModel.split(',').map((t) => cleanModelBase(t).toLowerCase()).filter(Boolean);
+  const rawTargets = cleanModelBase(campaignTargetModel).split(',').map((t) => t.toLowerCase().trim()).filter(Boolean);
   const targets = rawTargets.flatMap((t) => expandSlashVariants(t));
   const subTrims = cleanModelBase(queryModel)
     .split(',')
@@ -1917,8 +1917,8 @@ export function getModelsForBrand(brand: string, customDb?: RecallDatabase): str
     .forEach((r) => {
       const directBrandMatch = isBrandMatch(r?.brand);
       if (typeof r?.target_model === 'string' && r.target_model) {
-        r.target_model.split(',').forEach((tm) => {
-          const cleanModel = tm.replace(/\s*\([^)]*\)/g, '').trim();
+        cleanModelBase(r.target_model).split(',').forEach((tm) => {
+          const cleanModel = tm.trim();
           if (cleanModel) {
             if (canonicalBrand === '제네시스') {
               if (directBrandMatch || cleanModel.includes('제네시스') || /^g(?:v|70|80|90)/i.test(cleanModel)) {

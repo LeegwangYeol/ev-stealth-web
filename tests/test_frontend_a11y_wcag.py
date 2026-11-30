@@ -563,7 +563,7 @@ class TestRecallPortalClientA11y(unittest.TestCase):
             "Matched recall list heading must use semantic <h3>.",
         )
         self.assertTrue(
-            bool(re.search(r'<h4\b[^>]*>\s*\{campaign\.defect_title\}\s*</h4>', self.source)),
+            bool(re.search(r'<h4\b[^>]*>\s*\{(?:campaign\.defect_title|defectTitle)\}\s*</h4>', self.source)),
             "Campaign defect title heading must use semantic <h4>.",
         )
 
@@ -618,7 +618,7 @@ class TestRecallPortalClientA11y(unittest.TestCase):
         including target model and defect title (WCAG 4.1.2 Name, Role, Value).
         """
         self.assertTrue(
-            bool(re.search(r'aria-label=\{`\$\{(?:targetModel|campaign\.target_model)\}\s+\$\{campaign\.defect_title\}', self.source)),
+            bool(re.search(r'aria-label=\{`\$\{(?:targetModel|campaign\.target_model)\}\s+\$\{(?:defectTitle|campaign\.defect_title)\}', self.source)),
             "Campaign accordion toggle buttons must define disambiguated aria-label with target_model and defect_title.",
         )
 

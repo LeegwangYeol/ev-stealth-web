@@ -205,8 +205,8 @@ export function resolveCategory(
 
   // 5. Unrecognized custom category: preserve sanitized code, fallback label
   return {
-    code: cat || 'BUILD_QUALITY',
-    ko: catKo || '기타 결함',
+    code: maskSensitiveData(cat) || 'BUILD_QUALITY',
+    ko: maskSensitiveData(catKo) || '기타 결함',
   };
 }
 
@@ -846,14 +846,14 @@ export function calculateKPIs(
       ? Math.floor(Math.max(0, totalScraped)) || 0
       : (totalFiltered * 7),
     total_filtered_defects: totalFiltered,
-    avg_negativity_score: typeof existingStats?.avg_negativity_score === 'number' && Number.isFinite(existingStats.avg_negativity_score)
+    avg_negativity_score: totalFiltered > 0 && typeof existingStats?.avg_negativity_score === 'number' && Number.isFinite(existingStats.avg_negativity_score)
       ? getSafeSentimentScore(existingStats.avg_negativity_score, avgScore)
       : avgScore,
     critical_defect_count: typeof existingStats?.critical_defect_count === 'number' && Number.isFinite(existingStats.critical_defect_count)
       ? Math.floor(Math.min(totalFiltered, Math.max(0, existingStats.critical_defect_count))) || 0
       : criticalCount,
-    top_model: existingTopModel || topModelDisplay,
-    top_platform: existingTopPlatform || topPlatformDisplay,
+    top_model: totalFiltered > 0 && existingTopModel ? existingTopModel : topModelDisplay,
+    top_platform: totalFiltered > 0 && existingTopPlatform ? existingTopPlatform : topPlatformDisplay,
     duplicates_removed: typeof existingStats?.duplicates_removed === 'number' && Number.isFinite(existingStats.duplicates_removed)
       ? Math.floor(Math.max(0, existingStats.duplicates_removed)) || 0
       : 0,

@@ -33,8 +33,10 @@ from scrapers.common_utils import (
     classify_ev_text,
     clean_html_text,
     encode_euc_kr_query,
+    extract_all_balanced_tag_contents,
     extract_defect_topic,
     extract_slang_terms,
+    extract_tag_attr,
     is_allowed_domain_url,
     load_platform_seed_records,
     normalize_scraper_url,
@@ -188,7 +190,8 @@ class CafeForumMiner:
                 break
             new_items = [
                 it for it in items
-                if (it.get("post_no") or it.get("url")) not in seen_keys
+                if not (it.get("post_no") or it.get("url"))
+                or str(it.get("post_no") or it.get("url")) not in seen_keys
             ]
             if not new_items:
                 break
@@ -208,12 +211,19 @@ class CafeForumMiner:
         body_html_region = strip_non_body_html(html_content)
         items = []
         seen_nos: Set[str] = set()
-        matches = re.findall(
-            r'<a\b[^>]*\bhref=["\']((?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?[^"\']*\bid=car\b[^"\']*)["\'][^>]*>((?:(?!</?a\b).)*?)</a>',
-            body_html_region,
-            re.IGNORECASE | re.DOTALL,
+        pomppu_href_re = re.compile(
+            r"^(?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?.*\bid=car\b",
+            re.IGNORECASE,
         )
-        for href, raw_title in matches:
+        matches = extract_all_balanced_tag_contents(
+            body_html_region,
+            "a",
+            lambda attrs: bool(pomppu_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            include_attrs=True,
+            include_unclosed=False,
+        )
+        for attrs, raw_title in matches:
+            href = extract_tag_attr(attrs, "href").strip()
             no_match = re.search(r"[?&](?:amp;)?no=(\d+)", href, re.IGNORECASE)
             if not no_match:
                 continue
@@ -275,7 +285,8 @@ class CafeForumMiner:
                 break
             new_items = [
                 it for it in items
-                if (it.get("post_id") or it.get("url")) not in seen_keys
+                if not (it.get("post_id") or it.get("url"))
+                or str(it.get("post_id") or it.get("url")) not in seen_keys
             ]
             if not new_items:
                 break
@@ -295,12 +306,19 @@ class CafeForumMiner:
         body_html_region = strip_non_body_html(html_content)
         items = []
         seen_keys: Set[str] = set()
-        matches = re.findall(
-            r'<a\b([^>]*\bhref=["\']((?:https?://(?:www\.)?clien\.net)?/service/board/cm_car/\d+[^"\']*)["\'][^>]*)>((?:(?!</?a\b).)*?)</a>',
-            body_html_region,
-            re.IGNORECASE | re.DOTALL,
+        clien_href_re = re.compile(
+            r"^(?:https?://(?:www\.)?clien\.net)?/service/board/cm_car/\d+",
+            re.IGNORECASE,
         )
-        for attrs, href, raw_title in matches:
+        matches = extract_all_balanced_tag_contents(
+            body_html_region,
+            "a",
+            lambda attrs: bool(clien_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            include_attrs=True,
+            include_unclosed=False,
+        )
+        for attrs, raw_title in matches:
+            href = extract_tag_attr(attrs, "href").strip()
             attrs_lower = attrs.lower()
             if "subject_fixed" not in attrs_lower and "subject_fixed" not in raw_title.lower() and "list_subject" not in attrs_lower:
                 continue
@@ -349,6 +367,7 @@ class CafeForumMiner:
                 return None
             try:
                 parsed_url = urllib.parse.urlsplit(raw_post_url)
+                _ = parsed_url.port
             except ValueError:
                 return None
             if (

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, localcontext
+from enum import Enum
 from fractions import Fraction
 import http.client
 import ipaddress
@@ -202,6 +203,8 @@ def _validate_endpoint_url(url: str, allow_private_ips: bool = False) -> Tuple[b
         return False, "Disallowed userinfo in endpoint URL"
     if "\\" in (parsed.netloc or ""):
         return False, "Backslash in URL authority"
+    if any(ch.isspace() for ch in (parsed.netloc or "")):
+        return False, "Whitespace in URL authority"
 
     hostname = parsed.hostname
     if not hostname:
@@ -265,6 +268,8 @@ def _validate_endpoint_url(url: str, allow_private_ips: bool = False) -> Tuple[b
     try:
         addr_info = socket.getaddrinfo(host_ascii, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
         for _family, _socktype, _proto, _canonname, sockaddr in addr_info:
+            if isinstance(sockaddr, tuple) and len(sockaddr) >= 4 and sockaddr[3]:
+                return False, f"Domain '{host_ascii}' resolves to scoped IPv6 address"
             ip_str = sockaddr[0]
             if "%" in str(ip_str):
                 return False, f"Domain '{host_ascii}' resolves to scoped IP {ip_str}"
@@ -349,9 +354,15 @@ except ImportError:
     try:
         from scrapers.common_utils import robust_decode
     except ImportError:
-        def robust_decode(raw_bytes: bytes, declared_encoding: Optional[str] = None) -> str:
+        def robust_decode(raw_bytes: Union[bytes, bytearray, memoryview, str], declared_encoding: Optional[str] = None) -> str:
             """Decode raw bytes with graceful fallback across Korean and universal charsets."""
+            if isinstance(raw_bytes, str):
+                return raw_bytes
             if not raw_bytes:
+                return ""
+            if isinstance(raw_bytes, (bytearray, memoryview)):
+                raw_bytes = bytes(raw_bytes)
+            elif not isinstance(raw_bytes, bytes):
                 return ""
             encodings_to_try = [declared_encoding, "utf-8", "cp949", "euc-kr", "latin-1"]
             for enc in encodings_to_try:
@@ -496,7 +507,7 @@ def _to_non_neg_int(val: Any) -> Optional[int]:
     if type(val) is int:
         return val if val > 0 else 0
     if isinstance(val, Decimal):
-        if not val.is_finite():
+        if not val.is_finite() or val.adjusted() > 4300:
             return None
         try:
             iv = int(val)
@@ -857,6 +868,8 @@ def predict_exhaustion_days(
                     ctx.Emax = max(ctx.Emax, 999999)
                     ctx.Emin = min(ctx.Emin, -999999)
                     days_dec = (d_rem / d_vel).to_integral_value(rounding=ROUND_CEILING)
+                if days_dec.adjusted() > 4300:
+                    return None
                 days = max(1, int(days_dec))
             return max(0, days)
 
@@ -920,9 +933,13 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
     """
     if region is None:
         return REGIONAL_GROUP_OTHER
+    if isinstance(region, Enum):
+        region = region.value
+        if region is None:
+            return REGIONAL_GROUP_OTHER
 
     if isinstance(region, str):
-        ident = region.strip()
+        ident = unicodedata.normalize("NFC", region).strip()
         if not ident:
             return REGIONAL_GROUP_OTHER
         ident_upper = ident.upper()
@@ -949,13 +966,13 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
         or _metric_val(region, "code", "")
         or _metric_val(region, "id", "")
     )
-    iso_upper = str(iso_code).strip().upper()
+    iso_upper = unicodedata.normalize("NFC", str(iso_code)).strip().upper()
     if iso_upper in METROPOLITAN_CITY_CODES or iso_upper == "KR-50":
         return REGIONAL_GROUP_METROPOLITAN
     if iso_upper in PROVINCE_CODES:
         return REGIONAL_GROUP_PROVINCES
 
-    name_ko = str(_metric_val(region, "name_ko", "") or _metric_val(region, "name", "")).strip()
+    name_ko = unicodedata.normalize("NFC", str(_metric_val(region, "name_ko", "") or _metric_val(region, "name", ""))).strip()
     for prov in PROVINCE_PATTERNS_KO:
         if prov in name_ko:
             return REGIONAL_GROUP_PROVINCES
@@ -1060,7 +1077,7 @@ def _safe_int_metric(val: Any, default: int = 0) -> int:
     if type(val) is int:
         return val
     if isinstance(val, Decimal):
-        if not val.is_finite():
+        if not val.is_finite() or val.adjusted() > 4300:
             return default
         try:
             return int(val)
@@ -1726,21 +1743,33 @@ class SubsidyTracker:
                     raise ValueError(
                         f"Invalid cache policy_year: expected 2026, got {payload.metadata.policy_year!r}"
                     )
-                effective_ttl = self.cache_max_age_seconds if max_age_seconds is None else max_age_seconds
-                if effective_ttl is not None and not isinstance(effective_ttl, bool):
-                    ttl_val = float(effective_ttl)
-                    if not math.isnan(ttl_val) and not math.isinf(ttl_val) and ttl_val >= 0.0:
-                        gen_str = str(getattr(payload.metadata, "generated_at", "") or "").strip()
-                        if not gen_str:
-                            raise ValueError("Cached payload missing metadata.generated_at for TTL check")
-                        parsed_gen = datetime.fromisoformat(gen_str.replace("Z", "+00:00"))
-                        if parsed_gen.tzinfo is None:
-                            parsed_gen = parsed_gen.replace(tzinfo=timezone.utc)
-                        age_sec = (datetime.now(timezone.utc) - parsed_gen).total_seconds()
-                        if age_sec > ttl_val:
-                            raise ValueError(
-                                f"Cached payload is stale (age={age_sec:.1f}s > ttl={ttl_val:.1f}s)"
-                            )
+
+            effective_ttl = self.cache_max_age_seconds if max_age_seconds is None else max_age_seconds
+            ttl_val: Optional[float] = None
+            if effective_ttl is not None and not isinstance(effective_ttl, bool):
+                try:
+                    parsed_ttl = float(effective_ttl)
+                    if not math.isnan(parsed_ttl) and not math.isinf(parsed_ttl) and parsed_ttl >= 0.0:
+                        ttl_val = parsed_ttl
+                except (ValueError, TypeError, OverflowError):
+                    ttl_val = None
+            if ttl_val is not None:
+                gen_str = str(getattr(payload.metadata, "generated_at", "") or "").strip()
+                if not gen_str:
+                    raise ValueError("Cached payload missing metadata.generated_at for TTL check")
+                iso_gen = (gen_str[:-1] + "+00:00") if gen_str.endswith(("Z", "z")) else gen_str
+                parsed_gen = datetime.fromisoformat(iso_gen)
+                if parsed_gen.tzinfo is None:
+                    parsed_gen = parsed_gen.replace(tzinfo=timezone.utc)
+                age_sec = (datetime.now(timezone.utc) - parsed_gen).total_seconds()
+                if age_sec > ttl_val:
+                    logger.info(
+                        "Cached payload %s is stale (age=%.1fs > ttl=%.1fs). Falling back to fresh data.",
+                        target_path,
+                        age_sec,
+                        ttl_val,
+                    )
+                    return None
 
             return payload
         except Exception as e:

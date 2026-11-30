@@ -226,6 +226,17 @@ def merge_report_records(existing: Dict[str, Any], incoming: Dict[str, Any]) -> 
     """
     merged = dict(existing)
 
+    # 0. Preserve primary ID and core identifiers if existing record lacked them
+    if get_report_primary_id(merged) is None:
+        inc_id = get_report_primary_id(incoming)
+        if inc_id is not None:
+            merged["id"] = inc_id
+    for req_key in ("source", "title", "vehicle_model", "defect_category"):
+        ex_req = str(merged.get(req_key) or "").strip()
+        inc_req = str(incoming.get(req_key) or "").strip()
+        if not ex_req and inc_req:
+            merged[req_key] = incoming.get(req_key)
+
     # 1. Scalar string values: prefer non-empty and longer content
     for text_key in (
         "summary",

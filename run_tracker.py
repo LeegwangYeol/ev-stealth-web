@@ -205,7 +205,7 @@ def validate_defect_reports_file(file_path: Union[str, Path]) -> bool:
     """Validate that target file contains valid JSON syntax and expected schema ('reports' list key)."""
     from tracker.atomic_writer import is_corrupted_or_quarantined_filename
 
-    if not file_path:
+    if not file_path or "\x00" in str(file_path):
         return False
     try:
         p = Path(file_path)
@@ -258,9 +258,15 @@ def sync_defect_reports(
 
     if web_dir is not None:
         stripped_web = str(web_dir).strip()
+        if "\x00" in stripped_web:
+            logger.warning("Defect reports sync aborted due to invalid web_dir path containing null byte.")
+            return []
         web_dir = None if stripped_web in ("", ".") else Path(stripped_web)
     if root_dir is not None:
         stripped_root = str(root_dir).strip()
+        if "\x00" in stripped_root:
+            logger.warning("Defect reports sync aborted due to invalid root_dir path containing null byte.")
+            return []
         root_dir = None if stripped_root in ("", ".") else Path(stripped_root)
 
     logger.info("Synchronizing defect reports (daily_reports.json)...")
@@ -378,13 +384,23 @@ def sync_defect_reports(
 
     lock_base_dir = web_reports_path.parent if external_web_only else root_reports_path.parent
     sync_lock_path = lock_base_dir / ".sync_defect_reports.lock"
+    if "\x00" in str(root_reports_path) or "\x00" in str(web_reports_path) or "\x00" in str(sync_lock_path):
+        logger.warning("Defect reports sync aborted due to invalid path containing null byte.")
+        return []
     if not external_web_only:
         cleanup_stale_lock_files(root_reports_path.parent, prefix=(".sync_",), max_age_seconds=safe_stale_timeout)
     if web_reports_path.parent.is_dir() and (external_web_only or web_reports_path.parent != root_reports_path.parent):
         cleanup_stale_lock_files(web_reports_path.parent, prefix=(".sync_",), max_age_seconds=safe_stale_timeout)
     written_paths: List[str] = []
 
-    with FileLock(sync_lock_path, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout):
+    with FileLock(sync_lock_path, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout) as lock:
+        if not getattr(lock, "acquired", True):
+            logger.warning(
+                "Defect reports sync aborted: failed to acquire lock %s within %.1fs.",
+                sync_lock_path,
+                safe_lock_timeout,
+            )
+            return []
         if run_crawler:
             try:
                 from run_scraper import ScraperPipeline
@@ -406,7 +422,10 @@ def sync_defect_reports(
                             web_dir=web_dir,
                             dry_run=dry_run,
                         )
-                    written_paths.extend(res.get("written_paths", []))
+                    if isinstance(res, dict):
+                        res_written = res.get("written_paths")
+                        if isinstance(res_written, list):
+                            written_paths.extend(res_written)
             except Exception as exc:
                 logger.warning(
                     "Crawler execution in sync_defect_reports encountered: %s. Falling back to mirror synchronization.",
@@ -439,7 +458,17 @@ def sync_defect_reports(
             is_valid, num_reports, mtime = _evaluate_candidate(cand_path)
             return (2 if (is_valid and num_reports >= 4) else (1 if is_valid else 0), num_reports, mtime)
 
-        known_paths: List[Path] = [root_reports_path, web_reports_path] + deduped_public
+        raw_known_paths: List[Path] = [root_reports_path, web_reports_path] + deduped_public
+        known_paths: List[Path] = []
+        seen_known: Set[str] = set()
+        for kp in raw_known_paths:
+            try:
+                kp_key = str(kp.resolve())
+            except (OSError, RuntimeError, ValueError):
+                kp_key = str(kp.absolute())
+            if kp_key not in seen_known:
+                seen_known.add(kp_key)
+                known_paths.append(kp)
         candidate_paths: List[Path] = [p for p in known_paths if p.exists()]
         try:
             candidate_paths.sort(key=_candidate_score, reverse=True)
@@ -614,7 +643,7 @@ def _mirrored_candidate_priority(fname: str, parsed: Any) -> int:
     return -1
 
 
-def auto_heal_mirrored_parity(repo_root: Optional[Path] = None) -> List[str]:
+def auto_heal_mirrored_parity(repo_root: Optional[Union[str, Path]] = None) -> List[str]:
     """Scan all canonical mirrored JSON datasets across data/, src/data/, public/data/ and heal any disparities.
 
     Ensures 100% bitwise parity and schema consistency across:
@@ -628,7 +657,13 @@ def auto_heal_mirrored_parity(repo_root: Optional[Path] = None) -> List[str]:
     """
     from tracker.atomic_writer import FileLock, durable_fsync, get_lock_path
 
-    root = repo_root or _find_repo_root()
+    if repo_root is not None:
+        if "\x00" in str(repo_root):
+            logger.warning("Auto-heal parity aborted due to invalid repo_root containing null byte.")
+            return []
+        root = Path(repo_root)
+    else:
+        root = _find_repo_root()
     if not (root / "ev-stealth-web").is_dir() and (root / "src" / "data").is_dir():
         raw_dirs = [
             root / "data",
@@ -670,7 +705,10 @@ def auto_heal_mirrored_parity(repo_root: Optional[Path] = None) -> List[str]:
     ]
 
     repaired: List[str] = []
-    with FileLock(get_lock_path(root / ".parity_heal"), timeout=15.0, stale_timeout=60.0):
+    with FileLock(get_lock_path(root / ".parity_heal"), timeout=15.0, stale_timeout=60.0) as lock:
+        if not getattr(lock, "acquired", True):
+            logger.warning("Auto-heal parity skipped: failed to acquire lock.")
+            return []
         for fname in target_files:
             best_cand: Optional[Tuple[int, float, Path, str, bytes]] = None
             hashes: Dict[Path, str] = {}
@@ -791,7 +829,7 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Synchronize output files directly into ev-stealth-web/src/data/.",
     )
-    web_dir_env = (os.getenv("EV_TRACKER_WEB_DIR") or os.getenv("EV_WEB_DIR") or "").strip()
+    web_dir_env = (os.getenv("EV_TRACKER_WEB_DIR") or "").strip() or (os.getenv("EV_WEB_DIR") or "").strip()
     parser.add_argument(
         "--web-dir",
         type=str,
@@ -862,9 +900,11 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parsed = parser.parse_args(args)
 
-    # Sanitize and defend against empty string or bare directory output paths
+    # Sanitize and defend against empty string, null bytes, or bare directory output paths
     if parsed.output is not None:
         raw_out_str = str(parsed.output).strip()
+        if "\x00" in raw_out_str:
+            parser.error("--output path cannot contain null bytes")
         if not raw_out_str or raw_out_str == ".":
             parsed.output = DEFAULT_PRIMARY_OUTPUT
         else:
@@ -879,6 +919,8 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
     # Sanitize custom web directory argument
     if parsed.web_dir is not None:
         raw_web_str = str(parsed.web_dir).strip()
+        if "\x00" in raw_web_str:
+            parser.error("--web-dir path cannot contain null bytes")
         if not raw_web_str or raw_web_str == ".":
             parsed.web_dir = None
         else:
@@ -1036,7 +1078,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             subsidy_lock_path = args.output.parent / ".subsidy_sync.lock"
             cleanup_stale_lock_files(args.output.parent, max_age_seconds=3600.0)
-            with FileLock(subsidy_lock_path):
+            with FileLock(subsidy_lock_path) as lock:
+                if not getattr(lock, "acquired", True):
+                    logger.warning("Failed to acquire subsidy sync lock %s; aborting write.", subsidy_lock_path)
+                    return 1
                 logger.info("Saving subsidy datasets to %d target path(s)...", len(unique_destinations))
                 written_paths = tracker.save_payload(payload, unique_destinations)
                 for wp in written_paths:

@@ -28,14 +28,6 @@ _RE_SEMICOLON_HTML_ENTITY = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z
 _RE_OPEN_COMMENT_OR_SCRIPT = re.compile(r"<!--|<(script|style)\b[^>]*>", re.IGNORECASE)
 _RE_CLOSE_SCRIPT = re.compile(r"</script\s*>", re.IGNORECASE)
 _RE_CLOSE_STYLE = re.compile(r"</style\s*>", re.IGNORECASE)
-_RE_CLASS_ATTR = re.compile(
-    r'(?<![\w-])class\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-    re.IGNORECASE,
-)
-_RE_ID_ATTR = re.compile(
-    r'(?<![\w-])id\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-    re.IGNORECASE,
-)
 
 
 def _mask_comments_and_scripts(html_str: str) -> str:
@@ -131,23 +123,49 @@ def _slice_to_last_close_tag(html_str: str, close_prefix: str) -> str:
 
 def _extract_attr_value(attrs: str, attr_name: str) -> Optional[str]:
     """Extract an HTML attribute value (double-quoted, single-quoted, or unquoted) from a tag's attributes."""
-    if not attrs:
+    if not attrs or not attr_name:
         return None
-    if attr_name == "class":
-        m = _RE_CLASS_ATTR.search(attrs)
-    elif attr_name == "id":
-        m = _RE_ID_ATTR.search(attrs)
-    else:
-        m = re.search(
-            rf'(?<![\w-]){re.escape(attr_name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-            attrs,
-            re.IGNORECASE,
-        )
-    if not m:
+    target = attr_name.lower()
+    if target not in attrs.lower():
         return None
-    for g in m.groups():
-        if g is not None:
-            return g
+    n = len(attrs)
+    i = 0
+    while i < n:
+        while i < n and (attrs[i].isspace() or attrs[i] == "/"):
+            i += 1
+        if i >= n:
+            break
+        name_start = i
+        while i < n and not attrs[i].isspace() and attrs[i] not in ("=", ">", "/"):
+            i += 1
+        name = attrs[name_start:i]
+        if not name:
+            i += 1
+            continue
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i < n and attrs[i] == "=":
+            i += 1
+            while i < n and attrs[i].isspace():
+                i += 1
+            if i < n and attrs[i] in ('"', "'"):
+                q = attrs[i]
+                i += 1
+                val_start = i
+                end_q = attrs.find(q, i)
+                if end_q == -1:
+                    val = attrs[val_start:]
+                    i = n
+                else:
+                    val = attrs[val_start:end_q]
+                    i = end_q + 1
+            else:
+                val_start = i
+                while i < n and not attrs[i].isspace() and attrs[i] != ">":
+                    i += 1
+                val = attrs[val_start:i]
+            if name.lower() == target:
+                return val
     return None
 
 
@@ -197,6 +215,8 @@ def _find_tag_end(html_str: str, start: int) -> int:
     if dq == -1 and sq == -1:
         return gt_idx
     i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    if html_str.find("<", start, i) != -1:
+        return gt_idx
     quote = html_str[i]
     n = len(html_str)
     i += 1
@@ -211,10 +231,14 @@ def _find_tag_end(html_str: str, start: int) -> int:
         ndq = html_str.find('"', i, next_gt)
         nsq = html_str.find("'", i, next_gt)
         if ndq == -1 and nsq == -1:
+            if html_str.find("<", i, next_gt) != -1:
+                return gt_idx
             return next_gt
-        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
-        quote = html_str[i]
-        i += 1
+        next_q = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        if html_str.find("<", i, next_q) != -1:
+            return gt_idx
+        quote = html_str[next_q]
+        i = next_q + 1
     return gt_idx
 
 
@@ -253,6 +277,7 @@ def _extract_balanced_elements_from_masked(
         return []
     tags_alt = re.escape(tag_names) if isinstance(tag_names, str) else "|".join(re.escape(t) for t in tag_names)
     open_re = re.compile(rf"<({tags_alt})(?=[\s>/])", re.IGNORECASE)
+    token_re_cache: Dict[str, re.Pattern[str]] = {}
     results: List[Tuple[str, str]] = []
     pos = 0
     n = len(masked_html)
@@ -270,8 +295,11 @@ def _extract_balanced_elements_from_masked(
             pos = body_start
             continue
 
-        t_esc = re.escape(m.group(1))
-        token_re = re.compile(rf"<(/?){t_esc}(?=[\s>/])", re.IGNORECASE)
+        t_lower = m.group(1).lower()
+        token_re = token_re_cache.get(t_lower)
+        if token_re is None:
+            token_re = re.compile(rf"<(/?){re.escape(t_lower)}(?=[\s>/])", re.IGNORECASE)
+            token_re_cache[t_lower] = token_re
         depth = 1
         end_idx = n
         next_pos = n
@@ -568,12 +596,16 @@ class BaseCrawler(abc.ABC):
             self._read_timeout = 15.0
 
         self.default_timeout = self._read_timeout
-        self.client = client or SafeHttpClient(
-            timeout=(self._connect_timeout, self._read_timeout),
-            connect_timeout=self._connect_timeout,
-            read_timeout=self._read_timeout,
-            enable_cache=self.enable_cache,
-            cache_fallback=self.cache_fallback,
+        self.client = (
+            client
+            if client is not None
+            else SafeHttpClient(
+                timeout=(self._connect_timeout, self._read_timeout),
+                connect_timeout=self._connect_timeout,
+                read_timeout=self._read_timeout,
+                enable_cache=self.enable_cache,
+                cache_fallback=self.cache_fallback,
+            )
         )
         self.base_url: Optional[str] = base_url or getattr(self, "base_url", None)
         self._warmed_up = False

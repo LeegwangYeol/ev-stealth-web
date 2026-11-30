@@ -9,6 +9,8 @@ Encapsulates:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+import dataclasses
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 import math
@@ -32,6 +34,8 @@ def _safe_int_val(val: Any, default: int = 0) -> int:
         return val
     if isinstance(val, Decimal):
         if not val.is_finite():
+            return default
+        if val.adjusted() > 4096:
             return default
         try:
             return int(val)
@@ -81,10 +85,12 @@ def _safe_float_val(val: Any, default: float = 0.0) -> float:
 
 
 def _get_field(item: Any, key: str, default: Any = None) -> Any:
-    """Safely extract field supporting dict access and domain model attribute access."""
-    if item is None:
+    """Safely extract field supporting dict/Mapping access and domain model attribute access."""
+    if item is None or isinstance(item, (str, bytes, bytearray, int, float, bool, list, set, frozenset)):
         return default
-    if isinstance(item, dict):
+    if isinstance(item, tuple) and not hasattr(item, "_fields"):
+        return default
+    if isinstance(item, Mapping):
         val = item.get(key, default)
     elif hasattr(item, key):
         val = getattr(item, key, default)
@@ -96,6 +102,27 @@ def _get_field(item: Any, key: str, default: Any = None) -> Any:
     else:
         val = default
     return default if val is None else val
+
+
+def _is_empty_item(item: Any) -> bool:
+    """Check emptiness without triggering expensive dataclass __len__/asdict conversions."""
+    if item is None:
+        return True
+    if isinstance(item, (Mapping, list, tuple, set, frozenset, str, bytes, bytearray)):
+        return len(item) == 0
+    return False
+
+
+def _first_non_blank_raw(item: Any, *keys: str) -> Any:
+    """Return the first field value across candidate keys that is neither None nor blank string."""
+    for key in keys:
+        val = _get_field(item, key, None)
+        if val is None:
+            continue
+        if isinstance(val, str) and not val.strip():
+            continue
+        return val
+    return None
 
 
 def _metric_val(metric: Any, key: str, default: Any = 0) -> Any:
@@ -306,13 +333,13 @@ class ReportGenerator:
 
         def _get_passenger_remaining(region: Any) -> int:
             cats = _get_field(region, "categories", None)
-            if isinstance(cats, dict):
+            if isinstance(cats, Mapping):
                 p_cat = cats.get("passenger")
                 if p_cat is not None:
                     return max(0, _safe_int_val(_metric_val(p_cat, "remaining_units", 0)))
             elif isinstance(cats, (list, tuple)):
                 for c in cats:
-                    c_name = str(_get_field(c, "category", "") or _get_field(c, "name", "")).strip().lower()
+                    c_name = _norm_text(_get_field(c, "category", "") or _get_field(c, "name", "")).strip().lower()
                     if c_name == "passenger":
                         return max(0, _safe_int_val(_metric_val(c, "remaining_units", 0)))
             return 0
@@ -324,12 +351,10 @@ class ReportGenerator:
         critical_regions = []
         warning_regions = []
         for r in regions_list:
-            if not r:
+            if _is_empty_item(r):
                 continue
             name = (_first_non_blank(r, "name_ko", "name", "region_id", "id") or "지자체").replace("\n", " ").replace("\r", " ")
-            raw_rate = _get_field(r, 'overall_depletion_rate', None)
-            if raw_rate is None:
-                raw_rate = _get_field(r, 'depletion_rate', 0.0)
+            raw_rate = _first_non_blank_raw(r, "overall_depletion_rate", "depletion_rate")
             rate_val = max(0.0, _safe_float_val(raw_rate, 0.0))
             rem_units = _get_passenger_remaining(r)
             st_raw = _get_field(r, "overall_status", None)
@@ -347,7 +372,7 @@ class ReportGenerator:
                 warning_regions.append(label)
 
         category_totals = _get_field(summary, "category_totals", {}) or {}
-        if not isinstance(category_totals, dict):
+        if not isinstance(category_totals, Mapping):
             category_totals = {}
         p_info = category_totals.get("passenger", {})
         c_info = category_totals.get("commercial", {})
@@ -482,25 +507,21 @@ class ReportGenerator:
         ])
 
         for m in models:
-            if not m:
+            if _is_empty_item(m):
                 continue
             maker = (_first_non_blank(m, "manufacturer", "brand", "maker") or "미지정").replace("|", "/").replace("\n", " ").replace("\r", " ")
             name = (_first_non_blank(m, "name_ko", "name", "model_name") or "미지정 차종").replace("|", "/").replace("\n", " ").replace("\r", " ")
-            raw_bp = _get_field(m, "base_price_krw", None)
-            if raw_bp is None:
-                raw_bp = _get_field(m, "price_krw", None)
-            if raw_bp is None:
-                raw_bp = _get_field(m, "base_price", None)
-            if raw_bp is None:
-                raw_bp = _get_field(m, "price", 0)
-            base_price = max(0, _safe_int_val(raw_bp))
-            nat_sub = max(0, _safe_int_val(_get_field(m, "national_subsidy_krw", _get_field(m, "national_subsidy", 0))))
+            raw_bp = _first_non_blank_raw(m, "base_price_krw", "price_krw", "base_price", "price")
+            base_price = max(0, _safe_int_val(raw_bp, 0))
+            raw_nat = _first_non_blank_raw(m, "national_subsidy_krw", "national_subsidy")
+            nat_sub = max(0, _safe_int_val(raw_nat, 0))
 
             local_sub = 0
             if hasattr(m, "get_regional_subsidy") and callable(getattr(m, "get_regional_subsidy")):
                 local_sub = max(0, _safe_int_val(m.get_regional_subsidy(safe_target), 0))
-            elif isinstance(m, dict):
-                local_sub = PopularModelEntry.from_dict(m).get_regional_subsidy(safe_target)
+            elif isinstance(m, Mapping):
+                model_dict = m if isinstance(m, dict) else dict(m)
+                local_sub = max(0, _safe_int_val(PopularModelEntry.from_dict(model_dict).get_regional_subsidy(safe_target), 0))
 
             total_sub = nat_sub + local_sub
             final_price = max(0, base_price - total_sub)
@@ -540,11 +561,12 @@ class ReportGenerator:
         reports = [r for r in (reports or []) if r is not None]
         total_reports = len(reports)
         sev_pairs = [(r, _safe_sev(r)) for r in reports]
-        critical_count = _get_field(stats, "critical_defect_count")
-        if critical_count is None:
+        raw_crit = _get_field(stats, "critical_defect_count")
+        parsed_crit = _safe_int_val(raw_crit, -1)
+        if parsed_crit < 0:
             critical_count = sum(1 for _r, sev in sev_pairs if sev >= 7.0)
         else:
-            critical_count = max(0, _safe_int_val(critical_count, 0))
+            critical_count = parsed_crit
 
         raw_avg_neg = _get_field(stats, "avg_negativity_score")
         avg_negativity = max(0.0, _safe_float_val(raw_avg_neg, 0.0))
@@ -602,7 +624,11 @@ class ReportGenerator:
         if records is None:
             records = []
         elif not isinstance(records, (list, tuple)):
-            if hasattr(records, "__iter__") and not isinstance(records, (str, bytes, bytearray, dict)):
+            if (
+                hasattr(records, "__iter__")
+                and not isinstance(records, (str, bytes, bytearray, Mapping))
+                and not dataclasses.is_dataclass(records)
+            ):
                 records = list(records)
             else:
                 records = []

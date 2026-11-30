@@ -537,6 +537,12 @@ class ResilientHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
         if self._tunnel_host and not self._allow_private_ips:
             tunnel_host = str(self._tunnel_host).strip()
+            if (
+                not tunnel_host
+                or any(c in tunnel_host for c in ("/", "?", "#", "\\", "@"))
+                or any(c.isspace() for c in tunnel_host)
+            ):
+                raise OSError(f"SSRF blocked: Unsafe tunnel host '{self._tunnel_host}'")
             if ":" in tunnel_host and not tunnel_host.startswith("["):
                 tunnel_host_fmt = f"[{tunnel_host}]"
             else:
@@ -1418,7 +1424,11 @@ class SafeHttpClient:
         logger.info(f"Warming up session on: {base_url}")
         try:
             status, _, _ = self.request(base_url, method="GET", referer=referer)
-            logger.info(f"Session warmed up (status {status}). Cookies in jar: {len(self.cookie_jar)}")
+            try:
+                cookie_count = len(self.cookie_jar) if self.cookie_jar is not None else 0
+            except TypeError:
+                cookie_count = 0
+            logger.info(f"Session warmed up (status {status}). Cookies in jar: {cookie_count}")
             return status == 200
         except Exception as e:
             logger.warning(f"Session warm-up notice on {base_url}: {e}")
@@ -1488,390 +1498,414 @@ class SafeHttpClient:
                     return cached
             return 503, "", b""
 
-        self.last_response_from_cache = False
-        self._sleep_with_jitter()
-
-        def _sanitize_header_value(val: Any) -> str:
-            return _RE_HEADER_CONTROL_CHARS.sub("", str(val))
-
-        active_ua = _sanitize_header_value(
-            self.user_agent
-            or (self.get_random_user_agent() if self.rotate_user_agent else self._session_user_agent)
-        )
-        req_headers = {
-            "User-Agent": active_ua,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Accept-Encoding": "identity",
-            "Connection": "keep-alive",
-            "Sec-Fetch-Dest": "document",
-            "Sec-Fetch-Mode": "navigate",
-            "Sec-Fetch-Site": "same-origin",
-            "Upgrade-Insecure-Requests": "1",
-        }
-        if self.default_headers:
-            for k, v in self.default_headers.items():
-                if v is None or not str(k).strip():
-                    continue
-                clean_k = _sanitize_header_value(k).strip()
-                if not clean_k or not _RE_HTTP_HEADER_NAME.match(clean_k):
-                    continue
-                matching_keys = [ek for ek in req_headers if ek.lower() == clean_k.lower()]
-                for mk in matching_keys:
-                    del req_headers[mk]
-                req_headers[clean_k] = _sanitize_header_value(v)
-        if referer:
-            for mk in [ek for ek in req_headers if ek.lower() == "referer"]:
-                del req_headers[mk]
-            req_headers["Referer"] = _sanitize_header_value(referer)
-        if headers:
-            for k, v in headers.items():
-                if v is None or not str(k).strip():
-                    continue
-                clean_k = _sanitize_header_value(k).strip()
-                if not clean_k or not _RE_HTTP_HEADER_NAME.match(clean_k):
-                    continue
-                # Case-insensitive update to avoid duplicate headers like User-Agent vs user-agent
-                matching_keys = [ek for ek in req_headers if ek.lower() == clean_k.lower()]
-                for mk in matching_keys:
-                    del req_headers[mk]
-                req_headers[clean_k] = _sanitize_header_value(v)
-
-        has_custom_ua = bool(
-            self.user_agent
-            or (
-                self.default_headers
-                and any(v is not None and str(k).strip().lower() == "user-agent" for k, v in self.default_headers.items())
-            )
-            or (
-                headers
-                and any(v is not None and str(k).strip().lower() == "user-agent" for k, v in headers.items())
-            )
-        )
-
-        payload_bytes: Optional[bytes] = None
-        if data is not None:
-            if isinstance(data, dict):
-                payload_bytes = urllib.parse.urlencode(data).encode("utf-8")
-                if not any(k.lower() == "content-type" for k in req_headers):
-                    req_headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
-            elif isinstance(data, bytes):
-                payload_bytes = data
-            elif isinstance(data, str):
-                payload_bytes = data.encode("utf-8")
-
-        # Resolve explicit connect and read timeouts for this specific request
-        eff_connect_timeout, eff_read_timeout = _resolve_timeouts(
-            timeout,
-            connect_timeout,
-            read_timeout,
-            default_connect=self._connect_timeout,
-            default_read=self._read_timeout,
-        )
-
-        req_timeout = eff_read_timeout
-
+        probe_settled = False
         try:
-            eff_retries = (
-                max(1, int(self.max_retries))
-                if self.max_retries is not None and not isinstance(self.max_retries, bool)
-                else 3
+            self.last_response_from_cache = False
+            self._sleep_with_jitter()
+
+            def _sanitize_header_value(val: Any) -> str:
+                return _RE_HEADER_CONTROL_CHARS.sub("", str(val))
+
+            active_ua = _sanitize_header_value(
+                self.user_agent
+                or (self.get_random_user_agent() if self.rotate_user_agent else self._session_user_agent)
             )
-        except (ValueError, TypeError, OverflowError):
-            eff_retries = 3
+            req_headers = {
+                "User-Agent": active_ua,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Accept-Encoding": "identity",
+                "Connection": "keep-alive",
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "same-origin",
+                "Upgrade-Insecure-Requests": "1",
+            }
+            if self.default_headers:
+                for k, v in self.default_headers.items():
+                    if v is None or not str(k).strip():
+                        continue
+                    clean_k = _sanitize_header_value(k).strip()
+                    if not clean_k or not _RE_HTTP_HEADER_NAME.match(clean_k):
+                        continue
+                    matching_keys = [ek for ek in req_headers if ek.lower() == clean_k.lower()]
+                    for mk in matching_keys:
+                        del req_headers[mk]
+                    req_headers[clean_k] = _sanitize_header_value(v)
+            if referer:
+                for mk in [ek for ek in req_headers if ek.lower() == "referer"]:
+                    del req_headers[mk]
+                req_headers["Referer"] = _sanitize_header_value(referer)
+            if headers:
+                for k, v in headers.items():
+                    if v is None or not str(k).strip():
+                        continue
+                    clean_k = _sanitize_header_value(k).strip()
+                    if not clean_k or not _RE_HTTP_HEADER_NAME.match(clean_k):
+                        continue
+                    # Case-insensitive update to avoid duplicate headers like User-Agent vs user-agent
+                    matching_keys = [ek for ek in req_headers if ek.lower() == clean_k.lower()]
+                    for mk in matching_keys:
+                        del req_headers[mk]
+                    req_headers[clean_k] = _sanitize_header_value(v)
 
-        for attempt in range(1, eff_retries + 1):
-            if attempt > 1 and self.rotate_user_agent and not has_custom_ua:
-                current_ua = req_headers.get("User-Agent")
-                req_headers["User-Agent"] = self.get_random_user_agent(exclude=current_ua)
+            has_custom_ua = bool(
+                self.user_agent
+                or (
+                    self.default_headers
+                    and any(v is not None and str(k).strip().lower() == "user-agent" for k, v in self.default_headers.items())
+                )
+                or (
+                    headers
+                    and any(v is not None and str(k).strip().lower() == "user-agent" for k, v in headers.items())
+                )
+            )
+
+            payload_bytes: Optional[bytes] = None
+            if data is not None:
+                if isinstance(data, dict):
+                    payload_bytes = urllib.parse.urlencode(data).encode("utf-8")
+                    if not any(k.lower() == "content-type" for k in req_headers):
+                        req_headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
+                elif isinstance(data, bytes):
+                    payload_bytes = data
+                elif isinstance(data, str):
+                    payload_bytes = data.encode("utf-8")
+
+            # Resolve explicit connect and read timeouts for this specific request
+            eff_connect_timeout, eff_read_timeout = _resolve_timeouts(
+                timeout,
+                connect_timeout,
+                read_timeout,
+                default_connect=self._connect_timeout,
+                default_read=self._read_timeout,
+            )
+
+            req_timeout = eff_read_timeout
+
             try:
-                req = urllib.request.Request(
-                    norm_url,
-                    data=payload_bytes,
-                    headers=req_headers,
-                    method=method_upper,
+                eff_retries = (
+                    max(1, int(self.max_retries))
+                    if self.max_retries is not None and not isinstance(self.max_retries, bool)
+                    else 3
                 )
-                req._connect_timeout = eff_connect_timeout
-                req._read_timeout = eff_read_timeout
-                resp = self.opener.open(req, timeout=req_timeout)
+            except (ValueError, TypeError, OverflowError):
+                eff_retries = 3
+
+            for attempt in range(1, eff_retries + 1):
+                if attempt > 1 and self.rotate_user_agent and not has_custom_ua:
+                    current_ua = req_headers.get("User-Agent")
+                    req_headers["User-Agent"] = self.get_random_user_agent(exclude=current_ua)
                 try:
-                    status_code = resp.getcode()
-
-                    if hasattr(resp, "fp") and resp.fp and hasattr(resp.fp, "raw") and hasattr(resp.fp.raw, "_sock"):
-                        try:
-                            resp.fp.raw._sock.settimeout(eff_read_timeout)
-                        except Exception:
-                            pass
-
-                    # Stream-read up to max_response_size to prevent memory exhaustion
-                    chunks = []
-                    bytes_read = 0
-                    incomplete_salvaged = False
-                    start_stream_time = time.time()
-                    max_stream_duration = max(30.0, eff_read_timeout * 3.0)
-                    while True:
-                        if time.time() - start_stream_time > max_stream_duration:
-                            logger.warning(
-                                f"Response stream from {norm_url} exceeded wall-clock deadline ({max_stream_duration}s). Truncating."
-                            )
-                            incomplete_salvaged = True
-                            break
-                        single_read = False
-                        read_chunk_size = (
-                            min(65536, self.max_response_size - bytes_read)
-                            if self.max_response_size > 0
-                            else 65536
-                        )
-                        try:
-                            chunk = resp.read(read_chunk_size)
-                        except TypeError:
-                            chunk = resp.read()
-                            single_read = True
-                        except http.client.IncompleteRead as ire:
-                            partial = ire.partial or b""
-                            logger.warning(
-                                f"IncompleteRead on {norm_url} (Attempt {attempt}/{eff_retries}): "
-                                f"{len(partial)} partial bytes received before disconnect."
-                            )
-                            if partial:
-                                chunks.append(partial)
-                                bytes_read += len(partial)
-                            if attempt < eff_retries:
-                                raise  # Let outer retry loop attempt a clean request
-                            # On last attempt, break to salvage already-read bytes without caching truncated body
-                            incomplete_salvaged = True
-                            break
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                        bytes_read += len(chunk)
-                        if self.max_response_size > 0 and bytes_read >= self.max_response_size:
-                            logger.warning(
-                                f"Response from {norm_url} exceeded max size ({self.max_response_size} bytes). Truncating."
-                            )
-                            break
-                        if single_read or len(chunk) > 65536:
-                            break
-                    raw_bytes = b"".join(chunks)
-                    if self.max_response_size > 0 and len(raw_bytes) > self.max_response_size:
-                        raw_bytes = raw_bytes[: self.max_response_size]
-
-                    content_type_header = (
-                        resp.headers.get("Content-Type", "")
-                        if hasattr(resp, "headers") and resp.headers
-                        else ""
+                    req = urllib.request.Request(
+                        norm_url,
+                        data=payload_bytes,
+                        headers=req_headers,
+                        method=method_upper,
                     )
-                    content_type = str(content_type_header) if content_type_header is not None else ""
-                    detected_encoding = encoding or self._detect_encoding(content_type, raw_bytes)
-                    decoded_text = robust_decode(raw_bytes, declared_encoding=detected_encoding)
+                    req._connect_timeout = eff_connect_timeout
+                    req._read_timeout = eff_read_timeout
+                    resp = self.opener.open(req, timeout=req_timeout)
+                    try:
+                        status_code = resp.getcode()
 
-                    if status_code is not None and (status_code == 200 or (is_half_open_probe and status_code < 400)):
-                        if not incomplete_salvaged:
-                            self.circuit_breaker.record_success(norm_url)
-                            if is_cacheable_method and status_code == 200 and decoded_text:
-                                self.set_cached_response(norm_url, status_code, decoded_text, raw_bytes)
-                        elif is_half_open_probe:
+                        if hasattr(resp, "fp") and resp.fp and hasattr(resp.fp, "raw") and hasattr(resp.fp.raw, "_sock"):
+                            try:
+                                resp.fp.raw._sock.settimeout(eff_read_timeout)
+                            except Exception:
+                                pass
+
+                        # Stream-read up to max_response_size to prevent memory exhaustion
+                        chunks = []
+                        bytes_read = 0
+                        incomplete_salvaged = False
+                        start_stream_time = time.time()
+                        max_stream_duration = max(30.0, eff_read_timeout * 3.0)
+                        while True:
+                            if time.time() - start_stream_time > max_stream_duration:
+                                logger.warning(
+                                    f"Response stream from {norm_url} exceeded wall-clock deadline ({max_stream_duration}s). Truncating."
+                                )
+                                incomplete_salvaged = True
+                                break
+                            single_read = False
+                            read_chunk_size = (
+                                min(65536, self.max_response_size - bytes_read)
+                                if self.max_response_size > 0
+                                else 65536
+                            )
+                            try:
+                                chunk = resp.read(read_chunk_size)
+                            except TypeError:
+                                chunk = resp.read()
+                                single_read = True
+                            except http.client.IncompleteRead as ire:
+                                partial = ire.partial or b""
+                                logger.warning(
+                                    f"IncompleteRead on {norm_url} (Attempt {attempt}/{eff_retries}): "
+                                    f"{len(partial)} partial bytes received before disconnect."
+                                )
+                                if partial:
+                                    if self.max_response_size > 0:
+                                        remaining = self.max_response_size - bytes_read
+                                        if remaining > 0:
+                                            partial_slice = partial[:remaining]
+                                            chunks.append(partial_slice)
+                                            bytes_read += len(partial_slice)
+                                    else:
+                                        chunks.append(partial)
+                                        bytes_read += len(partial)
+                                if attempt < eff_retries:
+                                    raise  # Let outer retry loop attempt a clean request
+                                # On last attempt, break to salvage already-read bytes without caching truncated body
+                                incomplete_salvaged = True
+                                break
+                            if not chunk:
+                                break
+                            chunks.append(chunk)
+                            bytes_read += len(chunk)
+                            if self.max_response_size > 0 and bytes_read >= self.max_response_size:
+                                logger.warning(
+                                    f"Response from {norm_url} exceeded max size ({self.max_response_size} bytes). Truncating."
+                                )
+                                break
+                            if single_read or len(chunk) > 65536:
+                                break
+                        raw_bytes = b"".join(chunks)
+                        if self.max_response_size > 0 and len(raw_bytes) > self.max_response_size:
+                            raw_bytes = raw_bytes[: self.max_response_size]
+
+                        content_type_header = (
+                            resp.headers.get("Content-Type", "")
+                            if hasattr(resp, "headers") and resp.headers
+                            else ""
+                        )
+                        content_type = str(content_type_header) if content_type_header is not None else ""
+                        detected_encoding = encoding or self._detect_encoding(content_type, raw_bytes)
+                        decoded_text = robust_decode(raw_bytes, declared_encoding=detected_encoding)
+
+                        if status_code is not None and (status_code == 200 or (is_half_open_probe and status_code < 400)):
+                            if not incomplete_salvaged:
+                                self.circuit_breaker.record_success(norm_url)
+                                probe_settled = True
+                                if is_cacheable_method and status_code == 200 and decoded_text:
+                                    self.set_cached_response(norm_url, status_code, decoded_text, raw_bytes)
+                            elif is_half_open_probe:
+                                self.circuit_breaker.record_failure(norm_url, status_code=status_code)
+                                probe_settled = True
+                        elif is_half_open_probe and (status_code is None or status_code >= 400):
                             self.circuit_breaker.record_failure(norm_url, status_code=status_code)
-                    elif is_half_open_probe and (status_code is None or status_code >= 400):
-                        self.circuit_breaker.record_failure(norm_url, status_code=status_code)
+                            probe_settled = True
 
-                    return status_code, decoded_text, raw_bytes
-                finally:
-                    if hasattr(resp, "close"):
+                        return status_code, decoded_text, raw_bytes
+                    finally:
+                        if hasattr(resp, "close"):
+                            try:
+                                resp.close()
+                            except Exception:
+                                pass
+                        if hasattr(resp, "fp") and resp.fp and hasattr(resp.fp, "close"):
+                            try:
+                                resp.fp.close()
+                            except Exception:
+                                pass
+
+                except urllib.error.HTTPError as he:
+                    logger.warning(
+                        f"HTTPError {he.code} ({he.reason}) on {norm_url} (Attempt {attempt}/{eff_retries})"
+                    )
+                    try:
+                        if isinstance(getattr(he, "reason", None), str) and he.reason.startswith("SSRF Blocked:"):
+                            logger.warning(f"SSRF redirect aborted immediately for {norm_url}: {he.reason}")
+                            if is_half_open_probe:
+                                self.circuit_breaker.record_failure(norm_url, status_code=he.code)
+                                probe_settled = True
+                            return 0, "", b""
+                        # Retry on rate limiting or server errors
+                        if (
+                            he.code in [408, 429, 403, 500, 502, 503, 504, 520, 521, 522, 523, 524]
+                            and attempt < eff_retries
+                        ):
+                            if he.code in (403, 429):
+                                self.clear_cookies()
+                            retry_after = self._parse_retry_after(he) if he.code in (429, 503) else None
+                            backoff = self._calc_backoff(attempt, retry_after=retry_after)
+                            if he.code == 429:
+                                with self._rate_lock:
+                                    self._rate_limited_until = max(self._rate_limited_until, time.time() + backoff)
+                            logger.info(f"Backing off for {backoff:.2f}s before retry (status {he.code})...")
+                            time.sleep(backoff)
+                        else:
+                            retry_after = self._parse_retry_after(he) if he.code in (429, 503) else None
+                            if he.code == 429:
+                                backoff = self._calc_backoff(attempt, retry_after=retry_after)
+                                with self._rate_lock:
+                                    self._rate_limited_until = max(self._rate_limited_until, time.time() + backoff)
+                            if he.code in (403, 429, 503) or (
+                                is_half_open_probe
+                                and he.code in (408, 500, 502, 504, 520, 521, 522, 523, 524)
+                            ):
+                                tripped = self.circuit_breaker.record_failure(
+                                    norm_url, status_code=he.code, retry_after=retry_after
+                                )
+                                probe_settled = True
+                                if tripped:
+                                    logger.warning(
+                                        f"Circuit breaker tripped OPEN for {norm_url} on HTTP {he.code}."
+                                    )
+                            elif is_half_open_probe:
+                                self.circuit_breaker.record_success(norm_url)
+                                probe_settled = True
+                            # On 403, 429, or 5xx server error exhaustion, fallback to cached response if available
+                            if is_cacheable_method and he.code in [403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524] and self.cache_fallback:
+                                cached = self.get_cached_response(norm_url)
+                                if cached is not None:
+                                    logger.warning(
+                                        f"Remote endpoint {norm_url} returned HTTP {he.code}. Falling back to cached response."
+                                    )
+                                    self.last_response_from_cache = True
+                                    return cached
+                            # Return error content if not retrying
+                            try:
+                                read_limit = self.max_response_size if self.max_response_size > 0 else 65536
+                                try:
+                                    raw_bytes = he.read(read_limit)
+                                except TypeError:
+                                    raw_bytes = he.read()
+                                    if self.max_response_size > 0 and isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > self.max_response_size:
+                                        raw_bytes = bytes(raw_bytes[:self.max_response_size])
+                                if isinstance(raw_bytes, (bytearray, memoryview)):
+                                    raw_bytes = bytes(raw_bytes)
+                                elif not isinstance(raw_bytes, bytes):
+                                    raw_bytes = b""
+                                decoded_text = robust_decode(raw_bytes, declared_encoding=encoding or "utf-8")
+                                return he.code, decoded_text, raw_bytes
+                            except Exception:
+                                return he.code, "", b""
+                    finally:
+                        # Guarantee HTTPError and underlying fp are closed to eliminate ResourceWarnings
                         try:
-                            resp.close()
+                            if hasattr(he, "fp") and he.fp:
+                                he.fp.close()
+                            he.close()
                         except Exception:
                             pass
-                    if hasattr(resp, "fp") and resp.fp and hasattr(resp.fp, "close"):
-                        try:
-                            resp.fp.close()
-                        except Exception:
-                            pass
+                        del he
 
-            except urllib.error.HTTPError as he:
-                logger.warning(
-                    f"HTTPError {he.code} ({he.reason}) on {norm_url} (Attempt {attempt}/{eff_retries})"
-                )
-                try:
-                    if isinstance(getattr(he, "reason", None), str) and he.reason.startswith("SSRF Blocked:"):
-                        logger.warning(f"SSRF redirect aborted immediately for {norm_url}: {he.reason}")
+                except (
+                    TimeoutError,
+                    socket.timeout,
+                    urllib.error.URLError,
+                    http.client.RemoteDisconnected,
+                    http.client.IncompleteRead,
+                    http.client.HTTPException,
+                    ConnectionError,
+                    BrokenPipeError,
+                    ssl.SSLError,
+                    socket.gaierror,
+                    OSError,
+                    Exception,
+                ) as ex:
+                    reason = getattr(ex, "reason", None)
+                    if "ssrf blocked:" in str(ex).lower() or (reason and "ssrf blocked:" in str(reason).lower()):
+                        logger.warning(f"SSRF defense aborted connection to {norm_url}: {ex}")
                         if is_half_open_probe:
-                            self.circuit_breaker.record_failure(norm_url, status_code=he.code)
+                            self.circuit_breaker.record_failure(norm_url)
+                            probe_settled = True
                         return 0, "", b""
-                    # Retry on rate limiting or server errors
-                    if (
-                        he.code in [408, 429, 403, 500, 502, 503, 504, 520, 521, 522, 523, 524]
-                        and attempt < eff_retries
-                    ):
-                        if he.code in (403, 429):
+                    is_timeout = (
+                        isinstance(ex, (TimeoutError, socket.timeout))
+                        or (isinstance(ex, urllib.error.URLError) and "timed out" in str(ex).lower())
+                        or isinstance(reason, (socket.timeout, TimeoutError))
+                        or ("timed out" in str(reason).lower() if reason else False)
+                    )
+                    is_ssl = (
+                        isinstance(ex, ssl.SSLError)
+                        or isinstance(reason, ssl.SSLError)
+                        or ("ssl" in str(ex).lower() and "error" in str(ex).lower())
+                    )
+                    is_disconnect = (
+                        isinstance(
+                            ex,
+                            (
+                                http.client.RemoteDisconnected,
+                                ConnectionResetError,
+                                ConnectionRefusedError,
+                                ConnectionAbortedError,
+                                BrokenPipeError,
+                            ),
+                        )
+                        or isinstance(
+                            reason,
+                            (
+                                http.client.RemoteDisconnected,
+                                ConnectionResetError,
+                                ConnectionRefusedError,
+                                ConnectionAbortedError,
+                                BrokenPipeError,
+                            ),
+                        )
+                        or "remote end closed connection" in str(ex).lower()
+                    )
+                    is_incomplete_read = (
+                        isinstance(ex, http.client.IncompleteRead)
+                        or isinstance(reason, http.client.IncompleteRead)
+                    )
+
+                    if is_timeout:
+                        logger.warning(
+                            f"Request timeout on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
+                        )
+                    elif is_ssl:
+                        logger.warning(
+                            f"SSL error on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
+                        )
+                    elif is_disconnect:
+                        logger.warning(
+                            f"Remote disconnected on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
+                        )
+                    elif is_incomplete_read:
+                        logger.warning(
+                            f"Incomplete read on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
+                        )
+                    else:
+                        logger.warning(
+                            f"Network error on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
+                        )
+
+                    if attempt < eff_retries:
+                        if is_disconnect:
                             self.clear_cookies()
-                        retry_after = self._parse_retry_after(he) if he.code in (429, 503) else None
-                        backoff = self._calc_backoff(attempt, retry_after=retry_after)
-                        if he.code == 429:
-                            with self._rate_lock:
-                                self._rate_limited_until = max(self._rate_limited_until, time.time() + backoff)
-                        logger.info(f"Backing off for {backoff:.2f}s before retry (status {he.code})...")
+                        backoff = self._calc_backoff(attempt)
+                        logger.info(f"Backing off for {backoff:.2f}s before retry...")
                         time.sleep(backoff)
                     else:
-                        retry_after = self._parse_retry_after(he) if he.code in (429, 503) else None
-                        if he.code == 429:
-                            backoff = self._calc_backoff(attempt, retry_after=retry_after)
-                            with self._rate_lock:
-                                self._rate_limited_until = max(self._rate_limited_until, time.time() + backoff)
-                        if he.code in (403, 429, 503) or (
-                            is_half_open_probe
-                            and he.code in (408, 500, 502, 504, 520, 521, 522, 523, 524)
-                        ):
-                            tripped = self.circuit_breaker.record_failure(
-                                norm_url, status_code=he.code, retry_after=retry_after
-                            )
-                            if tripped:
-                                logger.warning(
-                                    f"Circuit breaker tripped OPEN for {norm_url} on HTTP {he.code}."
-                                )
-                        elif is_half_open_probe:
-                            self.circuit_breaker.record_success(norm_url)
-                        # On 403, 429, or 5xx server error exhaustion, fallback to cached response if available
-                        if is_cacheable_method and he.code in [403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524] and self.cache_fallback:
+                        self.circuit_breaker.record_failure(norm_url)
+                        probe_settled = True
+                        if is_cacheable_method and self.cache_fallback:
                             cached = self.get_cached_response(norm_url)
                             if cached is not None:
                                 logger.warning(
-                                    f"Remote endpoint {norm_url} returned HTTP {he.code}. Falling back to cached response."
+                                    f"Remote endpoint {norm_url} unreachable ({ex}). Falling back to cached response."
                                 )
                                 self.last_response_from_cache = True
                                 return cached
-                        # Return error content if not retrying
-                        try:
-                            read_limit = self.max_response_size if self.max_response_size > 0 else 65536
-                            try:
-                                raw_bytes = he.read(read_limit)
-                            except TypeError:
-                                raw_bytes = he.read()
-                                if self.max_response_size > 0 and isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > self.max_response_size:
-                                    raw_bytes = bytes(raw_bytes[:self.max_response_size])
-                            decoded_text = robust_decode(raw_bytes, declared_encoding=encoding or "utf-8")
-                            return he.code, decoded_text, raw_bytes
-                        except Exception:
-                            return he.code, "", b""
-                finally:
-                    # Guarantee HTTPError and underlying fp are closed to eliminate ResourceWarnings
-                    try:
-                        if hasattr(he, "fp") and he.fp:
-                            he.fp.close()
-                        he.close()
-                    except Exception:
-                        pass
-                    del he
+                        break
 
-            except (
-                TimeoutError,
-                socket.timeout,
-                urllib.error.URLError,
-                http.client.RemoteDisconnected,
-                http.client.IncompleteRead,
-                http.client.HTTPException,
-                ConnectionError,
-                BrokenPipeError,
-                ssl.SSLError,
-                socket.gaierror,
-                OSError,
-                Exception,
-            ) as ex:
-                reason = getattr(ex, "reason", None)
-                if "ssrf blocked:" in str(ex).lower() or (reason and "ssrf blocked:" in str(reason).lower()):
-                    logger.warning(f"SSRF defense aborted connection to {norm_url}: {ex}")
-                    if is_half_open_probe:
-                        self.circuit_breaker.record_failure(norm_url)
-                    return 0, "", b""
-                is_timeout = (
-                    isinstance(ex, (TimeoutError, socket.timeout))
-                    or (isinstance(ex, urllib.error.URLError) and "timed out" in str(ex).lower())
-                    or isinstance(reason, (socket.timeout, TimeoutError))
-                    or ("timed out" in str(reason).lower() if reason else False)
-                )
-                is_ssl = (
-                    isinstance(ex, ssl.SSLError)
-                    or isinstance(reason, ssl.SSLError)
-                    or ("ssl" in str(ex).lower() and "error" in str(ex).lower())
-                )
-                is_disconnect = (
-                    isinstance(
-                        ex,
-                        (
-                            http.client.RemoteDisconnected,
-                            ConnectionResetError,
-                            ConnectionRefusedError,
-                            ConnectionAbortedError,
-                            BrokenPipeError,
-                        ),
+            if is_cacheable_method and self.cache_fallback:
+                cached = self.get_cached_response(norm_url)
+                if cached is not None:
+                    logger.warning(
+                        f"Remote endpoint {norm_url} unreachable. Falling back to cached response."
                     )
-                    or isinstance(
-                        reason,
-                        (
-                            http.client.RemoteDisconnected,
-                            ConnectionResetError,
-                            ConnectionRefusedError,
-                            ConnectionAbortedError,
-                            BrokenPipeError,
-                        ),
-                    )
-                    or "remote end closed connection" in str(ex).lower()
-                )
-                is_incomplete_read = (
-                    isinstance(ex, http.client.IncompleteRead)
-                    or isinstance(reason, http.client.IncompleteRead)
-                )
+                    self.last_response_from_cache = True
+                    return cached
 
-                if is_timeout:
-                    logger.warning(
-                        f"Request timeout on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
-                    )
-                elif is_ssl:
-                    logger.warning(
-                        f"SSL error on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
-                    )
-                elif is_disconnect:
-                    logger.warning(
-                        f"Remote disconnected on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
-                    )
-                elif is_incomplete_read:
-                    logger.warning(
-                        f"Incomplete read on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
-                    )
-                else:
-                    logger.warning(
-                        f"Network error on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}"
-                    )
-
-                if attempt < eff_retries:
-                    if is_disconnect:
-                        self.clear_cookies()
-                    backoff = self._calc_backoff(attempt)
-                    logger.info(f"Backing off for {backoff:.2f}s before retry...")
-                    time.sleep(backoff)
-                else:
-                    self.circuit_breaker.record_failure(norm_url)
-                    if is_cacheable_method and self.cache_fallback:
-                        cached = self.get_cached_response(norm_url)
-                        if cached is not None:
-                            logger.warning(
-                                f"Remote endpoint {norm_url} unreachable ({ex}). Falling back to cached response."
-                            )
-                            self.last_response_from_cache = True
-                            return cached
-                    break
-
-        if is_cacheable_method and self.cache_fallback:
-            cached = self.get_cached_response(norm_url)
-            if cached is not None:
-                logger.warning(
-                    f"Remote endpoint {norm_url} unreachable. Falling back to cached response."
-                )
-                self.last_response_from_cache = True
-                return cached
-
-        logger.error(f"Failed to fetch {norm_url} after {eff_retries} attempts.")
-        return 0, "", b""
+            logger.error(f"Failed to fetch {norm_url} after {eff_retries} attempts.")
+            return 0, "", b""
+        finally:
+            if is_half_open_probe and not probe_settled:
+                self.circuit_breaker.record_failure(norm_url)
 
     def _parse_retry_after(self, he: urllib.error.HTTPError) -> Optional[float]:
         """

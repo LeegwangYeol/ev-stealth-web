@@ -326,18 +326,19 @@ export function isOpenRedirect(raw: string): boolean {
   return isOpenRedirectWithDecoded(raw.trim(), decoded);
 }
 
+const CONTROL_CHARS_STRIP_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u200b-\u200f\ufeff\u2028-\u202f\u2060-\u206f]/g;
+
 /**
  * Checks whether a parameter key (or its percent-decoded representation) matches a prototype pollution pattern.
  */
 export function isPrototypePollutionKey(key: string): boolean {
   if (!key || typeof key !== 'string') return false;
-  const stripControl = /[\x00-\x1f\x7f-\x9f\u00ad\u200b-\u200f\ufeff\u2028-\u202f\u2060-\u206f]/g;
-  const cleanRaw = key.replace(stripControl, '');
+  const cleanRaw = key.replace(CONTROL_CHARS_STRIP_RE, '');
   // Raw check
   if (PROTOTYPE_POLLUTION_REGEX.test(cleanRaw)) return true;
   // Decoded check to uncover percent-encoded keys (%5f%5fproto%5f%5f, %63onstructor, __proto__%00, etc.)
   try {
-    const decoded = safeDecodePercent(key).replace(stripControl, '');
+    const decoded = safeDecodePercent(key).replace(CONTROL_CHARS_STRIP_RE, '');
     if (PROTOTYPE_POLLUTION_REGEX.test(decoded)) return true;
   } catch {
     // Malformed encoding in key
@@ -740,9 +741,15 @@ export function sanitizeText(text?: unknown): string {
 const EXECUTABLE_BLOCK_TAGS = ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'template'] as const;
 const EXECUTABLE_TAG_GROUP = EXECUTABLE_BLOCK_TAGS.join('|');
 const MAX_EXEC_OPEN_PREFIX = 9; // '<template'.length
+const OPEN_EXECUTABLE_RE = new RegExp(`<(${EXECUTABLE_TAG_GROUP})\\b`, 'gi');
+const BOUNDARY_EXECUTABLE_RE = new RegExp(`^<(${EXECUTABLE_TAG_GROUP})\\b`, 'i');
+const CLOSE_EXECUTABLE_RE_MAP: Readonly<Record<string, RegExp>> = Object.fromEntries(
+  EXECUTABLE_BLOCK_TAGS.map((tag) => [tag, new RegExp(`</${tag}(?:[\\s/>])`, 'gi')])
+);
 
 function findMatchingCloseEnd(str: string, tagName: string, searchFrom: number): number {
-  const closeRe = new RegExp(`</${tagName}(?:[\\s/>])`, 'gi');
+  const closeRe = CLOSE_EXECUTABLE_RE_MAP[tagName];
+  if (!closeRe) return -1;
   closeRe.lastIndex = searchFrom;
   const closeMatch = closeRe.exec(str);
   if (!closeMatch) return -1;
@@ -763,15 +770,13 @@ function findMatchingCloseEnd(str: string, tagName: string, searchFrom: number):
 function stripExecutableBlocks(str: string): string {
   if (!str.includes('</')) return str;
 
-  const openRe = new RegExp(`<(${EXECUTABLE_TAG_GROUP})\\b`, 'gi');
-  const boundaryRe = new RegExp(`^<(${EXECUTABLE_TAG_GROUP})\\b`, 'i');
   const missingCloseTags = new Set<string>();
   let result = '';
   let cursor = 0;
 
   while (cursor < str.length) {
-    openRe.lastIndex = cursor;
-    const openMatch = openRe.exec(str);
+    OPEN_EXECUTABLE_RE.lastIndex = cursor;
+    const openMatch = OPEN_EXECUTABLE_RE.exec(str);
     if (!openMatch) break;
 
     const tagName = openMatch[1].toLowerCase();
@@ -800,7 +805,7 @@ function stripExecutableBlocks(str: string): string {
       if (tailFromLt.length >= MAX_EXEC_OPEN_PREFIX) break;
 
       const boundary = tailFromLt + str.slice(cursor, cursor + MAX_EXEC_OPEN_PREFIX);
-      const boundaryMatch = boundaryRe.exec(boundary);
+      const boundaryMatch = BOUNDARY_EXECUTABLE_RE.exec(boundary);
       if (!boundaryMatch) break;
 
       const consumedFromCursor = boundaryMatch[0].length - tailFromLt.length;
