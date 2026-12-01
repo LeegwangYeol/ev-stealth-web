@@ -189,11 +189,17 @@ class TestFrontendCycle16Fixes(unittest.TestCase):
 
     def test_depreciation_export_clawback_subtext_breakdown(self) -> None:
         """Verify export clawback subtext formatting showing national and local subsidies."""
-        self.assertIn("clawbackResult.nationalClawbackKrw > 0", self.depreciation_client_code)
+        self.assertTrue(
+            "clawbackResult.nationalClawbackKrw > 0" in self.depreciation_client_code
+            or "safeFiniteNumber(clawbackResult.nationalClawbackKrw, 0) > 0" in self.depreciation_client_code,
+            "National clawback > 0 guard must be present",
+        )
         self.assertTrue(
             "국비: ${clawbackResult.nationalClawbackKrw.toLocaleString()}원, 지방비: ${clawbackResult.localClawbackKrw.toLocaleString()}원"
             in self.depreciation_client_code
             or "국비: ${clawbackResult.nationalClawbackKrw.toLocaleString('ko-KR')}원, 지방비: ${clawbackResult.localClawbackKrw.toLocaleString('ko-KR')}원"
+            in self.depreciation_client_code
+            or "국비: ${safeFiniteNumber(clawbackResult.nationalClawbackKrw, 0).toLocaleString('ko-KR')}원, 지방비: ${safeFiniteNumber(clawbackResult.localClawbackKrw, 0).toLocaleString('ko-KR')}원"
             in self.depreciation_client_code,
             "Combined national + local clawback breakdown string must be present",
         )
@@ -201,6 +207,8 @@ class TestFrontendCycle16Fixes(unittest.TestCase):
             "지방비: ${clawbackResult.localClawbackKrw.toLocaleString()}원"
             in self.depreciation_client_code
             or "지방비: ${clawbackResult.localClawbackKrw.toLocaleString('ko-KR')}원"
+            in self.depreciation_client_code
+            or "지방비: ${safeFiniteNumber(clawbackResult.localClawbackKrw, 0).toLocaleString('ko-KR')}원"
             in self.depreciation_client_code,
             "Local-only clawback breakdown string must be present",
         )

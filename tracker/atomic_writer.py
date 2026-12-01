@@ -72,17 +72,23 @@ def is_pid_alive(pid: Any) -> bool:
 
 
 def read_lock_metadata(lock_path: Union[str, Path]) -> Tuple[Optional[int], Optional[float]]:
-    """Read PID and timestamp metadata from lock file if present."""
+    """Read PID and timestamp metadata from lock file if present (without following symlinks)."""
     if not lock_path:
         return None, None
+    fd: Optional[int] = None
     try:
         lp = str(lock_path)
-        if not lp.strip() or "\x00" in lp:
+        if not lp.strip() or "\x00" in lp or os.path.islink(lp):
             return None, None
-        if not os.path.isfile(lp) or os.path.getsize(lp) == 0:
+        open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        if hasattr(os, "O_BINARY"):
+            open_flags |= os.O_BINARY
+        fd = os.open(lp, open_flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
             return None, None
-        with open(lp, "r", encoding="utf-8", errors="ignore") as f:
-            content = f.read(1024)
+        raw_bytes = os.read(fd, 1024)
+        content = raw_bytes.decode("utf-8", errors="ignore")
         pid = None
         ts = None
         for line in content.splitlines():
@@ -104,6 +110,12 @@ def read_lock_metadata(lock_path: Union[str, Path]) -> Tuple[Optional[int], Opti
         return pid, ts
     except (OSError, ValueError):
         return None, None
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def durable_fsync(fd: int) -> None:
@@ -155,9 +167,12 @@ class FileLock:
         stale_timeout: float = 300.0,
         fail_on_timeout: bool = False,
     ) -> None:
-        if not lock_path or not str(lock_path).strip():
+        if not lock_path or not str(lock_path).strip() or "\x00" in str(lock_path):
             raise ValueError("lock_path cannot be empty")
-        self.lock_path = str(Path(lock_path).resolve())
+        lp = Path(lock_path)
+        if not lp.name or lp.name in (".", ".."):
+            raise ValueError(f"Invalid lock_path: {lock_path}")
+        self.lock_path = str(lp.parent.resolve() / lp.name)
         timeout_max = getattr(threading, "TIMEOUT_MAX", 9223372036.0)
         self.timeout = self._sanitize_float_param(timeout, 10.0, 0.0, timeout_max)
         self.poll_interval = self._sanitize_float_param(poll_interval, 0.02, 0.001, timeout_max)
@@ -221,6 +236,24 @@ class FileLock:
         )
         return should_break, holder_pid, is_dead_holder, lock_age
 
+    @staticmethod
+    def _open_lock_fd(path: str, flags: int, mode: int = 0o644) -> int:
+        """Open a lock file without following symlinks and verify it is a regular file."""
+        if os.path.islink(path):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink lock path: {path}")
+        fd = os.open(path, flags, mode)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(errno.EINVAL, f"Lock path is not a regular file: {path}")
+            return fd
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+
     def __enter__(self) -> FileLock:
         acquired_thread = self._thread_lock.acquire(timeout=self.timeout)
         if not acquired_thread:
@@ -251,10 +284,10 @@ class FileLock:
                 return self
 
             os.makedirs(os.path.dirname(self.lock_path), exist_ok=True)
-            flags = os.O_CREAT | os.O_RDWR
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
             if hasattr(os, "O_BINARY"):
                 flags |= os.O_BINARY
-            self.fd = os.open(self.lock_path, flags, 0o644)
+            self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
             if fcntl is not None:
                 start_time = time.monotonic()
                 stale_breaks = 0
@@ -265,8 +298,8 @@ class FileLock:
                         inode_invalid = False
                         try:
                             f_stat = os.fstat(self.fd)
-                            p_stat = os.stat(self.lock_path)
-                            inode_invalid = f_stat.st_nlink == 0 or (
+                            p_stat = os.lstat(self.lock_path)
+                            inode_invalid = f_stat.st_nlink == 0 or not stat.S_ISREG(p_stat.st_mode) or (
                                 f_stat.st_ino != 0 and (
                                     f_stat.st_ino != p_stat.st_ino or f_stat.st_dev != p_stat.st_dev
                                 )
@@ -294,7 +327,7 @@ class FileLock:
                                 self._release_thread_lock()
                                 break
                             self._sleep_bounded(start_time)
-                            self.fd = os.open(self.lock_path, flags, 0o644)
+                            self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
                             continue
                         self.acquired = True
                         try:
@@ -325,7 +358,7 @@ class FileLock:
                             coord_fd: Optional[int] = None
                             coord_locked = False
                             try:
-                                coord_fd = os.open(coord_path, flags, 0o644)
+                                coord_fd = self._open_lock_fd(coord_path, flags, 0o644)
                                 fcntl.flock(coord_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                                 coord_locked = True
                             except (BlockingIOError, OSError):
@@ -357,7 +390,7 @@ class FileLock:
                                     self._release_thread_lock()
                                     break
                                 self._sleep_bounded(start_time)
-                                self.fd = os.open(self.lock_path, flags, 0o644)
+                                self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
                                 continue
 
                             broke_and_acquired = False
@@ -367,9 +400,10 @@ class FileLock:
                                 inode_matches = False
                                 if inspected_stat is not None:
                                     try:
-                                        cur_stat = os.stat(self.lock_path)
+                                        cur_stat = os.lstat(self.lock_path)
                                         inode_matches = (
-                                            cur_stat.st_dev == inspected_stat.st_dev
+                                            stat.S_ISREG(cur_stat.st_mode)
+                                            and cur_stat.st_dev == inspected_stat.st_dev
                                             and (inspected_stat.st_ino == 0 or cur_stat.st_ino == inspected_stat.st_ino)
                                         )
                                     except OSError:
@@ -395,13 +429,13 @@ class FileLock:
                                         unlink_ok = True
                                     except OSError:
                                         unlink_ok = False
-                                    self.fd = os.open(self.lock_path, flags, 0o644)
+                                    self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
                                     # Acquire flock and write fresh metadata before releasing coordination lock
                                     try:
                                         fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                                         f_stat = os.fstat(self.fd)
-                                        p_stat = os.stat(self.lock_path)
-                                        new_inode_ok = f_stat.st_nlink > 0 and (
+                                        p_stat = os.lstat(self.lock_path)
+                                        new_inode_ok = f_stat.st_nlink > 0 and stat.S_ISREG(p_stat.st_mode) and (
                                             f_stat.st_ino == 0
                                             or (f_stat.st_ino == p_stat.st_ino and f_stat.st_dev == p_stat.st_dev)
                                         )
@@ -452,7 +486,7 @@ class FileLock:
                                     break
                                 self._sleep_bounded(start_time)
                             stale_breaks += 1
-                            self.fd = os.open(self.lock_path, flags, 0o644)
+                            self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
                             continue
 
                         if (time.monotonic() - start_time) >= self.timeout:
@@ -532,7 +566,7 @@ class FileLock:
                                     break
                                 self._sleep_bounded(start_time)
                             stale_breaks += 1
-                            self.fd = os.open(self.lock_path, flags, 0o644)
+                            self.fd = self._open_lock_fd(self.lock_path, flags, 0o644)
                             continue
                         if (time.monotonic() - start_time) >= self.timeout:
                             if self.fd is not None:
@@ -764,10 +798,13 @@ def cleanup_stale_lock_files(
                     continue
 
                 # Test non-blocking flock to guarantee no active process holds it
+                nofollow_flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
                 if fcntl is not None:
                     test_fd = None
                     try:
-                        test_fd = os.open(str(entry), os.O_RDWR)
+                        test_fd = os.open(str(entry), nofollow_flags)
+                        if not stat.S_ISREG(os.fstat(test_fd).st_mode):
+                            continue
                         try:
                             fcntl.flock(test_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                             entry.unlink(missing_ok=True)
@@ -789,7 +826,9 @@ def cleanup_stale_lock_files(
                 elif msvcrt is not None:
                     test_fd = None
                     try:
-                        test_fd = os.open(str(entry), os.O_RDWR)
+                        test_fd = os.open(str(entry), nofollow_flags)
+                        if not stat.S_ISREG(os.fstat(test_fd).st_mode):
+                            continue
                         try:
                             os.lseek(test_fd, 0, os.SEEK_SET)
                             msvcrt.locking(test_fd, msvcrt.LK_NBLCK, 1)
@@ -1043,6 +1082,8 @@ def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
                 elif isinstance(k, (bytes, bytearray)):
                     sanitized_k = k.decode("utf-8", errors="replace")
                 elif isinstance(k, (complex, tuple, frozenset)):
+                    sanitized_k = str(k)
+                elif not isinstance(k, (str, int, bool)) and k is not None:
                     sanitized_k = str(k)
                 else:
                     sanitized_k = k

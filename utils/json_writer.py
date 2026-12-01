@@ -68,7 +68,7 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 
 _DATE_4DIGIT_RE = re.compile(r"(\d{4})\s*[./\-]\s*(\d{1,2})\s*[./\-]\s*(\d{1,2})")
 _DATE_KO_RE = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?")
-_DATE_2DIGIT_RE = re.compile(r"(?:^|[^\d])(\d{2})\s*[./\-]\s*(\d{1,2})\s*[./\-]\s*(\d{1,2})")
+_DATE_2DIGIT_RE = re.compile(r"(?:^|[^\d])(\d{2})\s*[./\-]\s*(\d{1,2})\s*[./\-]\s*(\d{1,2})(?!\d)")
 
 
 def _validate_ymd(y: int, m: int, d: int) -> Optional[str]:
@@ -326,9 +326,6 @@ def write_daily_reports(
         _json_default,
         atomic_write_json,
         get_lock_path,
-        is_corrupted_or_quarantined_filename,
-        quarantine_corrupted_file,
-        sanitize_nan_inf,
     )
 
     if not output_path or not str(output_path).strip():

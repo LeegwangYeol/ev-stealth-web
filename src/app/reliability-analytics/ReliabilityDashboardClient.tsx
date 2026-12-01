@@ -1178,12 +1178,16 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
           model={model}
           evalMap={modelEvalMaps.get(model.id)}
           heatmapYears={heatmapYears}
-          selectedYear={hoveredCell?.modelName === model.name ? hoveredCell.year : null}
+          selectedYear={
+            hoveredCell?.modelName === model.name && hoveredCell?.brandName === model.brand_name_ko
+              ? hoveredCell.year
+              : null
+          }
           onCellClick={handleCellClick}
           onCellHover={setCellPreview}
         />
       )),
-    [allModels, modelEvalMaps, heatmapYears, hoveredCell?.modelName, hoveredCell?.year, handleCellClick]
+    [allModels, modelEvalMaps, heatmapYears, hoveredCell?.modelName, hoveredCell?.brandName, hoveredCell?.year, handleCellClick]
   );
 
   const renderedModelCards = useMemo(
@@ -1440,7 +1444,11 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   aria-describedby="heatmap-instructions"
                 >
                   <caption className="sr-only">
-                    연식별 전기차 신뢰성 및 결함 심각도(DSI) 매트릭스 - 모델별 2017년부터 2025년까지의 구매 권장(SAFE), 주의(CAUTION), 회피(AVOID) 평가 현황. 셀의 숫자는 0~100점의 DSI 결함 심각도 점수이며 클릭 시 세부 결함 증상과 리콜 링크가 표시됩니다.
+                    연식별 전기차 신뢰성 및 결함 심각도(DSI) 매트릭스 - 모델별{' '}
+                    {heatmapYears.length > 0
+                      ? `${heatmapYears[0]}년부터 ${heatmapYears[heatmapYears.length - 1]}년까지의`
+                      : '전 연식'}{' '}
+                    구매 권장(SAFE), 주의(CAUTION), 회피(AVOID) 평가 현황. 셀의 숫자는 0~100점의 DSI 결함 심각도 점수이며 클릭 시 세부 결함 증상과 리콜 링크가 표시됩니다.
                   </caption>
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
@@ -1773,7 +1781,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                     {hoveredSvgBrand && (
                       <>
                         <div className="space-y-1">
-                          <div className="font-bold text-sm text-blue-300 flex items-center gap-2">
+                          <div className="font-bold text-sm text-blue-300 flex flex-wrap items-center gap-2">
                             <span>{hoveredSvgBrand.name_ko} ({hoveredSvgBrand.name_en})</span>
                             <span className="text-[11px] px-2 py-0.5 rounded bg-slate-700 text-slate-200">{hoveredSvgBrand.country}</span>
                           </div>
@@ -2339,7 +2347,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200 text-xs text-slate-700 flex items-center justify-between">
+                    <div className="pt-2 border-t border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
                       <span>총 실차주 제보: <strong className="text-slate-900">{safeReportsA.toLocaleString('ko-KR')}건</strong></span>
                       <button
                         type="button"
@@ -2428,7 +2436,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200 text-xs text-slate-700 flex items-center justify-between">
+                    <div className="pt-2 border-t border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
                       <span>총 실차주 제보: <strong className="text-slate-900">{safeReportsB.toLocaleString('ko-KR')}건</strong></span>
                       <button
                         type="button"
@@ -3112,7 +3120,7 @@ const ModelCardItem = React.memo(function ModelCardItem({ model }: ModelCardItem
                     <div className="text-[11px] font-medium leading-snug">
                       {sanitizeAndMaskText(yEval.primary_defect) || '특이 결함 없음'}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-700 pt-1 border-t border-slate-200/40">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] text-slate-700 pt-1 border-t border-slate-200/40">
                       <span>발생률: <strong>{safeRate}%</strong></span>
                       <span>예상 수리비: <strong>{yEval.estimated_repair_cost || '-'}</strong></span>
                     </div>

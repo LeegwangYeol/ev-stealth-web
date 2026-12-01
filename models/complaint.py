@@ -906,7 +906,7 @@ class ComplaintRecord:
             self.slang_terms_detected = [
                 cleaned for s in slang_str.split(",") if (cleaned := sanitize_string(s, 256))
             ]
-        elif isinstance(self.slang_terms_detected, Iterable) and not isinstance(self.slang_terms_detected, dict):
+        elif isinstance(self.slang_terms_detected, Iterable) and not isinstance(self.slang_terms_detected, Mapping):
             self.slang_terms_detected = [
                 cleaned
                 for s in self.slang_terms_detected
@@ -1085,7 +1085,7 @@ class ComplaintRecord:
         quarantine: bool = False,
     ) -> ComplaintRecord:
         """Construct ComplaintRecord from dict or ComplaintRecord instance with aliases and fallbacks."""
-        if isinstance(data, cls):
+        if isinstance(data, cls) and not strict and not quarantine:
             return data
 
         if isinstance(data, (str, bytes, bytearray)):
@@ -1109,6 +1109,8 @@ class ComplaintRecord:
                 rec.is_authentic_defect = False
                 rec.filter_reason = f"QUARANTINED: {reason}"
                 return rec
+            if isinstance(data, cls):
+                return data
 
         return cls._from_dict_internal(data)
 

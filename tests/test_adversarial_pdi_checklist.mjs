@@ -312,9 +312,10 @@ assert(pdiSource.includes("e.key === 'ArrowLeft' || e.key === 'ArrowUp'"), 'hand
 assert(pdiSource.includes("e.key === 'Home'"), 'handleTabKeyDown supports Home key navigation');
 assert(pdiSource.includes("e.key === 'End'"), 'handleTabKeyDown supports End key navigation');
 
-// 7.4 Category heading IDs and aria-labelledby binding
-assert(pdiSource.includes('id={`pdi-cat-${category}`}'), 'Category heading IDs use dynamic id={`pdi-cat-${category}`}');
-assert(pdiSource.includes('aria-labelledby={`pdi-cat-${category}`}'), 'Fieldset binds accessible label via aria-labelledby');
+// 7.4 Category heading IDs and aria-labelledby binding (index-based headingId avoids invalid space-containing HTML IDs)
+assert(pdiSource.includes('const headingId = `pdi-cat-${idx}`;'), 'Category heading IDs use space-safe index-based headingId (`pdi-cat-${idx}`)');
+assert(pdiSource.includes('id={headingId}'), 'Category h2 heading binds id={headingId}');
+assert(pdiSource.includes('aria-labelledby={headingId}'), 'Fieldset binds accessible label via aria-labelledby={headingId}');
 
 // 7.5 LocalStorage QuotaExceededError and private browsing resilience exports
 assert(pdiSource.includes('export function isQuotaExceededError'), 'Exports isQuotaExceededError helper');

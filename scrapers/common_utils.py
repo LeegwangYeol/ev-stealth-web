@@ -4,6 +4,7 @@ Provides HTTP request wrappers, user-agent rotation, rate limiting with jitter,
 cookie session warm-up, encoding helpers (EUC-KR/UTF-8), and standard schema definitions.
 """
 
+import bisect
 import email.utils
 import hashlib
 import html
@@ -601,8 +602,19 @@ class ComplaintRecord:
             else:
                 try:
                     parsed_url = urllib.parse.urlsplit(url_clean)
-                    if parsed_url.scheme and parsed_url.scheme.lower() not in ("http", "https"):
-                        errors.append(f"Invalid 'post_url' scheme '{parsed_url.scheme}'")
+                    _ = parsed_url.port
+                    if parsed_url.scheme:
+                        if parsed_url.scheme.lower() not in ("http", "https"):
+                            errors.append(f"Invalid 'post_url' scheme '{parsed_url.scheme}'")
+                        elif not parsed_url.netloc:
+                            errors.append("Invalid 'post_url': missing host")
+                    if (
+                        "\\" in (parsed_url.netloc or "")
+                        or any(c.isspace() for c in (parsed_url.netloc or ""))
+                        or parsed_url.username is not None
+                        or parsed_url.password is not None
+                    ):
+                        errors.append("Invalid 'post_url': malformed authority")
                 except ValueError:
                     errors.append("Invalid 'post_url': malformed URL")
         if not self.post_title or not isinstance(self.post_title, str) or not self.post_title.strip():
@@ -773,6 +785,46 @@ class ResilientHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
+def _ascii_encode_url(url: str) -> str:
+    """Convert an IRI with non-ASCII host/path/query into an ASCII-safe URI for http.client."""
+    if not url or url.isascii():
+        return url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except Exception:
+        return urllib.parse.quote(url, safe="%/:@!$&'()*+,;=~-._[]?#")
+    host = parsed.hostname or ""
+    if host and not host.isascii():
+        try:
+            ascii_host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            ascii_host = host
+    else:
+        ascii_host = host
+    if ":" in ascii_host and not ascii_host.startswith("["):
+        ascii_host = f"[{ascii_host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{ascii_host}:{port}" if port is not None else ascii_host
+    if not parsed.netloc:
+        netloc = ""
+    path = urllib.parse.quote(parsed.path, safe="%/:@!$&'()*+,;=~-._")
+    query = urllib.parse.quote(parsed.query, safe="%/:@!$&'()*+,;=~-._?")
+    fragment = urllib.parse.quote(parsed.fragment, safe="%/:@!$&'()*+,;=~-._?")
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, fragment))
+
+
+def _sanitize_header_latin1(value: str) -> str:
+    """Ensure HTTP header value is latin-1 encodable by percent-encoding non-latin-1 characters."""
+    try:
+        value.encode("latin-1")
+        return value
+    except UnicodeEncodeError:
+        return urllib.parse.quote(value, safe="%/:@!$&'()*+,;=~-._[]?# ")
+
+
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """HTTP redirect handler that validates target URLs against SSRF before following."""
 
@@ -800,7 +852,8 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.HTTPError(
                 target_url or newurl, 403, f"SSRF Blocked: Unsafe redirect target ({reason})", headers, fp
             )
-        new_req = super().redirect_request(req, fp, code, msg, headers, target_url)
+        safe_target_url = _ascii_encode_url(target_url)
+        new_req = super().redirect_request(req, fp, code, msg, headers, safe_target_url)
         if new_req is not None:
             orig_parsed = urllib.parse.urlsplit(req.full_url)
             new_parsed = urllib.parse.urlsplit(new_req.full_url)
@@ -1571,32 +1624,31 @@ class SafeHttpClient:
             req_num = self.request_count
             self.request_count += 1
 
-        # Cooldown trigger (every cooldown_interval requests)
-        try:
-            ci_val = (
-                int(self.cooldown_interval)
-                if self.cooldown_interval is not None and not isinstance(self.cooldown_interval, bool)
-                else 0
-            )
-        except (ValueError, TypeError, OverflowError):
-            ci_val = 0
-        if ci_val > 0 and req_num > 0 and req_num % ci_val == 0:
+            # Cooldown trigger (every cooldown_interval requests)
             try:
-                ct = float(self.cooldown_time) if not isinstance(self.cooldown_time, bool) else 6.0
-            except (ValueError, TypeError):
-                ct = 6.0
-            if math.isfinite(ct) and ct > 0:
-                extra_cooldown = random.uniform(ct * 0.8, ct * 1.3)
-                logger.info(f"Cooldown triggered after {req_num} requests. Sleeping {extra_cooldown:.2f}s...")
-                time.sleep(extra_cooldown)
+                ci_val = (
+                    int(self.cooldown_interval)
+                    if self.cooldown_interval is not None and not isinstance(self.cooldown_interval, bool)
+                    else 0
+                )
+            except (ValueError, TypeError, OverflowError):
+                ci_val = 0
+            if ci_val > 0 and req_num > 0 and req_num % ci_val == 0:
+                try:
+                    ct = float(self.cooldown_time) if not isinstance(self.cooldown_time, bool) else 6.0
+                except (ValueError, TypeError):
+                    ct = 6.0
+                if math.isfinite(ct) and ct > 0:
+                    extra_cooldown = random.uniform(ct * 0.8, ct * 1.3)
+                    logger.info(f"Cooldown triggered after {req_num} requests. Sleeping {extra_cooldown:.2f}s...")
+                    time.sleep(extra_cooldown)
 
-        # Standard jittered delay (1.5s - 3.5s)
-        target_delay = random.uniform(min_d, max_d)
-        if elapsed < target_delay:
-            sleep_duration = target_delay - elapsed
-            time.sleep(sleep_duration)
+            # Standard jittered delay (1.5s - 3.5s)
+            target_delay = random.uniform(min_d, max_d)
+            if elapsed < target_delay:
+                sleep_duration = target_delay - elapsed
+                time.sleep(sleep_duration)
 
-        with self._rate_lock:
             self.last_request_time = time.time()
 
     def warm_up_session(self, base_url: str, referer: Optional[str] = None) -> bool:
@@ -1637,7 +1689,11 @@ class SafeHttpClient:
         cb_resolved = False
         try:
             headers = get_random_headers(referer=referer)
-            req = urllib.request.Request(norm_url, headers=headers)
+            safe_headers = {
+                _sanitize_header_latin1(_sanitize_header_text(k)): _sanitize_header_latin1(_sanitize_header_text(v))
+                for k, v in headers.items()
+            }
+            req = urllib.request.Request(_ascii_encode_url(norm_url), headers=safe_headers)
             req._connect_timeout = self._connect_timeout
             req._read_timeout = self._read_timeout
             resp = self.opener.open(req, timeout=self._read_timeout)
@@ -1872,10 +1928,14 @@ class SafeHttpClient:
                         del req_headers[k]
                     req_headers["User-Agent"] = self.get_random_user_agent(exclude=current_ua)
                 try:
+                    safe_req_headers = {
+                        _sanitize_header_latin1(_sanitize_header_text(k)): _sanitize_header_latin1(_sanitize_header_text(v))
+                        for k, v in req_headers.items()
+                    }
                     req = urllib.request.Request(
-                        norm_url,
+                        _ascii_encode_url(norm_url),
                         data=payload_bytes,
-                        headers=req_headers,
+                        headers=safe_req_headers,
                         method=eff_method,
                     )
                     req._connect_timeout = eff_connect_timeout
@@ -2153,13 +2213,26 @@ class SafeHttpClient:
         # Check HTML meta charset in initial bytes (ignoring HTML comments and scripts/styles)
         head_bytes = bytes(raw_bytes[:16384]) if isinstance(raw_bytes, (bytearray, memoryview)) else raw_bytes[:16384]
         prefix = _strip_comments_and_scripts_linear(head_bytes.decode("ascii", "ignore"))
-        meta_match = re.search(r'<meta\b[^>]*\bcharset\s*=\s*["\']?([\w\-]+)', prefix, re.IGNORECASE)
-        if meta_match:
-            return meta_match.group(1).strip().lower()
-
-        meta_http = re.search(r'<meta\b[^>]*\bhttp-equiv\s*=\s*["\']?content-type["\']?[^>]*\bcontent\s*=\s*["\'][^"\']*charset=([\w\-]+)', prefix, re.IGNORECASE)
-        if meta_http:
-            return meta_http.group(1).strip().lower()
+        pos = 0
+        n = len(prefix)
+        while pos < n:
+            m = _RE_OPEN_META_TAG.search(prefix, pos)
+            if not m:
+                break
+            gt_idx = _find_tag_end(prefix, m.end())
+            if gt_idx == -1:
+                break
+            attrs = prefix[m.end() : gt_idx]
+            pos = gt_idx + 1
+            direct_charset = extract_tag_attr(attrs, "charset").strip().lower()
+            if direct_charset and re.fullmatch(r"[\w\-]+", direct_charset):
+                return direct_charset
+            if extract_tag_attr(attrs, "http-equiv").strip().lower() == "content-type":
+                content_val = extract_tag_attr(attrs, "content")
+                if content_val:
+                    cm = re.search(r"charset\s*=\s*([\w\-]+)", content_val, re.IGNORECASE)
+                    if cm:
+                        return cm.group(1).strip().lower()
 
         return "utf-8"
 
@@ -2348,18 +2421,22 @@ _RE_HORIZONTAL_WS = re.compile(r"[ \t]+")
 _BLOCK_HTML_TAGS = frozenset({"br", "p", "div", "li", "tr", "dt", "dd"})
 
 
+_RE_TAG_ATTR_TOKEN = re.compile(
+    r'([^\s="\'<>`/]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+)))?'
+)
+
+
 def extract_tag_attr(attrs: str, attr_name: str) -> str:
     """Extract the raw value of an HTML attribute from a single tag's attribute string."""
     if not attrs or not attr_name:
         return ""
-    m = re.search(
-        rf'(?<![\w\-]){re.escape(attr_name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+))',
-        attrs,
-        re.IGNORECASE,
-    )
-    if not m:
-        return ""
-    return next((g for g in m.groups() if g is not None), "")
+    target = attr_name.lower()
+    for m in _RE_TAG_ATTR_TOKEN.finditer(attrs):
+        if m.group(1).lower() == target:
+            val = next((g for g in (m.group(2), m.group(3), m.group(4)) if g is not None), None)
+            if val is not None:
+                return val
+    return ""
 
 
 def attrs_has_class(attrs: str, *class_names: str) -> bool:
@@ -2380,6 +2457,7 @@ def _find_tag_end(html_str: str, start: int) -> int:
     sq = html_str.find("'", start, gt_idx)
     if dq == -1 and sq == -1:
         return gt_idx
+    last_gt = gt_idx
     i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
     quote = html_str[i]
     n = len(html_str)
@@ -2387,11 +2465,12 @@ def _find_tag_end(html_str: str, start: int) -> int:
     while i < n:
         close_q = html_str.find(quote, i)
         if close_q == -1:
-            return gt_idx
+            return last_gt
         i = close_q + 1
         next_gt = html_str.find(">", i)
         if next_gt == -1:
-            return gt_idx
+            return last_gt
+        last_gt = next_gt
         ndq = html_str.find('"', i, next_gt)
         nsq = html_str.find("'", i, next_gt)
         if ndq == -1 and nsq == -1:
@@ -2399,7 +2478,7 @@ def _find_tag_end(html_str: str, start: int) -> int:
         i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
         quote = html_str[i]
         i += 1
-    return gt_idx
+    return last_gt
 
 
 def extract_all_balanced_tag_contents(
@@ -2417,6 +2496,7 @@ def extract_all_balanced_tag_contents(
     token_re = re.compile(rf"<(/?){re.escape(tag_name)}(?=[\s>/])", re.IGNORECASE)
     stack: List[Tuple[int, int, str, bool]] = []
     collected: List[Tuple[int, str, str]] = []
+    target_starts: List[int] = []
     target_depth = 0
     pos = 0
     n = len(html_content)
@@ -2444,13 +2524,15 @@ def extract_all_balanced_tag_contents(
             is_target = bool(attr_predicate(attrs)) if (target_depth == 0 or close_unclosed_at_next) else False
             if is_target:
                 target_depth += 1
+                target_starts.append(m.start())
             stack.append((m.start(), pos, attrs, is_target))
 
     if include_unclosed and stack and not (first_only and collected):
         unclosed_targets = [entry for entry in stack if entry[3]]
-        for idx, (t_start, b_start, t_attrs, _) in enumerate(unclosed_targets):
-            if close_unclosed_at_next and idx + 1 < len(unclosed_targets):
-                end_idx = unclosed_targets[idx + 1][0]
+        for t_start, b_start, t_attrs, _ in unclosed_targets:
+            if close_unclosed_at_next:
+                next_idx = bisect.bisect_right(target_starts, t_start)
+                end_idx = target_starts[next_idx] if next_idx < len(target_starts) else n
             else:
                 end_idx = n
             collected.append((b_start, t_attrs, html_content[b_start:end_idx]))
@@ -2707,7 +2789,7 @@ def extract_meta_content(html_content: str, prop_name: str) -> str:
         return ""
     scrubbed = _strip_comments_and_scripts_linear(html_content)
     target = prop_name.strip().lower()
-    content_pat = re.compile(r'\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
+    content_attr_re = re.compile(r"(?<![\w\-])content\s*=", re.IGNORECASE)
     pos = 0
     n = len(scrubbed)
     while pos < n:
@@ -2720,11 +2802,9 @@ def extract_meta_content(html_content: str, prop_name: str) -> str:
         attrs = scrubbed[m.end() : gt_idx]
         pos = gt_idx + 1
         prop_val = extract_tag_attr(attrs, "property") or extract_tag_attr(attrs, "name")
-        if prop_val.strip().lower() == target:
-            cm = content_pat.search(attrs)
-            if cm:
-                val = cm.group(1) if cm.group(1) is not None else (cm.group(2) or "")
-                return clean_html_text(val)
+        if prop_val.strip().lower() == target and content_attr_re.search(attrs):
+            val = extract_tag_attr(attrs, "content")
+            return clean_html_text(val)
     return ""
 
 

@@ -304,18 +304,20 @@ class TestPdiChecklistClientA11y(unittest.TestCase):
     def test_pdi_checklist_category_headings_semantic_h2_with_ids(self):
         """
         Validate that category headings use valid semantic H2 elements with IDs
-        matching `headerId` or `pdi-cat-${category}` (WCAG 1.3.1 Info and Relationships).
+        matching `headerId`, `headingId` (`pdi-cat-${idx}`), or `pdi-cat-${category}` (WCAG 1.3.1 Info and Relationships).
         """
-        h2_match = re.search(r'<h2\b[^>]*id=\{(?:headerId|[`"\']pdi-cat-\$\{category\}[`"\'])\}', self.source)
+        h2_match = re.search(r'<h2\b[^>]*id=\{(?:headerId|headingId|[`"\']pdi-cat-\$\{category\}[`"\'])\}', self.source)
         self.assertIsNotNone(
             h2_match,
-            "PdiChecklistClient.tsx must render category headings with <h2 id={headerId}> or <h2 id={`pdi-cat-${category}`}>.",
+            "PdiChecklistClient.tsx must render category headings with <h2 id={headerId}>, <h2 id={headingId}>, or <h2 id={`pdi-cat-${category}`}>.",
         )
         # Ensure category heading is inside the category fieldset
         fieldset_block = re.search(r'<fieldset\b[^>]*>([\s\S]*?)</fieldset>', self.source)
         self.assertIsNotNone(fieldset_block, "PdiChecklistClient.tsx must enclose items in <fieldset>.")
         self.assertTrue(
-            'id={headerId}' in fieldset_block.group(1) or 'id={`pdi-cat-${category}`}' in fieldset_block.group(1),
+            'id={headerId}' in fieldset_block.group(1)
+            or 'id={headingId}' in fieldset_block.group(1)
+            or 'id={`pdi-cat-${category}`}' in fieldset_block.group(1),
             "Fieldset must contain heading with matching ID.",
         )
 

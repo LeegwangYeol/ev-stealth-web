@@ -120,7 +120,10 @@ test('ClientTimestamp renders hydration-safe fallback SSR HTML without throwing 
   assert.ok(!invalidHtml.includes('dateTime='));
 });
 
-test('JsonLd rejects empty/primitive values, omits empty id, and escapes XSS payloads', async () => {
+test('JsonLd rejects empty/primitive values, omits empty id, avoids client hooks in RSC, and escapes XSS payloads', async () => {
+  const jsonLdSource = fs.readFileSync(path.join(PROJECT_ROOT, 'src/components/JsonLd.tsx'), 'utf-8');
+  assert.ok(!jsonLdSource.includes('useMemo'), 'JsonLd Server Component must not call useMemo');
+
   const sanitizeMod = await import(
     pathToFileURL(path.join(PROJECT_ROOT, 'src/lib/sanitizeUrl.ts')).href
   );

@@ -124,6 +124,8 @@ REPO_ROOT = _find_repo_root()
 def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None) -> Path:
     if custom_web_dir:
         raw_web = str(custom_web_dir).strip()
+        if "\x00" in raw_web:
+            raise ValueError("web_dir path cannot contain null bytes")
         if raw_web and raw_web != ".":
             w_cand = Path(raw_web)
             if (w_cand / "src" / "data").is_dir():
@@ -135,6 +137,8 @@ def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None)
         or os.getenv("EV_WEB_DIR")
         or ""
     ).strip()
+    if "\x00" in env_dir:
+        raise ValueError("web_dir environment variable cannot contain null bytes")
     if env_dir and env_dir != ".":
         env_cand = Path(env_dir)
         if (env_cand / "src" / "data").is_dir():
@@ -166,6 +170,8 @@ def _resolve_public_reports_path(custom_web_dir: Optional[Union[str, Path]] = No
     ]
     if custom_web_dir:
         raw_web = str(custom_web_dir).strip()
+        if "\x00" in raw_web:
+            raise ValueError("web_dir path cannot contain null bytes")
         if raw_web and raw_web != ".":
             w_path = Path(raw_web)
             candidates.insert(0, w_path / "public" / "data" / "daily_reports.json")
@@ -195,6 +201,8 @@ def _atomic_copy_file(src_path: Union[str, Path], dest_path: Union[str, Path]) -
     """Atomically copy a file to dest_path using FileLock + tempfile + os.replace."""
     from tracker.atomic_writer import FileLock, get_lock_path
 
+    if "\x00" in str(src_path) or "\x00" in str(dest_path):
+        raise ValueError("File path cannot contain null bytes")
     dest = Path(dest_path).resolve()
     if dest.is_dir():
         raise IsADirectoryError(f"Target path is an existing directory: {dest}")
@@ -207,7 +215,9 @@ def _atomic_copy_file(src_path: Union[str, Path], dest_path: Union[str, Path]) -
     dest.parent.mkdir(parents=True, exist_ok=True)
     lock_file = get_lock_path(dest)
     temp_name = None
-    with FileLock(lock_file):
+    with FileLock(lock_file) as lock:
+        if not getattr(lock, "acquired", True):
+            raise TimeoutError(f"Failed to acquire lock for {dest}: {lock_file}")
         try:
             src_stat = src_p.stat()
             with tempfile.NamedTemporaryFile("wb", dir=str(dest.parent), delete=False, prefix=".tmp_sync_") as tf:
@@ -449,6 +459,8 @@ class ScraperPipeline:
         self.enable_cache = enable_cache
         self.cache_fallback = cache_fallback
         raw_cache_dir = str(cache_dir).strip() if cache_dir is not None else ""
+        if "\x00" in raw_cache_dir:
+            raise ValueError("cache_dir path cannot contain null bytes")
         self._custom_cache_dir = Path(raw_cache_dir) if raw_cache_dir else None
         self.client = client or SafeHttpClient(
             min_delay=1.0,
@@ -517,7 +529,9 @@ class ScraperPipeline:
         raw_url = getattr(post, "url", None) or getattr(post, "post_url", None)
         if raw_url is not None and str(raw_url).strip():
             return f"url:{str(raw_url).strip()}"
-        raw_pid = getattr(post, "post_id", None) or getattr(post, "id", None)
+        raw_pid = getattr(post, "post_id", None)
+        if raw_pid is None or not str(raw_pid).strip():
+            raw_pid = getattr(post, "id", None)
         if raw_pid is not None and str(raw_pid).strip():
             scope = str(getattr(post, "board_code", None) or getattr(post, "gallery_id", None) or "").strip()
             return f"id:{scope}:{str(raw_pid).strip()}"
@@ -876,6 +890,8 @@ class ScraperPipeline:
         # 3. Determine output file targets
         target_paths: List[str] = []
         raw_out_str = str(output_path).strip() if output_path is not None else ""
+        if "\x00" in raw_out_str:
+            raise ValueError("output_path cannot contain null bytes")
         custom_out = raw_out_str if raw_out_str and raw_out_str != "." else None
 
         if custom_out:
@@ -886,6 +902,8 @@ class ScraperPipeline:
         is_custom_web_dir = False
         if sync_web:
             effective_web_dir: Optional[Union[str, Path]] = web_dir
+            if effective_web_dir is not None and "\x00" in str(effective_web_dir):
+                raise ValueError("web_dir cannot contain null bytes")
             if effective_web_dir is None or str(effective_web_dir).strip() in ("", "."):
                 env_web = (
                     os.getenv("EV_SCRAPER_WEB_DIR")
@@ -1183,9 +1201,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         # Sanitize --web-dir
         if args.web_dir is not None:
             raw_web = str(args.web_dir).strip()
+            if "\x00" in raw_web:
+                parser.error("--web-dir path cannot contain null bytes")
             args.web_dir = Path(raw_web) if raw_web and raw_web != "." else None
 
         # Determine desired output path and sanitize directory inputs
+        for out_flag in (args.output, args.output_path):
+            if isinstance(out_flag, str) and "\x00" in out_flag:
+                parser.error("--output path cannot contain null bytes")
         raw_out = (args.output or args.output_path or "")
         output_dest = raw_out.strip() if isinstance(raw_out, str) and raw_out.strip() and raw_out.strip() != "." else None
         if output_dest:

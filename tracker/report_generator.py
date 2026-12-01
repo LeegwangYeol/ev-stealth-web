@@ -30,8 +30,8 @@ def _safe_int_val(val: Any, default: int = 0) -> int:
     """Safely convert value to int, catching None, bool, NaN, Inf, ValueError, TypeError, OverflowError."""
     if val is None or isinstance(val, bool):
         return default
-    if type(val) is int:
-        return val
+    if isinstance(val, int):
+        return int(val)
     if isinstance(val, Decimal):
         if not val.is_finite():
             return default
@@ -569,7 +569,25 @@ class ReportGenerator:
             critical_count = parsed_crit
 
         raw_avg_neg = _get_field(stats, "avg_negativity_score")
-        avg_negativity = max(0.0, _safe_float_val(raw_avg_neg, 0.0))
+        if raw_avg_neg is None or (isinstance(raw_avg_neg, str) and not raw_avg_neg.strip()):
+            neg_scores: List[float] = []
+            for r in reports:
+                ns = _get_field(r, "negativity_score")
+                if ns is None or isinstance(ns, bool):
+                    continue
+                if isinstance(ns, str):
+                    ns = ns.strip().replace(",", "")
+                    if not ns:
+                        continue
+                try:
+                    f_ns = float(ns)
+                    if math.isfinite(f_ns):
+                        neg_scores.append(max(0.0, f_ns))
+                except (ValueError, TypeError, OverflowError):
+                    continue
+            avg_negativity = (sum(neg_scores) / len(neg_scores)) if neg_scores else 0.0
+        else:
+            avg_negativity = max(0.0, _safe_float_val(raw_avg_neg, 0.0))
 
         # Category aggregation
         category_counts: Dict[str, int] = {}
@@ -643,13 +661,13 @@ class ReportGenerator:
 
         severity_scores: List[float] = []
         for rec in records:
-            brand = _first_non_blank(rec, "vehicle_brand").strip() or "기타/미지정"
+            brand = _first_non_blank(rec, "vehicle_brand").replace("\n", " ").replace("\r", " ").strip() or "기타/미지정"
             brand_counts[brand] = brand_counts.get(brand, 0) + 1
 
-            plat = _first_non_blank(rec, "source", "platform").strip() or "커뮤니티"
+            plat = _first_non_blank(rec, "source", "platform").replace("\n", " ").replace("\r", " ").strip() or "커뮤니티"
             platform_counts[plat] = platform_counts.get(plat, 0) + 1
 
-            cat = _first_non_blank(rec, "defect_category", "category").strip() or "기타"
+            cat = _first_non_blank(rec, "defect_category", "category").replace("\n", " ").replace("\r", " ").strip() or "기타"
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
             dsi = _get_field(rec, "severity_index")

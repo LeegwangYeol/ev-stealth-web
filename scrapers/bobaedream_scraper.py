@@ -496,12 +496,12 @@ class BobaedreamScraper:
         count_search_target = count_container_html or date_container_html
         view_count = 0
         view_match = (
-            re.search(r'조회수?\s*[:]?\s*(?:<[^>]+>\s*)*([0-9,]+)', count_search_target)
+            re.search(r'조회수?\s*(?::\s*)?(?:<[^>]+>\s*)*([0-9,]+)', count_search_target)
             if count_search_target
             else None
         )
         if not view_match:
-            view_match = re.search(r'조회수?\s*[:]?\s*(?:<[^>]+>\s*)*([0-9,]+)', body_html_region)
+            view_match = re.search(r'조회수?\s*(?::\s*)?(?:<[^>]+>\s*)*([0-9,]+)', body_html_region)
         if view_match:
             try:
                 view_count = int(view_match.group(1).replace(",", ""))
@@ -510,12 +510,12 @@ class BobaedreamScraper:
 
         upvote_count = 0
         upvote_match = (
-            re.search(r'추천\s*[:]?\s*(?:<[^>]+>\s*)*([0-9,]+)', count_search_target)
+            re.search(r'추천\s*(?::\s*)?(?:<[^>]+>\s*)*([0-9,]+)', count_search_target)
             if count_search_target
             else None
         )
         if not upvote_match:
-            upvote_match = re.search(r'추천\s*[:]?\s*(?:<[^>]+>\s*)*([0-9,]+)', body_html_region)
+            upvote_match = re.search(r'추천\s*(?::\s*)?(?:<[^>]+>\s*)*([0-9,]+)', body_html_region)
         if upvote_match:
             try:
                 upvote_count = int(upvote_match.group(1).replace(",", ""))

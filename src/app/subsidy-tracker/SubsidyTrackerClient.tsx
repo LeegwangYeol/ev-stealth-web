@@ -330,6 +330,40 @@ const TrackerHeader = React.memo(function TrackerHeader({
   selectedCategory,
   onSelectCriticalRegion,
 }: TrackerHeaderProps) {
+  const criticalRegionButtons = useMemo(() => {
+    const seenCritKeys = new Set<string>();
+    return criticalRegions.map((crit, idx) => {
+      const critCat = crit.categories?.[selectedCategory] || crit.categories?.passenger;
+      const critAnn = toSafeNonNeg(critCat?.announced_units);
+      const critApp = toSafeNonNeg(critCat?.applied_units);
+      const critRate = isValidNonNeg(critCat?.depletion_rate)
+        ? toSafeNonNeg(critCat.depletion_rate)
+        : critAnn > 0
+        ? (critApp / critAnn) * 100
+        : 0;
+      const critRegionId =
+        (typeof crit.region_id === 'string' && crit.region_id.trim()) ||
+        (typeof crit.iso_code === 'string' && crit.iso_code.trim()) ||
+        '';
+      const critName = (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || '해당 지역';
+      const baseCritKey = critRegionId || (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || `crit-${idx}`;
+      const critKey = seenCritKeys.has(baseCritKey) ? `${baseCritKey}-${idx}` : baseCritKey;
+      seenCritKeys.add(critKey);
+      return (
+        <button
+          key={critKey}
+          type="button"
+          onClick={() => onSelectCriticalRegion(typeof crit.name_ko === 'string' ? crit.name_ko : '', critRegionId || critKey)}
+          aria-label={`${critName} 소진율 ${critRate.toFixed(1)}%, 보조금 계산기로 이동`}
+          className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-500/50 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+          title={`${critName} 보조금 계산기로 이동`}
+        >
+          {critName} ({critRate.toFixed(1)}%)
+        </button>
+      );
+    });
+  }, [criticalRegions, selectedCategory, onSelectCriticalRegion]);
+
   return (
     <section aria-labelledby="tracker-heading" className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
       <div aria-hidden="true" className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-bl from-amber-500/10 via-blue-500/5 to-transparent rounded-full blur-3xl pointer-events-none" />
@@ -438,39 +472,7 @@ const TrackerHeader = React.memo(function TrackerHeader({
               <strong className="text-rose-100 font-semibold">마감 임박 특보 (소진율 95% 이상):</strong>
             </div>
             <div className="flex flex-wrap gap-1.5 ml-1">
-              {(() => {
-                const seenCritKeys = new Set<string>();
-                return criticalRegions.map((crit, idx) => {
-                  const critCat = crit.categories?.[selectedCategory] || crit.categories?.passenger;
-                  const critAnn = toSafeNonNeg(critCat?.announced_units);
-                  const critApp = toSafeNonNeg(critCat?.applied_units);
-                  const critRate = isValidNonNeg(critCat?.depletion_rate)
-                    ? toSafeNonNeg(critCat.depletion_rate)
-                    : critAnn > 0
-                    ? (critApp / critAnn) * 100
-                    : 0;
-                  const critRegionId =
-                    (typeof crit.region_id === 'string' && crit.region_id.trim()) ||
-                    (typeof crit.iso_code === 'string' && crit.iso_code.trim()) ||
-                    '';
-                  const critName = (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || '해당 지역';
-                  const baseCritKey = critRegionId || (typeof crit.name_ko === 'string' && crit.name_ko.trim()) || `crit-${idx}`;
-                  const critKey = seenCritKeys.has(baseCritKey) ? `${baseCritKey}-${idx}` : baseCritKey;
-                  seenCritKeys.add(critKey);
-                  return (
-                    <button
-                      key={critKey}
-                      type="button"
-                      onClick={() => onSelectCriticalRegion(typeof crit.name_ko === 'string' ? crit.name_ko : '', critRegionId || critKey)}
-                      aria-label={`${critName} 소진율 ${critRate.toFixed(1)}%, 보조금 계산기로 이동`}
-                      className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-500/50 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
-                      title={`${critName} 보조금 계산기로 이동`}
-                    >
-                      {critName} ({critRate.toFixed(1)}%)
-                    </button>
-                  );
-                });
-              })()}
+              {criticalRegionButtons}
             </div>
           </div>
           <a
@@ -1653,6 +1655,52 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
 
   const topModels = useMemo(() => (Array.isArray(models) ? models.slice(0, 8) : []), [models]);
 
+  const modelOptions = useMemo(() => {
+    const seenModelKeys = new Set<string>();
+    return models.map((model, idx) => {
+      const modelVal =
+        (typeof model.model_id === 'string' && model.model_id.trim()) ||
+        (typeof model.name_ko === 'string' && model.name_ko.trim()) ||
+        '';
+      const baseKey = modelVal || `model-${idx}`;
+      const optKey = seenModelKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
+      seenModelKeys.add(optKey);
+      return (
+        <option key={optKey} value={modelVal}>
+          {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {(toSafeNonNeg(model.base_price_krw) / 10000).toLocaleString('ko-KR')}만 원)
+        </option>
+      );
+    });
+  }, [models]);
+
+  const regionOptions = useMemo(() => {
+    const seenRegionKeys = new Set<string>();
+    return regions.map((reg, idx) => {
+      const pCat = reg.categories?.passenger;
+      const pAnn = toSafeNonNeg(pCat?.announced_units);
+      const pApp = toSafeNonNeg(pCat?.applied_units);
+      const pRate = isValidNonNeg(pCat?.depletion_rate)
+        ? toSafeNonNeg(pCat.depletion_rate)
+        : pAnn > 0
+        ? (pApp / pAnn) * 100
+        : 0;
+      const pStatus = normalizeAlertSeverity(pCat?.status, pRate);
+      const regVal =
+        (typeof reg.region_id === 'string' && reg.region_id.trim()) ||
+        (typeof reg.iso_code === 'string' && reg.iso_code.trim()) ||
+        (typeof reg.name_ko === 'string' && reg.name_ko.trim()) ||
+        '';
+      const baseKey = regVal || `reg-${idx}`;
+      const optKey = seenRegionKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
+      seenRegionKeys.add(optKey);
+      return (
+        <option key={optKey} value={regVal}>
+          {reg.name_ko || regVal || '해당 지역'} ({pRate.toFixed(1)}% 소진, {getStatusLabel(pStatus)})
+        </option>
+      );
+    });
+  }, [regions]);
+
   const parsedCustomMsrp = useMemo(() => {
     const cleaned = (customMsrpInput || '').replace(/[^0-9]/g, '');
     return cleaned ? parseInt(cleaned, 10) : NaN;
@@ -1727,23 +1775,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               {models.length === 0 ? (
                 <option value="">등록된 차량 모델 없음</option>
               ) : (
-                (() => {
-                  const seenModelKeys = new Set<string>();
-                  return models.map((model, idx) => {
-                    const modelVal =
-                      (typeof model.model_id === 'string' && model.model_id.trim()) ||
-                      (typeof model.name_ko === 'string' && model.name_ko.trim()) ||
-                      '';
-                    const baseKey = modelVal || `model-${idx}`;
-                    const optKey = seenModelKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
-                    seenModelKeys.add(optKey);
-                    return (
-                      <option key={optKey} value={modelVal}>
-                        {model.manufacturer ? `${model.manufacturer} - ` : ''}{model.name_ko || model.model_id || '차량 모델'} (출고가 {(toSafeNonNeg(model.base_price_krw) / 10000).toLocaleString('ko-KR')}만 원)
-                      </option>
-                    );
-                  });
-                })()
+                modelOptions
               )}
             </select>
 
@@ -1814,33 +1846,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
               {regions.length === 0 ? (
                 <option value="">등록된 지자체 데이터 없음</option>
               ) : (
-                (() => {
-                  const seenRegionKeys = new Set<string>();
-                  return regions.map((reg, idx) => {
-                    const pCat = reg.categories?.passenger;
-                    const pAnn = toSafeNonNeg(pCat?.announced_units);
-                    const pApp = toSafeNonNeg(pCat?.applied_units);
-                    const pRate = isValidNonNeg(pCat?.depletion_rate)
-                      ? toSafeNonNeg(pCat.depletion_rate)
-                      : pAnn > 0
-                      ? (pApp / pAnn) * 100
-                      : 0;
-                    const pStatus = normalizeAlertSeverity(pCat?.status, pRate);
-                    const regVal =
-                      (typeof reg.region_id === 'string' && reg.region_id.trim()) ||
-                      (typeof reg.iso_code === 'string' && reg.iso_code.trim()) ||
-                      (typeof reg.name_ko === 'string' && reg.name_ko.trim()) ||
-                      '';
-                    const baseKey = regVal || `reg-${idx}`;
-                    const optKey = seenRegionKeys.has(baseKey) ? `${baseKey}-${idx}` : baseKey;
-                    seenRegionKeys.add(optKey);
-                    return (
-                      <option key={optKey} value={regVal}>
-                        {reg.name_ko || regVal || '해당 지역'} ({pRate.toFixed(1)}% 소진, {getStatusLabel(pStatus)})
-                      </option>
-                    );
-                  });
-                })()
+                regionOptions
               )}
             </select>
             <p id="region-residency-note" className="text-xs text-amber-300 flex items-center gap-1.5 pt-0.5">

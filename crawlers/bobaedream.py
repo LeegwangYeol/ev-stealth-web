@@ -80,7 +80,7 @@ _RESTRICTED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
     for pat in (
         r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
         r"alert\s*\(\s*['\"][^'\"]*작성자만\s*조회",
-        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
+        r"alert\s*\(\s*['\"][^'\"]*로그인\s*(?:[이후]\s*)?(?:필요|이용|하십시오|하세요)",
         r"alert\s*\(\s*['\"][^'\"]*권한이\s*없습니다",
         r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
         r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",

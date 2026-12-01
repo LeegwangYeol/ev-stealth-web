@@ -453,11 +453,11 @@ export default function DepreciationCalculatorClient({
 
   const isPriceNaN = parsedCustomPrice !== null && !Number.isFinite(parsedCustomPrice);
   const isPriceNegative =
-    parsedCustomPrice !== null && Number.isFinite(parsedCustomPrice) && Number(customPriceInput) < 0;
+    parsedCustomPrice !== null && Number.isFinite(parsedCustomPrice) && parsedCustomPrice < 0;
   const isPriceExceeded =
     parsedCustomPrice !== null &&
     Number.isFinite(parsedCustomPrice) &&
-    Number(customPriceInput) > 10_000_000_000;
+    parsedCustomPrice > 10_000_000_000;
   const hasPriceError = isPriceNaN || isPriceNegative || isPriceExceeded;
 
   const currentPurchasePrice = useMemo(() => {
@@ -1419,7 +1419,7 @@ export default function DepreciationCalculatorClient({
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 id="depreciation-chart-heading" className="text-xl font-black text-slate-900">
                 {selectedModel.brand_name_ko} {selectedModel.model_name}
               </h2>
@@ -1545,7 +1545,7 @@ export default function DepreciationCalculatorClient({
         {/* Interactive SVG Projection Chart */}
         <div className="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <span className="flex items-center gap-1.5 font-semibold text-blue-400">
                 <span className="w-3 h-3 rounded bg-blue-500 inline-block" aria-hidden="true" />
                 {selectedModel.model_name} (선택 차량)
@@ -2016,7 +2016,7 @@ export default function DepreciationCalculatorClient({
 
             {/* Estimated Battery Replacement Costs (KRW and USD) */}
             <div className="bg-slate-900 text-white rounded-xl p-4 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                   <span aria-hidden="true">🛠️</span> 공식 배터리 팩 교체 비용 견적 ({replacementCostTier.segment_name})
                 </span>
@@ -2072,7 +2072,7 @@ export default function DepreciationCalculatorClient({
       >
         <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 id="clawback-calculator-heading" className="text-lg sm:text-xl font-bold text-slate-900">
                 <span aria-hidden="true">⚖️ </span>2년 의무운행기간 보조금 환수 계산기
               </h2>
@@ -2327,9 +2327,9 @@ export default function DepreciationCalculatorClient({
               </div>
               <div className="text-[11px] text-slate-300 mt-1">
                 회수요율: {(safeFiniteNumber(clawbackResult.effectiveClawbackRate, 0) * 100).toFixed(0)}% (
-                {clawbackResult.nationalClawbackKrw > 0
-                  ? `국비: ${clawbackResult.nationalClawbackKrw.toLocaleString('ko-KR')}원, 지방비: ${clawbackResult.localClawbackKrw.toLocaleString('ko-KR')}원`
-                  : `지방비: ${clawbackResult.localClawbackKrw.toLocaleString('ko-KR')}원`}
+                {safeFiniteNumber(clawbackResult.nationalClawbackKrw, 0) > 0
+                  ? `국비: ${safeFiniteNumber(clawbackResult.nationalClawbackKrw, 0).toLocaleString('ko-KR')}원, 지방비: ${safeFiniteNumber(clawbackResult.localClawbackKrw, 0).toLocaleString('ko-KR')}원`
+                  : `지방비: ${safeFiniteNumber(clawbackResult.localClawbackKrw, 0).toLocaleString('ko-KR')}원`}
                 )
               </div>
             </div>
@@ -2375,9 +2375,10 @@ export default function DepreciationCalculatorClient({
                         heldMonths >= tier.min_months &&
                         heldMonths < tier.max_months_exclusive);
 
-                    const localAmt = Math.round(effectiveLocalSubsidy * tier.clawback_rate);
+                    const safeRate = Math.max(0, Math.min(1, safeFiniteNumber(tier.clawback_rate, 0)));
+                    const localAmt = Math.round(effectiveLocalSubsidy * safeRate);
                     const totalAmt = Math.round(
-                      (effectiveLocalSubsidy + effectiveNationalSubsidy) * tier.clawback_rate
+                      (effectiveLocalSubsidy + effectiveNationalSubsidy) * safeRate
                     );
 
                     return (
@@ -2393,7 +2394,7 @@ export default function DepreciationCalculatorClient({
                           {tier.label_ko} {isCurrentTier && '◀ 현재 해당'}
                         </th>
                         <td className="py-2 px-3 text-center">
-                          {(tier.clawback_rate * 100).toFixed(0)}%
+                          {(safeRate * 100).toFixed(0)}%
                         </td>
                         <td className="py-2 px-3">{localAmt.toLocaleString('ko-KR')}원</td>
                         <td className="py-2 px-3">{totalAmt.toLocaleString('ko-KR')}원</td>

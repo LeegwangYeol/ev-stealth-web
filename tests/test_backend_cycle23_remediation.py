@@ -601,10 +601,14 @@ console.log(JSON.stringify({
         self.assertTrue(client_file.is_file(), f"Missing file: {client_file}")
         content = client_file.read_text(encoding="utf-8")
 
-        # Heading id template literal check
+        # Heading id template literal check (supports category-based or space-safe index-based headingId)
+        has_heading_id = bool(re.search(r'<h2[^>]*id=\{`pdi-cat-\$\{category\}`\}', content)) or (
+            "const headingId = `pdi-cat-${idx}`;" in content
+            and bool(re.search(r'<h2[^>]*id=\{headingId\}', content))
+        )
         self.assertTrue(
-            bool(re.search(r'<h2[^>]*id=\{`pdi-cat-\$\{category\}`\}', content)),
-            "Missing dynamic id={`pdi-cat-${category}`} on category h2 headings",
+            has_heading_id,
+            "Missing dynamic pdi-cat-* id on category h2 headings",
         )
 
         # Print classes

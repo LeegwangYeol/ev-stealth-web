@@ -43,8 +43,8 @@ assert(clientCode.includes('handleChartTabKeyDown'), 'Tablist must implement key
 // Test 3: Heatmap Row Selection Isolation
 console.log('Test 3: Validating Heatmap Selection Logic and Memoization Props...');
 assert(
-  clientCode.includes('selectedYear={hoveredCell?.modelName === model.name ? hoveredCell.year : null}'),
-  'HeatmapRow must receive model-specific selectedYear to avoid highlighting all models on year click'
+  clientCode.includes('hoveredCell?.modelName === model.name && hoveredCell?.brandName === model.brand_name_ko'),
+  'HeatmapRow must receive model- and brand-specific selectedYear to avoid highlighting colliding models on year click'
 );
 assert(clientCode.includes('React.memo(function HeatmapRow'), 'HeatmapRow must be memoized with React.memo');
 

@@ -706,20 +706,46 @@ class RegionRecord:
         target = unicodedata.normalize("NFC", str(raw_target)).strip().lower()
         if not target:
             return None
-        for m in self.municipalities:
+
+        def _extract_fields(m: Any) -> Optional[tuple[str, str, str]]:
             if isinstance(m, dict):
-                m_id = unicodedata.normalize("NFC", str(m.get("muni_id", ""))).strip().lower()
-                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko", ""))).strip().lower()
-                m_en = unicodedata.normalize("NFC", str(m.get("name_en", ""))).strip().lower()
-                if target in (m_id, m_ko, m_en):
-                    return MunicipalityMetrics.from_dict(m)
-            elif hasattr(m, "muni_id"):
-                if target in (
-                    unicodedata.normalize("NFC", str(getattr(m, "muni_id", "") or "")).strip().lower(),
-                    unicodedata.normalize("NFC", str(getattr(m, "name_ko", "") or "")).strip().lower(),
-                    unicodedata.normalize("NFC", str(getattr(m, "name_en", "") or "")).strip().lower(),
-                ):
-                    return m
+                m_id = unicodedata.normalize("NFC", str(m.get("muni_id") or m.get("id") or m.get("code") or "")).strip().lower()
+                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko") or m.get("name") or "")).strip().lower()
+                m_en = unicodedata.normalize("NFC", str(m.get("name_en") or "")).strip().lower()
+                return m_id, m_ko, m_en
+            if hasattr(m, "muni_id"):
+                m_id = unicodedata.normalize("NFC", str(getattr(m, "muni_id", "") or "")).strip().lower()
+                m_ko = unicodedata.normalize("NFC", str(getattr(m, "name_ko", "") or "")).strip().lower()
+                m_en = unicodedata.normalize("NFC", str(getattr(m, "name_en", "") or "")).strip().lower()
+                return m_id, m_ko, m_en
+            return None
+
+        # 1. Exact match on ID, Korean name, or English name
+        for m in self.municipalities:
+            fields = _extract_fields(m)
+            if fields is None:
+                continue
+            if target in fields:
+                return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
+
+        # 2. Parenthetical base name, administrative suffix, or token match (len >= 2)
+        if len(target) >= 2:
+            ko_variants = (target, f"{target}시", f"{target}군", f"{target}구")
+            en_variants = (target, f"{target}-si", f"{target}-gu", f"{target}-gun")
+            for m in self.municipalities:
+                fields = _extract_fields(m)
+                if fields is None:
+                    continue
+                _m_id, m_ko, m_en = fields
+                if m_ko:
+                    base_ko = m_ko.split("(", 1)[0].strip()
+                    if base_ko in ko_variants:
+                        return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
+                    tokens = [tok for tok in re.split(r"[\s()·,/]+", m_ko) if tok]
+                    if target in tokens:
+                        return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
+                if m_en and m_en in en_variants:
+                    return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
         return None
 
     def is_critical(self) -> bool:
@@ -893,23 +919,67 @@ for _ko, _en in _KO_REGION_ALIAS_MAP.items():
 
 _REGION_LOOKUP_ALIAS_MAP: Dict[str, tuple[str, ...]] = {
     "서울": ("kr-11", "서울특별시", "seoul"),
+    "서울시": ("kr-11", "서울특별시", "seoul"),
     "부산": ("kr-26", "부산광역시", "busan"),
+    "부산시": ("kr-26", "부산광역시", "busan"),
     "대구": ("kr-27", "대구광역시", "daegu"),
+    "대구시": ("kr-27", "대구광역시", "daegu"),
     "인천": ("kr-28", "인천광역시", "incheon"),
+    "인천시": ("kr-28", "인천광역시", "incheon"),
     "광주": ("kr-29", "광주광역시", "gwangju"),
+    "광주시": ("kr-29", "광주광역시", "gwangju"),
     "대전": ("kr-30", "대전광역시", "daejeon"),
+    "대전시": ("kr-30", "대전광역시", "daejeon"),
     "울산": ("kr-31", "울산광역시", "ulsan"),
+    "울산시": ("kr-31", "울산광역시", "ulsan"),
     "세종": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
+    "세종시": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
+    "kr-36": ("kr-50", "세종특별자치시", "sejong"),
     "kr-50": ("kr-36", "세종특별자치시", "sejong"),
     "경기": ("kr-41", "경기도", "gyeonggi"),
     "강원": ("kr-42", "강원특별자치도", "gangwon"),
+    "강원도": ("kr-42", "강원특별자치도", "gangwon"),
     "충북": ("kr-43", "충청북도", "chungbuk"),
+    "충청북": ("kr-43", "충청북도", "chungbuk"),
+    "충청북도": ("kr-43", "충청북도", "chungbuk"),
+    "chungcheongbuk": ("kr-43", "충청북도", "chungbuk"),
+    "chungcheongbuk-do": ("kr-43", "충청북도", "chungbuk"),
     "충남": ("kr-44", "충청남도", "chungnam"),
+    "충청남": ("kr-44", "충청남도", "chungnam"),
+    "충청남도": ("kr-44", "충청남도", "chungnam"),
+    "chungcheongnam": ("kr-44", "충청남도", "chungnam"),
+    "chungcheongnam-do": ("kr-44", "충청남도", "chungnam"),
     "전북": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "전라북": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "전라북도": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "jeollabuk": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "jeollabuk-do": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전남": ("kr-46", "전라남도", "jeonnam"),
+    "전라남": ("kr-46", "전라남도", "jeonnam"),
+    "전라남도": ("kr-46", "전라남도", "jeonnam"),
+    "jeollanam": ("kr-46", "전라남도", "jeonnam"),
+    "jeollanam-do": ("kr-46", "전라남도", "jeonnam"),
     "경북": ("kr-47", "경상북도", "gyeongbuk"),
+    "경상북": ("kr-47", "경상북도", "gyeongbuk"),
+    "경상북도": ("kr-47", "경상북도", "gyeongbuk"),
+    "gyeongsangbuk": ("kr-47", "경상북도", "gyeongbuk"),
+    "gyeongsangbuk-do": ("kr-47", "경상북도", "gyeongbuk"),
     "경남": ("kr-48", "경상남도", "gyeongnam"),
+    "경상남": ("kr-48", "경상남도", "gyeongnam"),
+    "경상남도": ("kr-48", "경상남도", "gyeongnam"),
+    "gyeongsangnam": ("kr-48", "경상남도", "gyeongnam"),
+    "gyeongsangnam-do": ("kr-48", "경상남도", "gyeongnam"),
     "제주": ("kr-49", "제주특별자치도", "jeju"),
+    "제주도": ("kr-49", "제주특별자치도", "jeju"),
+}
+
+_EN_FULL_PROVINCE_ALIASES: Dict[str, str] = {
+    "chungcheongbuk": "chungbuk",
+    "chungcheongnam": "chungnam",
+    "jeollabuk": "jeonbuk",
+    "jeollanam": "jeonnam",
+    "gyeongsangbuk": "gyeongbuk",
+    "gyeongsangnam": "gyeongnam",
 }
 
 
@@ -1008,21 +1078,27 @@ class PopularModelEntry:
                         entry = v
                         break
             if entry is None:
+                matched_en_keys: List[str] = []
                 for ko_key, en_key in _KO_REGION_ALIAS_MAP.items():
                     if ko_key in code_str or en_key in code_lower:
-                        iso_cands = _EN_TO_ISO_CODES.get(en_key, ())
-                        ko_cands = _EN_TO_KO_ALIASES.get(en_key, ())
-                        for k, v in self.regional_subsidy_samples.items():
-                            k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
-                            if (
-                                en_key in k_lower
-                                or k_lower in iso_cands
-                                or any(ko_c in k_lower for ko_c in ko_cands)
-                            ):
-                                entry = v
-                                break
-                        if entry is not None:
+                        matched_en_keys.append(en_key)
+                for full_en, short_en in _EN_FULL_PROVINCE_ALIASES.items():
+                    if full_en in code_lower and short_en not in matched_en_keys:
+                        matched_en_keys.append(short_en)
+                for en_key in matched_en_keys:
+                    iso_cands = _EN_TO_ISO_CODES.get(en_key, ())
+                    ko_cands = _EN_TO_KO_ALIASES.get(en_key, ())
+                    for k, v in self.regional_subsidy_samples.items():
+                        k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
+                        if (
+                            en_key in k_lower
+                            or k_lower in iso_cands
+                            or any(ko_c in k_lower for ko_c in ko_cands)
+                        ):
+                            entry = v
                             break
+                    if entry is not None:
+                        break
         if entry is None:
             return 0
         if isinstance(entry, (int, float, str, Decimal)) and not isinstance(entry, bool):
@@ -1442,10 +1518,10 @@ class SubsidyPayload:
         # 1. Exact match on ID, ISO code, code, Korean name, or English name
         for r in self.regions:
             if isinstance(r, dict):
-                r_id = unicodedata.normalize("NFC", str(r.get("region_id") or r.get("code") or "")).strip().lower()
+                r_id = unicodedata.normalize("NFC", str(r.get("region_id") or r.get("code") or r.get("id") or "")).strip().lower()
                 r_iso = unicodedata.normalize("NFC", str(r.get("iso_code") or "")).strip().lower()
                 r_code = unicodedata.normalize("NFC", str(r.get("code") or "")).strip().lower()
-                r_ko = unicodedata.normalize("NFC", str(r.get("name_ko") or "")).strip().lower()
+                r_ko = unicodedata.normalize("NFC", str(r.get("name_ko") or r.get("name") or r.get("region_name") or "")).strip().lower()
                 r_en = unicodedata.normalize("NFC", str(r.get("name_en") or "")).strip().lower()
                 if target in (r_id, r_iso, r_code, r_ko, r_en):
                     return RegionRecord.from_dict(r)
@@ -1463,17 +1539,17 @@ class SubsidyPayload:
         if mapped_keys:
             for cand in mapped_keys:
                 for r in self.regions:
-                    r_id = unicodedata.normalize("NFC", str((r.get("region_id") if isinstance(r, dict) else getattr(r, "region_id", "")) or "")).strip().lower()
+                    r_id = unicodedata.normalize("NFC", str((r.get("region_id") or r.get("id") if isinstance(r, dict) else getattr(r, "region_id", "")) or "")).strip().lower()
                     r_iso = unicodedata.normalize("NFC", str((r.get("iso_code") if isinstance(r, dict) else getattr(r, "iso_code", "")) or "")).strip().lower()
                     r_code = unicodedata.normalize("NFC", str((r.get("code") if isinstance(r, dict) else getattr(r, "code", "")) or "")).strip().lower()
-                    r_ko = unicodedata.normalize("NFC", str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
+                    r_ko = unicodedata.normalize("NFC", str(((r.get("name_ko") or r.get("name") or r.get("region_name")) if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
                     r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
                     if cand in (r_id, r_iso, r_code, r_ko, r_en):
                         return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
 
         # 3. Substring match on Korean name or English name
         for r in self.regions:
-            r_ko = unicodedata.normalize("NFC", str((r.get("name_ko") if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
+            r_ko = unicodedata.normalize("NFC", str(((r.get("name_ko") or r.get("name") or r.get("region_name")) if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
             r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
             if (r_ko and target in r_ko) or (r_en and target in r_en):
                 return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
@@ -1495,7 +1571,7 @@ class SubsidyPayload:
         for m in self.popular_models_matrix:
             if isinstance(m, dict):
                 m_id = unicodedata.normalize("NFC", str(m.get("model_id") or m.get("id") or "")).strip().lower()
-                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko") or m.get("name") or "")).strip().lower()
+                m_ko = unicodedata.normalize("NFC", str(m.get("name_ko") or m.get("name") or m.get("model_name") or "")).strip().lower()
                 if target in (m_id, m_ko):
                     return PopularModelEntry.from_dict(m)
             elif hasattr(m, "model_id"):
@@ -1507,9 +1583,11 @@ class SubsidyPayload:
 
         # 2. Substring / prefix match on model_id or name_ko
         clean_target = target.replace(" ", "").replace("-", "")
+        if not clean_target:
+            return None
         for m in self.popular_models_matrix:
-            m_id = unicodedata.normalize("NFC", str((m.get("model_id") if isinstance(m, dict) else getattr(m, "model_id", "")) or "")).strip().lower()
-            m_ko = unicodedata.normalize("NFC", str((m.get("name_ko") if isinstance(m, dict) else getattr(m, "name_ko", "")) or "")).strip().lower()
+            m_id = unicodedata.normalize("NFC", str((m.get("model_id") or m.get("id") if isinstance(m, dict) else getattr(m, "model_id", "")) or "")).strip().lower()
+            m_ko = unicodedata.normalize("NFC", str(((m.get("name_ko") or m.get("name") or m.get("model_name")) if isinstance(m, dict) else getattr(m, "name_ko", "")) or "")).strip().lower()
             clean_id = m_id.replace(" ", "").replace("-", "")
             clean_ko = m_ko.replace(" ", "").replace("-", "")
             if (clean_id and clean_target in clean_id) or (clean_ko and clean_target in clean_ko):

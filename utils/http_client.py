@@ -1071,6 +1071,8 @@ class SafeHttpClient:
         self.allowed_ports = set(allowed_ports) if allowed_ports is not None else None
         self.request_count = 0
         self.last_request_time = 0.0
+        self._reserved_wall = 0.0
+        self._reserved_mono = 0.0
         self._rate_limited_until = 0.0
         self.last_response_from_cache = False
         self._rate_lock = threading.Lock()
@@ -1382,12 +1384,15 @@ class SafeHttpClient:
         if not self.enable_jitter or max_d <= 0:
             with self._rate_lock:
                 self.last_request_time = time.time()
+                self._reserved_wall = 0.0
+                self._reserved_mono = 0.0
                 self.request_count += 1
             return
 
         sleep_for = 0.0
         with self._rate_lock:
             now = time.time()
+            mono_now = time.monotonic()
             # Proactive rate-limit cooldown: if recently throttled by HTTP 429, respect backoff
             if self._rate_limited_until > 0 and now < self._rate_limited_until:
                 wait_sec = (self._rate_limited_until - now) + random.uniform(0.5, 1.5)
@@ -1401,12 +1406,25 @@ class SafeHttpClient:
                 logger.info(f"Rate protection cooldown after {self.request_count} requests. Sleeping {extra_cooldown:.2f}s...")
                 sleep_for += extra_cooldown
 
-            elapsed = max(0.0, (now + sleep_for) - self.last_request_time)
+            # Honor future slots explicitly reserved by concurrent callers, while clamping
+            # external/backward clock skew so a backward wall-clock jump cannot inflate sleep_for.
+            has_active_reservation = (
+                self._reserved_wall > 0.0
+                and self.last_request_time == self._reserved_wall
+                and mono_now < self._reserved_mono
+            )
+            if has_active_reservation:
+                elapsed = (now + sleep_for) - self.last_request_time
+            else:
+                elapsed = max(0.0, (now + sleep_for) - self.last_request_time)
             target_delay = random.uniform(min_d, max_d)
             if elapsed < target_delay:
                 sleep_for += target_delay - elapsed
 
-            self.last_request_time = now + sleep_for
+            reserved_wall = now + sleep_for
+            self.last_request_time = reserved_wall
+            self._reserved_wall = reserved_wall
+            self._reserved_mono = mono_now + sleep_for
             self.request_count += 1
 
         if sleep_for > 0:
@@ -1684,7 +1702,7 @@ class SafeHttpClient:
                         detected_encoding = encoding or self._detect_encoding(content_type, raw_bytes)
                         decoded_text = robust_decode(raw_bytes, declared_encoding=detected_encoding)
 
-                        if status_code is not None and (status_code == 200 or (is_half_open_probe and status_code < 400)):
+                        if status_code is not None and ((200 <= status_code < 400) or (is_half_open_probe and status_code < 400)):
                             if not incomplete_salvaged:
                                 self.circuit_breaker.record_success(norm_url)
                                 probe_settled = True

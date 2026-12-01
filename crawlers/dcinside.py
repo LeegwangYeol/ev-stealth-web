@@ -124,7 +124,7 @@ _RESTRICTED_PATTERNS: Tuple[Tuple[bool, re.Pattern[str]], ...] = tuple(
     for pat in (
         r"alert\s*\(\s*['\"][^'\"]*비밀글입니다",
         r"alert\s*\(\s*['\"][^'\"]*접근\s*권한",
-        r"alert\s*\(\s*['\"][^'\"]*로그인\s*[이후]?\s*(?:필요|이용|하십시오|하세요)",
+        r"alert\s*\(\s*['\"][^'\"]*로그인\s*(?:[이후]\s*)?(?:필요|이용|하십시오|하세요)",
         r"alert\s*\(\s*['\"][^'\"]*성인\s*인증",
         r"로그인이\s*필요한\s*서비스입니다",
         r"로그인\s*후\s*이용\s*(?:가능|바랍니다|하십시오)",
@@ -738,6 +738,7 @@ class DCInsideCrawler(BaseCrawler):
             # Extra HTML entity unescape if entities remain
             if clean_title and "&" in clean_title and re.search(r"&[a-zA-Z#0-9]+;", clean_title):
                 clean_title = html.unescape(clean_title)
+            clean_title = _strip_lone_surrogates(clean_title)
 
             # Skip empty or notice titles (e.g. starting with [공지])
             if not clean_title or len(clean_title) < 2 or clean_title.startswith("[공지]") or clean_title.startswith("공지:"):
@@ -811,6 +812,7 @@ class DCInsideCrawler(BaseCrawler):
                     clean_title = clean_html_text(raw_title)
                     if clean_title and "&" in clean_title and re.search(r"&[a-zA-Z#0-9]+;", clean_title):
                         clean_title = html.unescape(clean_title)
+                    clean_title = _strip_lone_surrogates(clean_title)
                     if not clean_title or len(clean_title) < 2 or clean_title.startswith("[공지]") or clean_title.startswith("공지:"):
                         continue
                     seen_nos.add(post_no)

@@ -659,7 +659,7 @@ class DCInsideScraper:
             "span",
             lambda attrs: attrs_has_class(attrs, "gall_count"),
         )
-        view_match = re.search(r'조회수?\s*[:]?\s*([0-9,]+)', clean_html_text(count_html)) if count_html else None
+        view_match = re.search(r'조회수?\s*(?::\s*)?([0-9,]+)', clean_html_text(count_html)) if count_html else None
         if view_match:
             try:
                 view_count = int(view_match.group(1).replace(",", ""))
@@ -672,7 +672,7 @@ class DCInsideScraper:
             "span",
             lambda attrs: attrs_has_class(attrs, "gall_reply_num"),
         )
-        upvote_match = re.search(r'추천\s*[:]?\s*([0-9,]+)', clean_html_text(reply_num_html)) if reply_num_html else None
+        upvote_match = re.search(r'추천\s*(?::\s*)?([0-9,]+)', clean_html_text(reply_num_html)) if reply_num_html else None
         if not upvote_match:
             up_num_html = extract_first_balanced_tag(
                 body_html_region,

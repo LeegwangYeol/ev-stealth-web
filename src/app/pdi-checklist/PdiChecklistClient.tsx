@@ -819,15 +819,16 @@ export default function PdiChecklistClient() {
           );
           const contentId = `pdi-category-items-${idx}`;
           const buttonId = `pdi-cat-btn-${idx}`;
+          const headingId = `pdi-cat-${idx}`;
           return (
             <fieldset
               key={category}
-              aria-labelledby={`pdi-cat-${category}`}
+              aria-labelledby={headingId}
               className={`${isCategoryActive ? 'block' : 'hidden print:block'} bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
             >
               <legend className="sr-only">{category} 신차 출고 전 점검(PDI) 항목</legend>
               <h2
-                id={`pdi-cat-${category}`}
+                id={headingId}
                 className="bg-slate-50 print:bg-slate-100 border-b border-gray-200 text-xl font-bold text-slate-800 print:text-black print:text-sm print:border-black print:break-after-avoid"
               >
                 <button

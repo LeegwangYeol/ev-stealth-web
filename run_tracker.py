@@ -387,7 +387,7 @@ def sync_defect_reports(
     if "\x00" in str(root_reports_path) or "\x00" in str(web_reports_path) or "\x00" in str(sync_lock_path):
         logger.warning("Defect reports sync aborted due to invalid path containing null byte.")
         return []
-    if not external_web_only:
+    if not external_web_only and root_reports_path.parent.is_dir():
         cleanup_stale_lock_files(root_reports_path.parent, prefix=(".sync_",), max_age_seconds=safe_stale_timeout)
     if web_reports_path.parent.is_dir() and (external_web_only or web_reports_path.parent != root_reports_path.parent):
         cleanup_stale_lock_files(web_reports_path.parent, prefix=(".sync_",), max_age_seconds=safe_stale_timeout)
@@ -469,7 +469,7 @@ def sync_defect_reports(
             if kp_key not in seen_known:
                 seen_known.add(kp_key)
                 known_paths.append(kp)
-        candidate_paths: List[Path] = [p for p in known_paths if p.exists()]
+        candidate_paths: List[Path] = [p for p in known_paths if p.is_file()]
         try:
             candidate_paths.sort(key=_candidate_score, reverse=True)
         except Exception:
@@ -507,7 +507,10 @@ def sync_defect_reports(
             except (OSError, RuntimeError):
                 resolved_p = str(Path(p).absolute())
             is_explicit_web_target = (web_dir is not None and p == web_reports_path)
-            if resolved_p not in seen_target_abs and (is_explicit_web_target or p.parent.exists() or p.parent.parent.exists()):
+            is_explicit_root_target = (root_dir is not None and p == root_reports_path)
+            if resolved_p not in seen_target_abs and (
+                is_explicit_web_target or is_explicit_root_target or p.parent.exists() or p.parent.parent.exists()
+            ):
                 seen_target_abs.add(resolved_p)
                 target_paths.append(p)
 
@@ -658,12 +661,16 @@ def auto_heal_mirrored_parity(repo_root: Optional[Union[str, Path]] = None) -> L
     from tracker.atomic_writer import FileLock, durable_fsync, get_lock_path
 
     if repo_root is not None:
-        if "\x00" in str(repo_root):
+        raw_repo_str = str(repo_root).strip()
+        if "\x00" in raw_repo_str:
             logger.warning("Auto-heal parity aborted due to invalid repo_root containing null byte.")
             return []
-        root = Path(repo_root)
+        root = Path(raw_repo_str) if raw_repo_str else _find_repo_root()
     else:
         root = _find_repo_root()
+    if not root.is_dir():
+        logger.warning("Auto-heal parity skipped: repo_root %s is not an existing directory.", root)
+        return []
     if not (root / "ev-stealth-web").is_dir() and (root / "src" / "data").is_dir():
         raw_dirs = [
             root / "data",
@@ -1077,7 +1084,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             from tracker.atomic_writer import FileLock, cleanup_stale_lock_files
 
             subsidy_lock_path = args.output.parent / ".subsidy_sync.lock"
-            cleanup_stale_lock_files(args.output.parent, max_age_seconds=3600.0)
+            if args.output.parent.is_dir():
+                cleanup_stale_lock_files(args.output.parent, max_age_seconds=3600.0)
             with FileLock(subsidy_lock_path) as lock:
                 if not getattr(lock, "acquired", True):
                     logger.warning("Failed to acquire subsidy sync lock %s; aborting write.", subsidy_lock_path)

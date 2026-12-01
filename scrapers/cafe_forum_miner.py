@@ -307,7 +307,7 @@ class CafeForumMiner:
         items = []
         seen_keys: Set[str] = set()
         clien_href_re = re.compile(
-            r"^(?:https?://(?:www\.)?clien\.net)?/service/board/cm_car/\d+",
+            r"^(?:(?:https?:)?//(?:www\.)?clien\.net)?/service/board/cm_car/\d+",
             re.IGNORECASE,
         )
         matches = extract_all_balanced_tag_contents(

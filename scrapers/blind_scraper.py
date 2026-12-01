@@ -377,7 +377,7 @@ class BlindScraper:
         status, text, raw = self.client.request(
             norm_url,
             method="GET",
-            referer=BLIND_AUTO_TOPIC_URL,
+            referer=f"{BLIND_KR_URL}/topics/{urllib.parse.quote('자동차', safe='')}",
             encoding="utf-8",
             connect_timeout=self.connect_timeout,
             read_timeout=self.read_timeout,

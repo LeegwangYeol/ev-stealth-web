@@ -86,7 +86,8 @@ runTest('ISO / US NHTSA check digit calculation (modulo 11 algorithm)', () => {
 
 runTest('VIN input UI declares maxLength 17, counter, autocomplete off, and live status', () => {
   assert.ok(recallPortalClientCode.includes('maxLength={17}'), 'VIN input specifies maxLength 17');
-  assert.ok(recallPortalClientCode.includes('{vinInput.replace(/[\\s-]/g, \'\').length}/17'), 'Live character counter present');
+  assert.ok(recallPortalClientCode.includes('const cleanVinLength = cleanVinNormalized.length;'), 'Normalized VIN length computed via cleanVinLength');
+  assert.ok(recallPortalClientCode.includes('{cleanVinLength}/17'), 'Live character counter present');
   assert.ok(recallPortalClientCode.includes('autoComplete="off"'), 'VIN input disables autocomplete');
   assert.ok(recallPortalClientCode.includes('spellCheck={false}'), 'VIN input disables spellCheck');
   assert.ok(recallPortalClientCode.includes('autoCapitalize="characters"'), 'VIN input autoCapitalizes characters');

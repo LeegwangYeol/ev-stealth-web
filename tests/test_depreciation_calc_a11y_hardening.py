@@ -278,8 +278,14 @@ console.log(JSON.stringify({
 
         # 3. Input Sanitization Feedback
         self.assertIn('role="alert"', code, "Inline validation for price bounds must have role='alert'")
-        self.assertIn('Number(customPriceInput) < 0', code, "Negative price check in UI")
-        self.assertIn('Number(customPriceInput) > 10_000_000_000', code, "10B cap check in UI")
+        self.assertTrue(
+            'Number(customPriceInput) < 0' in code or 'parsedCustomPrice < 0' in code,
+            "Negative price check in UI",
+        )
+        self.assertTrue(
+            'Number(customPriceInput) > 10_000_000_000' in code or 'parsedCustomPrice > 10_000_000_000' in code,
+            "10B cap check in UI",
+        )
 
 
 if __name__ == "__main__":

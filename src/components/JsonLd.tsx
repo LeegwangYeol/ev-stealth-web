@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React from 'react';
 import { serializeJsonLd } from '@/lib/sanitizeUrl';
 
 export interface JsonLdProps {
@@ -10,9 +10,9 @@ export interface JsonLdProps {
  * Reusable JSON-LD Structured Data Component.
  * Injects Schema.org structured data safely for search engine crawlers and rich snippets.
  */
-export const JsonLd = memo(function JsonLd({ data, id }: JsonLdProps) {
+export function JsonLd({ data, id }: JsonLdProps) {
   // Sanitize JSON-LD to prevent script breakout XSS (e.g. </script> injection), unicode escaping, and prototype pollution
-  const safeJsonString = useMemo(() => serializeJsonLd(data), [data]);
+  const safeJsonString = serializeJsonLd(data);
 
   if (
     !safeJsonString ||
@@ -32,7 +32,7 @@ export const JsonLd = memo(function JsonLd({ data, id }: JsonLdProps) {
       }}
     />
   );
-});
+}
 
 export { serializeJsonLd };
 export default JsonLd;

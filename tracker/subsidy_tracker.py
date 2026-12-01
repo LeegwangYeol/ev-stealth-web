@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 import unicodedata
@@ -127,7 +128,7 @@ _NAT64_LOCAL_PREFIX = ipaddress.IPv6Network("64:ff9b:1::/48")
 _CGNAT_PREFIX = ipaddress.IPv4Network("100.64.0.0/10")
 _ORCHID_V2_PREFIX = ipaddress.IPv6Network("2001:20::/28")
 _SRV6_SID_PREFIX = ipaddress.IPv6Network("5f00::/16")
-_IPV4_TRANSLATED_PREFIX = ipaddress.IPv6Network("::ffff:0:0/96")
+_IPV4_TRANSLATED_PREFIX = ipaddress.IPv6Network("::ffff:0:0:0/96")
 _IPV4_COMPAT_PREFIX = ipaddress.IPv6Network("::/96")
 
 try:
@@ -186,11 +187,11 @@ def _validate_endpoint_url(url: str, allow_private_ips: bool = False) -> Tuple[b
     """Validate live polling endpoint URL against SSRF, control chars, and invalid schemes/ports."""
     if not url or not isinstance(url, str):
         return False, "Empty or invalid URL"
-    url_str = url.strip()
+    if _RE_URL_CONTROL_CHARS.search(url):
+        return False, "URL contains control characters"
+    url_str = url.strip(" ")
     if not url_str:
         return False, "Empty URL"
-    if _RE_URL_CONTROL_CHARS.search(url_str):
-        return False, "URL contains control characters"
     try:
         parsed = urllib.parse.urlsplit(url_str)
     except Exception as exc:
@@ -980,10 +981,16 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
         if city in name_ko:
             return REGIONAL_GROUP_METROPOLITAN
 
-    name_en = str(_metric_val(region, "name_en", "")).strip().lower()
+    name_en = unicodedata.normalize("NFC", str(_metric_val(region, "name_en", ""))).strip().lower()
     if any(p in name_en for p in PROVINCE_PATTERNS_EN):
         return REGIONAL_GROUP_PROVINCES
     if any(c in name_en for c in METROPOLITAN_PATTERNS_EN):
+        return REGIONAL_GROUP_METROPOLITAN
+
+    iso_lower = iso_upper.lower()
+    if any(p in iso_lower for p in PROVINCE_PATTERNS_EN):
+        return REGIONAL_GROUP_PROVINCES
+    if any(c in iso_lower for c in METROPOLITAN_PATTERNS_EN):
         return REGIONAL_GROUP_METROPOLITAN
 
     tier = str(_metric_val(region, "tier", "")).strip().lower()
@@ -1452,7 +1459,11 @@ class SubsidyTracker:
             safe_backoff = 0.05
         closed_exc_ids: Set[int] = set()
         safe_retries = min(100, max(1, _safe_int_metric(max_retries, 3)))
-        use_custom_opener = getattr(urllib.request.urlopen, "__module__", "") == "urllib.request"
+        _mock_mod = sys.modules.get("unittest.mock")
+        _is_mock_urlopen = _mock_mod is not None and isinstance(
+            urllib.request.urlopen, getattr(_mock_mod, "Base", ())
+        )
+        use_custom_opener = not _is_mock_urlopen
         opener: Optional[urllib.request.OpenerDirector] = None
         if use_custom_opener:
             if (_ResilientHTTPHandler is None or _ResilientHTTPSHandler is None) and not self.allow_private_ips:

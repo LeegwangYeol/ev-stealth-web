@@ -617,7 +617,8 @@ class DefectTracker:
                 else self.load_full_report_data(file_path=target, strict_json=False)
             )
         )
-        reports = data.get("reports", [])
+        raw_reports = data.get("reports") if isinstance(data, Mapping) else None
+        reports = raw_reports if isinstance(raw_reports, list) else []
 
         with self._cache_lock:
             post_exists = False
@@ -1062,14 +1063,14 @@ class DefectTracker:
                         else:
                             norm_comments = []
                         post_obj = RawPost(
-                            platform=str(getattr(post_item, "platform", None) or "unknown"),
-                            post_id=str(getattr(post_item, "post_id", None) or getattr(post_item, "id", None) or ""),
-                            url=str(getattr(post_item, "url", None) or ""),
-                            title=str(getattr(post_item, "title", None) or ""),
-                            content=str(getattr(post_item, "content", None) or ""),
+                            platform=_norm_text(getattr(post_item, "platform", None)) or "unknown",
+                            post_id=_norm_text(getattr(post_item, "post_id", None) or getattr(post_item, "id", None)),
+                            url=_norm_text(getattr(post_item, "url", None)),
+                            title=_norm_text(getattr(post_item, "title", None)),
+                            content=_norm_text(getattr(post_item, "content", None)),
                             comments=norm_comments,
-                            created_at=str(getattr(post_item, "created_at", None) or ""),
-                            author=str(getattr(post_item, "author", None) or ""),
+                            created_at=_norm_text(getattr(post_item, "created_at", None)),
+                            author=_norm_text(getattr(post_item, "author", None)),
                         )
                     record = self.filter_engine.process_post(post_obj)
                 else:
@@ -1174,7 +1175,9 @@ class DefectTracker:
                             dry_run=dry_run,
                         )
                         if isinstance(res, dict):
-                            written_paths.extend(res.get("written_paths", []))
+                            crawler_paths = res.get("written_paths")
+                            if isinstance(crawler_paths, (list, tuple)):
+                                written_paths.extend(crawler_paths)
                     except Exception as exc:
                         logger.warning(
                             "Crawler execution in sync_defect_reports encountered: %s. Falling back to mirror synchronization.",

@@ -336,7 +336,7 @@ function SearchParamsWatcher({
     if (!currentParamString || currentParamString === lastAppliedRef.current) return;
 
     const rawVinParam = searchParams.get('vin');
-    const vinParam = rawVinParam ? sanitizeText(rawVinParam) : null;
+    const vinParam = rawVinParam ? sanitizeText(rawVinParam).slice(0, 100) : null;
     if (vinParam && normalizeVinInput(vinParam) && onSelectVin) {
       lastAppliedRef.current = currentParamString;
       onSelectVin(vinParam);
@@ -467,11 +467,13 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
       scrollTimerRef.current = null;
       const el = document.getElementById('search-result-section');
       if (el) {
-        const prefersReducedMotion =
-          typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+        if (typeof el.scrollIntoView === 'function') {
+          const prefersReducedMotion =
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+        }
         el.focus({ preventScroll: true });
       }
     }, 100);
@@ -747,7 +749,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
   // Filtered Battery Safety Profiles (deferred search with multi-token & special char resilience)
   const filteredBatteryProfiles = useMemo(() => {
-    const rawQ = deferredBatterySearch.trim().normalize('NFC').toLowerCase();
+    const rawQ = sanitizeText(deferredBatterySearch).trim().normalize('NFC').toLowerCase().slice(0, 100);
     const normQ = normalizeSearchText(rawQ);
     const tokens = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
     const normTokens = tokens.map((tok) => normalizeSearchText(tok));
@@ -819,7 +821,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
   // Filtered Recalls (deferred search with multi-token & special char resilience)
   const filteredRecalls = useMemo(() => {
-    const rawQ = deferredRecallSearch.trim().normalize('NFC').toLowerCase();
+    const rawQ = sanitizeText(deferredRecallSearch).trim().normalize('NFC').toLowerCase().slice(0, 100);
     const normQ = normalizeSearchText(rawQ);
     const tokens = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
     const normTokens = tokens.map((tok) => normalizeSearchText(tok));
@@ -912,6 +914,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
   }, []);
 
   const handleModeKeyDown = (e: React.KeyboardEvent, currentMode: 'VIN' | 'MODEL') => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     let nextMode: 'VIN' | 'MODEL' | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -1169,7 +1172,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                         현재 입력된 자리수: {cleanVinLength} / 17
                       </span>
                       <span aria-hidden="true">
-                        {vinInput.replace(/[\s-]/g, '').length}/17
+                        {cleanVinLength}/17
                       </span>
                     </span>
                   </div>
@@ -1725,6 +1728,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 <input
                   id="battery-search-input"
                   type="search"
+                  maxLength={100}
                   value={batterySearch}
                   onChange={(e) => setBatterySearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -1926,6 +1930,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 <input
                   id="recall-catalog-search-input"
                   type="search"
+                  maxLength={100}
                   value={recallSearch}
                   onChange={(e) => setRecallSearch(e.target.value)}
                   onKeyDown={(e) => {

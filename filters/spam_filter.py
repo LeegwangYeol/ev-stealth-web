@@ -18,7 +18,7 @@ Authoritative specifications:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 import unicodedata
@@ -242,7 +242,7 @@ COMMERCIAL_SPAM_KEYWORDS: Tuple[str, ...] = (
 # Affiliate / referral codes and links
 AFFILIATE_REGEXES: List[re.Pattern[str]] = [
     re.compile(r"(?:리퍼럴|레퍼럴|추천인|초대)\s*(?:코드|링크|아이디|프로모션|주소|입력|혜택)\b", re.IGNORECASE),
-    re.compile(r"(?:할인|프로모션|쿠폰)\s*(?:코드|번호)\s*[:：]?\s*[A-Za-z0-9_\-]{4,}", re.IGNORECASE),
+    re.compile(r"(?:할인|프로모션|쿠폰)\s*(?:코드|번호)\s*(?:[:：]\s*)?[A-Za-z0-9_\-]{4,}", re.IGNORECASE),
     re.compile(r"\b(?:ts\.la|coupa\.ng)/[a-zA-Z0-9_\-]+", re.IGNORECASE),
     re.compile(r"\blink\.coupang\.com\b", re.IGNORECASE),
     re.compile(r"\b(?:referral|affiliate)\s*(?:code|link|id)\b", re.IGNORECASE),
@@ -256,7 +256,7 @@ DEALER_PROMO_REGEXES: List[re.Pattern[str]] = [
     re.compile(r"(?:즉시출고|선착순|초특가|한정특가)\s*(?:할인|이벤트|특가|프로모션)", re.IGNORECASE),
     re.compile(r"(?:신차패키지|썬팅|틴팅|블랙박스)\s*(?:특가|최저가|공동구매|공구|시공\s*이벤트|시공\s*문의)", re.IGNORECASE),
     re.compile(r"(?:딜러|영업사원)\s*(?:특별\s*지원|현금\s*지원|페이백|서비스\s*지원|사은품\s*증정)", re.IGNORECASE),
-    re.compile(r"(?:무료\s*시승|견적\s*상담)\s*(?:신청|예약)\s*[:：]?\s*(?:https?://|open\.kakao|bit\.ly)", re.IGNORECASE),
+    re.compile(r"(?:무료\s*시승|견적\s*상담)\s*(?:신청|예약)\s*(?:[:：]\s*)?(?:https?://|open\.kakao|bit\.ly)", re.IGNORECASE),
 ]
 
 # Contact solicitation & direct messaging channels
@@ -265,7 +265,7 @@ CONTACT_SPAM_REGEXES: List[re.Pattern[str]] = [
     re.compile(r"(?:https?://)?pf\.kakao\.com/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
     re.compile(r"(?:https?://)?t\.me/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
     re.compile(r"(?:https?://)?(?:bit\.ly|tinyurl\.com|me2\.do)/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
-    re.compile(r"(?:카톡|텔레|라인|톡)\s*(?:아이디|ID|문의|상담|연락|주세요)\s*[:：]?\s*@?[a-zA-Z0-9_]{3,}", re.IGNORECASE),
+    re.compile(r"(?:카톡|텔레|라인|톡)\s*(?:아이디|ID|문의|상담|연락|주세요)\s*(?:[:：]\s*)?@?[a-zA-Z0-9_]{3,}", re.IGNORECASE),
     re.compile(r"010[-.\s]?\d{4}[-.\s]?\d{4}\s*(?:로\s*)?(?:문의|상담|연락|문자)\s*(?:주세요|바랍니다|환영|신청|대기|부탁|남겨|요망|가능)", re.IGNORECASE),
     re.compile(r"(?:문의|상담|연락처|상담처)\s*[:：]\s*010[-.\s]?\d{4}[-.\s]?\d{4}", re.IGNORECASE),
 ]
@@ -618,7 +618,7 @@ class SpamFilter:
                     has_journalistic_wire = any(
                         p.search(text_str)
                         for p in JOURNALISTIC_WIRE_REGEXES
-                        if not (pattern.pattern == r"에 따르면" and p.pattern == r"에 따르면")
+                        if p.pattern != r"에 따르면"
                     )
                     if pattern.pattern == r"에 따르면":
                         if not has_journalistic_wire and (is_owner_complaint or has_ownership_anchor):
@@ -709,7 +709,7 @@ class SpamFilter:
             if p is None:
                 continue
             try:
-                if isinstance(p, dict):
+                if isinstance(p, Mapping):
                     title = p.get("title", "")
                     content = p.get("content", "")
                     url = p.get("url", "")

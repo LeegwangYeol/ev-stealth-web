@@ -349,14 +349,15 @@ class TestAtomicWriterDurabilityAndResilience(unittest.TestCase):
         def mock_fstat(fd: int) -> Any:
             nonlocal call_count
             call_count += 1
-            if call_count == 1:
-                return mock.MagicMock(st_nlink=0, st_ino=1234, st_dev=56)
+            # Call 1 is _open_lock_fd's regular-file check; Call 2 is FileLock's post-flock inode check
+            if call_count == 2:
+                return mock.MagicMock(st_mode=stat.S_IFREG | 0o644, st_nlink=0, st_ino=1234, st_dev=56)
             return real_fstat(fd)
 
         with mock.patch("os.fstat", side_effect=mock_fstat):
             with lock:
                 self.assertTrue(lock.acquired)
-        self.assertGreater(call_count, 1)
+        self.assertGreater(call_count, 2)
 
     def test_20_file_lock_stale_lock_threshold_guard(self) -> None:
         """FileLock does NOT break a lock if dead_holder age is within stale_timeout."""

@@ -878,11 +878,26 @@ class DefectClassifier:
 
         after_end = min(len(tokens), after_start + 3)
         for offset, t in enumerate(tokens[after_start:after_end]):
+            tok_pos = after_start + offset
+            prev_tok = tokens[tok_pos - 1] if tok_pos > 0 else ""
+            if (
+                (
+                    t.startswith("없")
+                    and t != "없이"
+                    and not t.startswith(("없어지", "없어져", "없어졌", "없어진"))
+                    and prev_tok not in _SPACED_EOPDA_SUBJECTS
+                )
+                or t.startswith(_UNSPACED_AN_NA_PERCEPTION)
+                or t.startswith(("안들려", "안들림", "안들리", "안들렸", "안들음", "안보", "안느껴"))
+                or t in ("아니", "아님", "아니다", "아닙니다", "아니고", "아니며")
+            ):
+                break
             if not any(t.startswith(aff) for aff in affirmative_occurrences):
+                continue
+            if prev_tok in ("안", "못"):
                 continue
             if "지않" in t or "지못" in t or "지안" in t:
                 continue
-            tok_pos = after_start + offset
             next_tok = tokens[tok_pos + 1] if tok_pos + 1 < len(tokens) else ""
             if t.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
                 continue
