@@ -111,6 +111,39 @@ function getChartBarY(val: number, maxVal: number): number {
 }
 
 /**
+ * Formats Y-axis grid/baseline tick labels so sub-50,000 KRW prices render in 원
+ * and 0 KRW falls back to percentage scale without duplicate '0만' labels.
+ */
+export function formatChartYAxisTick(
+  pct: number,
+  currentPurchasePrice: number,
+  chartViewMode: 'price' | 'percentage'
+): string {
+  const safePct = Number.isFinite(pct) ? pct : 0;
+  if (
+    chartViewMode !== 'price' ||
+    !Number.isFinite(currentPurchasePrice) ||
+    currentPurchasePrice <= 0
+  ) {
+    return `${safePct}%`;
+  }
+  if (currentPurchasePrice < 50_000) {
+    if (safePct === 0) {
+      return '0원';
+    }
+    const wonVal = (currentPurchasePrice * safePct) / 100;
+    if (currentPurchasePrice < 5) {
+      return `${Number(wonVal.toFixed(1)).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}원`;
+    }
+    return `${Math.round(wonVal).toLocaleString('ko-KR')}원`;
+  }
+  const priceVal = Math.round((currentPurchasePrice * safePct) / 100 / 10000);
+  return priceVal >= 100000
+    ? `${Math.round(priceVal / 10000).toLocaleString('ko-KR')}억`
+    : `${priceVal.toLocaleString('ko-KR')}만`;
+}
+
+/**
  * Formats a KRW amount in signed 만 원 units without "-0" or "+-0" artifacts.
  */
 function formatSignedManWon(krw: number): string {
@@ -1589,8 +1622,7 @@ export default function DepreciationCalculatorClient({
               {[0, 1, 2, 3, 4].map((i) => {
                 const y = 30 + i * 40;
                 const pct = 100 - i * 20;
-                const priceVal = Math.round((currentPurchasePrice * pct) / 100 / 10000);
-                const priceLabel = priceVal >= 100000 ? `${Math.round(priceVal / 10000).toLocaleString('ko-KR')}억` : `${priceVal.toLocaleString('ko-KR')}만`;
+                const tickLabel = formatChartYAxisTick(pct, currentPurchasePrice, chartViewMode);
                 return (
                   <g key={i}>
                     <line
@@ -1609,7 +1641,7 @@ export default function DepreciationCalculatorClient({
                       fill="#cbd5e1"
                       fontSize="11"
                     >
-                      {chartViewMode === 'price' ? priceLabel : `${pct}%`}
+                      {tickLabel}
                     </text>
                   </g>
                 );
@@ -1729,7 +1761,7 @@ export default function DepreciationCalculatorClient({
               {/* Bottom Baseline */}
               <line x1="60" y1="230" x2="680" y2="230" stroke="#64748b" strokeWidth="2" />
               <text x="50" y="234" textAnchor="end" fill="#cbd5e1" fontSize="11">
-                {chartViewMode === 'price' ? '0만' : '0%'}
+                {formatChartYAxisTick(0, currentPurchasePrice, chartViewMode)}
               </text>
             </svg>
 

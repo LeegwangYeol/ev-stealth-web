@@ -310,10 +310,13 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                         errors.append(f"Alert tier '{tier}' missing key '{k}'")
                 min_p = cfg.get("min_percent")
                 max_p = cfg.get("max_percent")
-                if min_p is not None and not _is_finite_number(min_p):
+                sev = cfg.get("severity")
+                if "min_percent" in cfg and not _is_finite_number(min_p):
                     errors.append(f"Alert tier '{tier}' min_percent must be a finite number, got {min_p}")
-                if max_p is not None and not _is_finite_number(max_p):
+                if "max_percent" in cfg and not _is_finite_number(max_p):
                     errors.append(f"Alert tier '{tier}' max_percent must be a finite number, got {max_p}")
+                if "severity" in cfg and (not isinstance(sev, str) or not sev.strip()):
+                    errors.append(f"Alert tier '{tier}' severity must be a non-empty string, got {sev!r}")
                 if _is_finite_number(min_p) and _is_finite_number(max_p):
                     if min_p < 0.0 or max_p < min_p:
                         errors.append(f"Alert tier '{tier}' invalid percentage bounds: {min_p} > {max_p}")
@@ -332,11 +335,11 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
         tot_rem = summary.get("total_remaining_units")
         dep_rate = summary.get("nationwide_depletion_rate")
 
-        if tot_ann is not None and (not _is_finite_number(tot_ann) or tot_ann < 0):
+        if "total_announced_units" in summary and (not _is_finite_number(tot_ann) or tot_ann < 0):
             errors.append(f"Nationwide total_announced_units must be non-negative, got {tot_ann}")
-        if tot_app is not None and (not _is_finite_number(tot_app) or tot_app < 0):
+        if "total_applied_units" in summary and (not _is_finite_number(tot_app) or tot_app < 0):
             errors.append(f"Nationwide total_applied_units must be non-negative, got {tot_app}")
-        if tot_rem is not None and (not _is_finite_number(tot_rem) or tot_rem < 0):
+        if "total_remaining_units" in summary and (not _is_finite_number(tot_rem) or tot_rem < 0):
             errors.append(f"Nationwide total_remaining_units must be non-negative, got {tot_rem}")
 
         if _is_finite_number(tot_ann) and _is_finite_number(tot_app) and _is_finite_number(tot_rem):
@@ -346,7 +349,7 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                     f"Nationwide quota mismatch: total_remaining_units ({tot_rem}) != max(0, ann - app) ({expected_rem})"
                 )
 
-        if dep_rate is not None and not _is_finite_number(dep_rate):
+        if "nationwide_depletion_rate" in summary and not _is_finite_number(dep_rate):
             errors.append(f"Nationwide depletion rate must be a finite number, got {dep_rate}")
         elif _is_finite_number(dep_rate):
             if dep_rate < 0.0:
@@ -457,7 +460,7 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                                 f"{prefix} Category '{cname}' depletion_rate ({rate}%) must be 0.0 when announced_units is 0"
                             )
 
-                    if status is not None and (not isinstance(status, str) or status not in expected_tiers):
+                    if "status" in c and (not isinstance(status, str) or status not in expected_tiers):
                         errors.append(f"{prefix} Category '{cname}' unknown status '{status}', expected one of {expected_tiers}")
 
         munis = reg.get("municipalities")
@@ -548,8 +551,10 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
             if "national_subsidy_krw" in m and (not _is_finite_number(nat_sub) or nat_sub < 0):
                 errors.append(f"Model '{m.get('model_id')}' national_subsidy_krw must be finite >= 0, got {nat_sub}")
             if _is_finite_number(price) and _is_finite_number(ratio):
-                if price <= 55_000_000 and ratio != 1.0:
-                    errors.append(f"Model '{m.get('model_id')}' price <=55M but ratio {ratio} != 1.0")
+                if price <= 0 and ratio != 0.0:
+                    errors.append(f"Model '{m.get('model_id')}' price <=0 but ratio {ratio} != 0.0")
+                elif 0 < price <= 55_000_000 and ratio != 1.0:
+                    errors.append(f"Model '{m.get('model_id')}' 0<price<=55M but ratio {ratio} != 1.0")
                 elif 55_000_000 < price <= 85_000_000 and ratio != 0.5:
                     errors.append(f"Model '{m.get('model_id')}' 55M<price<=85M but ratio {ratio} != 0.5")
                 elif price > 85_000_000 and ratio != 0.0:
@@ -637,8 +642,10 @@ def validate_models_matrix(file_path: Union[str, Path]) -> Tuple[bool, List[str]
         if "price_subsidy_ratio" in m and not _is_finite_number(ratio):
             errors.append(f"{prefix} price_subsidy_ratio must be finite, got {ratio}")
         if _is_finite_number(price) and _is_finite_number(ratio):
-            if price <= 55_000_000 and ratio != 1.0:
-                errors.append(f"{prefix} Price <= 55M but ratio {ratio} != 1.0")
+            if price <= 0 and ratio != 0.0:
+                errors.append(f"{prefix} Price <= 0 but ratio {ratio} != 0.0")
+            elif 0 < price <= 55_000_000 and ratio != 1.0:
+                errors.append(f"{prefix} 0 < Price <= 55M but ratio {ratio} != 1.0")
             elif 55_000_000 < price <= 85_000_000 and ratio != 0.5:
                 errors.append(f"{prefix} 55M < Price <= 85M but ratio {ratio} != 0.5")
             elif price > 85_000_000 and ratio != 0.0:
@@ -804,6 +811,10 @@ def validate_data_parity(
         repair_lock = contextlib.nullcontext()
 
     with repair_lock:
+        can_repair = repair
+        if repair and not getattr(repair_lock, "acquired", True):
+            errors.append("Timed out acquiring parity repair lock; skipping mirror repair.")
+            can_repair = False
         for fname in target_files:
             if (
                 not isinstance(fname, str)
@@ -860,7 +871,7 @@ def validate_data_parity(
                 errors.extend(invalid_struct_errors)
 
             # Automatic mirror repair if requested and authoritative file exists
-            if repair and authoritative_path is not None and auth_hash is not None:
+            if can_repair and authoritative_path is not None and auth_hash is not None:
                 try:
                     auth_stat = authoritative_path.stat()
                 except OSError:

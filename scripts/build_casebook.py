@@ -166,6 +166,7 @@ def build_case_studies_section(category_key: str, category_title: str, complaint
         "charging": """충전 부문 결함은 중국 GB/T 표준 기반의 전장 설계가 한국의 KS R ISO 15118 / DIN 70121 PLC 프로토콜과 완벽히 동기화되지 못해 발생하는 핸드셰이크 오류, 그리고 LFP(리튬인산철) 배터리의 화학적 물리적 한계(저온 충전 속도 급락, 평탄 전압에 따른 BMS 잔량 급락, 완속 충전건 솔레노이드 락 고착, 12V 저전압 배터리 방전 벽돌화)에 집중되어 있습니다.""",
         "rain_driving": """우천 시 주행 결함은 생명과 직결되는 심각한 안전 위협으로 지목됩니다. 원가 절감을 위해 장착된 중국산 순정 저가 타이어(Atlas Batman A51 등)의 극악한 배수성과 웻그립으로 인한 빗길 피쉬테일 현상, 빗물 굴절로 인한 DiPilot ADAS 카메라의 허위 장애물 인식(팬텀 브레이킹), 레인센서 반응 지연 및 와이퍼 채터링 소음, 도어 웨더스트립 조립 불량 누수가 대표적입니다.""",
         "hill_climbing": """등판 능력 결함은 70%가 산악 지형인 한국 도로 환경에서 중국 전기차의 파워트레인 쿨링 및 제어 로직 한계를 드러냅니다. 긴 오르막 연속 주행 시 모터/인버터 과열에 따른 쓰로틀링(거북이모드 강제 진입), 경사로 출발 시 HSA/오토홀드 해제 딜레이로 인한 뒤로 밀림(롤백 덜컹), 배터리 15% 이하 저SoC 상황에서의 전압 강하(Voltage Sag) 출력 급감, 1톤 화물 적재 시 등판 불능이 확인됩니다.""",
+        "repair_as": """수리/AS 및 감가상각 결함은 경미한 하부 접촉 또는 외판 손상에도 모듈·부분 수리 대신 수천만 원대 배터리 팩 통교체나 일체형 차체(기가캐스팅) 전손 판정으로 이어지는 구조적 문제, 고전압 정비 인력 부족으로 인한 직영 서비스센터 수개월 대기('하이테크 유배'), 그리고 화재 포비아와 부품 수급 지연에 따른 중고차 감가폭탄에 집중되어 있습니다.""",
     }
 
     intro_text = category_intros.get(category_key, "")
@@ -267,10 +268,9 @@ def build_source_index_section(complaints: List[Dict[str, Any]]) -> str:
         cat_counts[cat] = cat_counts.get(cat, 0) + 1
         veh_cats = vehicle_cat_counts.setdefault(
             v,
-            {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+            {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
         )
-        if cat in veh_cats:
-            veh_cats[cat] += 1
+        veh_cats[cat] = veh_cats.get(cat, 0) + 1
 
     lines.append("| 플랫폼 (Platform) | 수집 사례 수 (Cases) | 비율 (%) | 대표 게시판 |")
     lines.append("|---|---|---|---|")
@@ -283,18 +283,19 @@ def build_source_index_section(complaints: List[Dict[str, Any]]) -> str:
         "",
         "### 7.2 카테고리 × 차종 분포 매트릭스",
         "",
-        "| 대상 차종 (Vehicle Model) | 주차 문제 (Parking) | 충전 문제 (Charging) | 우천 주행 (Rainy) | 등판 능력 (Hill Climb) | 총계 |",
-        "|---|---|---|---|---|---|",
+        "| 대상 차종 (Vehicle Model) | 주차 문제 (Parking) | 충전 문제 (Charging) | 우천 주행 (Rainy) | 등판 능력 (Hill Climb) | 수리/AS (Repair/AS) | 총계 |",
+        "|---|---|---|---|---|---|---|",
     ])
 
     for v in sorted(vehicle_counts.keys()):
         veh_cats = vehicle_cat_counts[v]
-        p_c = veh_cats["parking"]
-        c_c = veh_cats["charging"]
-        r_c = veh_cats["rain_driving"]
-        h_c = veh_cats["hill_climbing"]
-        tot = p_c + c_c + r_c + h_c
-        lines.append(f"| **{_escape_md_cell(v)}** | {p_c}건 | {c_c}건 | {r_c}건 | {h_c}건 | **{tot}건** |")
+        p_c = veh_cats.get("parking", 0)
+        c_c = veh_cats.get("charging", 0)
+        r_c = veh_cats.get("rain_driving", 0)
+        h_c = veh_cats.get("hill_climbing", 0)
+        a_c = veh_cats.get("repair_as", 0)
+        tot = sum(veh_cats.values())
+        lines.append(f"| **{_escape_md_cell(v)}** | {p_c}건 | {c_c}건 | {r_c}건 | {h_c}건 | {a_c}건 | **{tot}건** |")
 
     lines.extend([
         "",
@@ -357,6 +358,7 @@ def build_casebook(data_path: Path, slang_path: Path, output_path: Path) -> None
         build_case_studies_section("charging", "4. 카테고리 2: 충전 문제 (Charging Issues)", complaints),
         build_case_studies_section("rain_driving", "5. 카테고리 3: 우천 시 주행 (Rainy Driving Issues)", complaints),
         build_case_studies_section("hill_climbing", "6. 카테고리 4: 등판 능력 (Hill Climbing Issues)", complaints),
+        build_case_studies_section("repair_as", "7. 카테고리 5: 수리/AS 및 감가상각 (Repair, AS & Depreciation Issues)", complaints),
         build_source_index_section(complaints),
     ]
 

@@ -220,16 +220,39 @@ def _find_tag_end(html_str: str, start: int) -> int:
     quote = html_str[i]
     n = len(html_str)
     i += 1
+    # Monotonically advancing cached positions/bounds for '>', '"', and "'" so
+    # each delimiter is scanned at most once across the tag, guaranteeing O(N) time.
+    cached_gt = gt_idx
+    dq_until = gt_idx
+    sq_until = gt_idx
     while i < n:
         close_q = html_str.find(quote, i)
         if close_q == -1:
             return gt_idx
         i = close_q + 1
-        next_gt = html_str.find(">", i)
-        if next_gt == -1:
-            return gt_idx
-        ndq = html_str.find('"', i, next_gt)
-        nsq = html_str.find("'", i, next_gt)
+        if cached_gt < i:
+            cached_gt = html_str.find(">", i)
+            if cached_gt == -1:
+                return gt_idx
+        next_gt = cached_gt
+        if dq != -1 and dq >= i:
+            ndq = dq if dq < next_gt else -1
+        elif dq == -1 and dq_until >= next_gt:
+            ndq = -1
+        else:
+            dq_start = max(i, dq_until) if dq == -1 else i
+            ndq = html_str.find('"', dq_start, next_gt)
+            dq = ndq
+            dq_until = next_gt
+        if sq != -1 and sq >= i:
+            nsq = sq if sq < next_gt else -1
+        elif sq == -1 and sq_until >= next_gt:
+            nsq = -1
+        else:
+            sq_start = max(i, sq_until) if sq == -1 else i
+            nsq = html_str.find("'", sq_start, next_gt)
+            sq = nsq
+            sq_until = next_gt
         if ndq == -1 and nsq == -1:
             if html_str.find("<", i, next_gt) != -1:
                 return gt_idx

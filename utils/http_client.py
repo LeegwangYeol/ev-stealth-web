@@ -884,12 +884,13 @@ class CircuitBreaker:
             info["failure_count"] = info.get("failure_count", 0) + 1
             tripped = False
 
+            max_cooldown = max(self.cooldown_seconds, 300.0)
             cooldown = self.cooldown_seconds
             if retry_after is not None and not isinstance(retry_after, bool):
                 try:
                     ra_val = float(retry_after)
                     if math.isfinite(ra_val) and ra_val > 0:
-                        cooldown = max(cooldown, ra_val)
+                        cooldown = min(max_cooldown, max(cooldown, ra_val))
                 except (ValueError, TypeError, OverflowError):
                     pass
 
@@ -1950,7 +1951,7 @@ class SafeHttpClient:
             try:
                 sec = float(val_str)
                 if math.isfinite(sec) and sec >= 0:
-                    return sec
+                    return min(300.0, sec)
             except ValueError:
                 pass
 
@@ -1961,7 +1962,8 @@ class SafeHttpClient:
                 if parsed_dt.tzinfo is None:
                     parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
                 delta = (parsed_dt - now).total_seconds()
-                return max(0.0, delta)
+                if math.isfinite(delta):
+                    return min(300.0, max(0.0, delta))
             except Exception:
                 pass
 

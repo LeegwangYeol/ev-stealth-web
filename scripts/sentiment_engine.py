@@ -204,11 +204,39 @@ class SentimentEngine:
         detected_complaints: List[str],
     ) -> float:
         """Apply first matching DSI rule for a dimension and record complaint label."""
+        raw_compact = raw.replace(" ", "")
+        stem_compact = stem.replace(" ", "")
         for keywords, weight, label in rules:
-            if any(kw in stem or kw in raw for kw in keywords):
+            if any(
+                kw in stem or kw in raw or kw in stem_compact or kw in raw_compact
+                for kw in keywords
+            ):
                 detected_complaints.append(label)
                 return max(current_score, weight)
         return current_score
+
+    def _lookup_predicate_polarity(self, stem: str, raw: str) -> Optional[float]:
+        """Look up polarity for a negated_predicate, falling back to longest lexicon prefix."""
+        pol = self.POLARITY_LEXICON.get(stem, self.POLARITY_LEXICON.get(raw))
+        if pol is not None:
+            return pol
+        best_key = ""
+        for candidate in (stem, raw):
+            if not candidate:
+                continue
+            for key in self.POLARITY_LEXICON:
+                if len(key) >= 2 and candidate.startswith(key) and len(key) > len(best_key):
+                    best_key = key
+        return self.POLARITY_LEXICON.get(best_key) if best_key else None
+
+    def _update_intensifier(self, raw: str, stem: str, current_multiplier: float) -> Optional[float]:
+        """Return updated multiplier if token is an intensifier/diminisher, else None."""
+        if raw in self.INTENSIFIERS or stem in self.INTENSIFIERS:
+            factor = self.INTENSIFIERS.get(raw, self.INTENSIFIERS.get(stem, 1.0))
+            if factor < 1.0:
+                return factor if current_multiplier == 1.0 else current_multiplier * factor
+            return max(current_multiplier, factor) if current_multiplier >= 1.0 else current_multiplier * factor
+        return None
 
     def classify(
         self,
@@ -225,6 +253,7 @@ class SentimentEngine:
         score_count = 0
         current_multiplier = 1.0
         negate_flag = False
+        negation_detected = False
         concessive_multiplier = 1.0
 
         detected_complaints: List[str] = []
@@ -250,22 +279,37 @@ class SentimentEngine:
                 concessive_multiplier = 1.5
                 continue
 
-            # 2. Intensifier / Diminisher Check
-            if raw in self.INTENSIFIERS or stem in self.INTENSIFIERS:
-                factor = self.INTENSIFIERS.get(raw, self.INTENSIFIERS.get(stem, 1.0))
-                if factor < 1.0:
-                    current_multiplier = factor if current_multiplier == 1.0 else current_multiplier * factor
-                else:
-                    current_multiplier = max(current_multiplier, factor) if current_multiplier >= 1.0 else current_multiplier * factor
-                continue
+            # Expand unified negated_predicate tokens emitted by DomainTokenizer._unify_negations
+            if cat == "negated_predicate" and "_" in stem:
+                mod_stem, pred_stem = stem.split("_", 1)
+                raw_parts = raw.split(None, 1)
+                mod_raw = raw_parts[0] if raw_parts else mod_stem
+                pred_raw = raw_parts[1] if len(raw_parts) > 1 else pred_stem
 
-            # 3. Negator Check
-            if raw in self.NEGATORS or stem in self.NEGATORS:
-                negate_flag = True
-                continue
+                updated_mult = self._update_intensifier(mod_raw, mod_stem, current_multiplier)
+                if updated_mult is not None:
+                    current_multiplier = updated_mult
+                if mod_raw in self.NEGATORS or mod_stem in self.NEGATORS:
+                    negate_flag = True
+                    negation_detected = True
 
-            # 4. Sentiment Polarity Lookup
-            base_pol = self.POLARITY_LEXICON.get(stem, self.POLARITY_LEXICON.get(raw, None))
+                base_pol = self._lookup_predicate_polarity(pred_stem, pred_raw)
+            else:
+                # 2. Intensifier / Diminisher Check
+                updated_mult = self._update_intensifier(raw, stem, current_multiplier)
+                if updated_mult is not None:
+                    current_multiplier = updated_mult
+                    continue
+
+                # 3. Negator Check
+                if raw in self.NEGATORS or stem in self.NEGATORS:
+                    negate_flag = True
+                    negation_detected = True
+                    continue
+
+                # 4. Sentiment Polarity Lookup
+                base_pol = self.POLARITY_LEXICON.get(stem, self.POLARITY_LEXICON.get(raw, None))
+
             if base_pol is not None:
                 effective_score = base_pol * current_multiplier * concessive_multiplier
                 if negate_flag:
@@ -335,7 +379,7 @@ class SentimentEngine:
             dsi_breakdown=breakdown,
             detected_complaints=unique_complaints,
             intensity_multiplier=current_multiplier,
-            negation_flag=negate_flag
+            negation_flag=negation_detected
         )
 
 

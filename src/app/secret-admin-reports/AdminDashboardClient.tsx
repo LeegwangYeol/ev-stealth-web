@@ -1717,7 +1717,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                                   href={safeUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  aria-label="게시글 원문 보기 (새 창에서 열림)"
+                                  aria-label="게시글 원문 보기 (새 창에서 열림) - (원문 링크)"
                                   aria-describedby={`report-table-title-${report._uid}`}
                                   title="게시글 원문 보기 (새 창에서 열림)"
                                   className="shrink-0 inline-flex items-center min-h-[44px] px-2 py-1 focus:bg-blue-700 focus:text-white rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 text-blue-700 underline text-xs font-semibold"
@@ -2054,7 +2054,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                     href={safeModalUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label={`'${activeModalReport.title}' 원문 게시물 바로가기 (새 창에서 열림)`}
+                    aria-label={`'${activeModalReport.title}' 원문 링크 바로가기 (새 창에서 열림)`}
                     className="px-4 py-2 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                   >
                     <span>원문 링크 바로가기</span>

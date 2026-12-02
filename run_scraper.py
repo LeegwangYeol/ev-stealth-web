@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import logging
 import math
@@ -1086,24 +1087,26 @@ class ScraperPipeline:
 
         # If scrape produced 0 defects, check if an existing authentic mirror file already exists
         existing_mirror: Optional[str] = None
+        existing_mirror_nonempty: bool = False
+        existing_mirror_hash: Optional[str] = None
         if len(defect_complaints) == 0:
-            def _is_nonempty_daily_report(path_cand: str) -> Tuple[bool, bool]:
+            def _inspect_daily_report(path_cand: str) -> Tuple[bool, int, float, Optional[str]]:
                 try:
                     pc = Path(path_cand)
                     if not pc.is_file() or pc.stat().st_size == 0:
-                        return (False, False)
-                    with open(pc, "r", encoding="utf-8-sig") as f:
-                        d = json.load(f, parse_constant=_reject_json_constant)
+                        return (False, 0, 0.0, None)
+                    raw_bytes = pc.read_bytes()
+                    d = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
                     if (
                         isinstance(d, dict)
                         and "reports" in d
                         and isinstance(d["reports"], list)
                         and all(isinstance(r, dict) for r in d["reports"])
                     ):
-                        return (True, len(d["reports"]) > 0)
+                        return (True, len(d["reports"]), pc.stat().st_mtime, hashlib.sha256(raw_bytes).hexdigest())
                 except Exception:
                     pass
-                return (False, False)
+                return (False, 0, 0.0, None)
 
             candidate_mirror_paths: List[str] = list(unique_paths)
             baseline_candidates = [
@@ -1122,16 +1125,21 @@ class ScraperPipeline:
                 except Exception:
                     pass
             first_empty_valid: Optional[str] = None
+            first_empty_hash: Optional[str] = None
             for cand_p in candidate_mirror_paths:
-                is_valid, has_reports = _is_nonempty_daily_report(cand_p)
+                is_valid, rep_count, _mtime, cand_hash = _inspect_daily_report(cand_p)
                 if is_valid:
-                    if has_reports:
+                    if rep_count > 0:
                         existing_mirror = cand_p
+                        existing_mirror_nonempty = True
+                        existing_mirror_hash = cand_hash
                         break
-                    if first_empty_valid is None:
+                    elif first_empty_valid is None:
                         first_empty_valid = cand_p
+                        first_empty_hash = cand_hash
             if existing_mirror is None:
                 existing_mirror = first_empty_valid
+                existing_mirror_hash = first_empty_hash
 
         for out_path in unique_paths:
             try:
@@ -1151,17 +1159,30 @@ class ScraperPipeline:
                     results_summary["written_paths"].append(written_path)
                     logger.info(f"Successfully published daily reports to: {written_path}")
                 else:
-                    # Graceful degradation: preserve existing data if file exists and has valid schema
-                    if _is_valid_daily_report(out_path):
+                    # Graceful degradation: maintain parity with existing non-empty mirror if available
+                    if existing_mirror is not None and existing_mirror_nonempty:
+                        out_valid, out_count, _, out_hash = _inspect_daily_report(out_path)
+                        if out_valid and out_count > 0 and out_hash == existing_mirror_hash:
+                            logger.warning(
+                                f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
+                            )
+                            results_summary["preserved_paths"].append(out_path)
+                        else:
+                            logger.warning(
+                                f"Scrape produced 0 authentic defects and {out_path} is missing, empty, or stale. "
+                                f"Replicating authentic contents from existing mirror at {existing_mirror}."
+                            )
+                            _atomic_copy_file(existing_mirror, out_path)
+                            results_summary["written_paths"].append(out_path)
+                    elif _is_valid_daily_report(out_path):
                         logger.warning(
                             f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
                         )
                         results_summary["preserved_paths"].append(out_path)
                     elif existing_mirror is not None:
-                        # Replicate authentic content from the existing mirror instead of creating an empty payload or leaving corrupt file
                         logger.warning(
                             f"Scrape produced 0 authentic defects and {out_path} is missing or invalid. "
-                            f"Replicating authentic contents from existing mirror at {existing_mirror}."
+                            f"Replicating contents from existing mirror at {existing_mirror}."
                         )
                         _atomic_copy_file(existing_mirror, out_path)
                         results_summary["written_paths"].append(out_path)

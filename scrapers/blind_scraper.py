@@ -184,27 +184,55 @@ class BlindScraper:
 
     def fetch_topic_posts(self, topic_name: str = "자동차", max_pages: int = 1) -> List[Dict[str, Any]]:
         """
-        Fetch public topic feed items (e.g. /kr/topics/자동차).
+        Fetch public topic feed items (e.g. /kr/topics/자동차) across up to max_pages.
         """
         self.ensure_warm_up()
-        results = []
+        results: List[Dict[str, Any]] = []
+        seen_keys = set()
         clean_topic = _strip_lone_surrogates(str(topic_name or "")).strip() or "자동차"
         encoded_topic = urllib.parse.quote(clean_topic, safe="")
-        topic_url = f"{BLIND_KR_URL}/topics/{encoded_topic}"
+        base_topic_url = f"{BLIND_KR_URL}/topics/{encoded_topic}"
 
-        logger.info(f"Fetching Blind topic feed: {topic_url}")
-        status, text, raw = self.client.request(
-            topic_url,
-            method="GET",
-            referer=BLIND_KR_URL,
-            encoding="utf-8",
-            connect_timeout=self.connect_timeout,
-            read_timeout=self.read_timeout,
-        )
+        if isinstance(max_pages, bool):
+            eff_pages = 1
+        else:
+            try:
+                eff_pages = max(1, int(max_pages))
+            except (ValueError, TypeError, OverflowError):
+                eff_pages = 1
 
-        if status == 200 and text:
+        for page in range(1, eff_pages + 1):
+            topic_url = base_topic_url if page == 1 else f"{base_topic_url}?page={page}"
+            logger.info(f"Fetching Blind topic feed (page {page}/{eff_pages}): {topic_url}")
+            status, text, raw = self.client.request(
+                topic_url,
+                method="GET",
+                referer=BLIND_KR_URL,
+                encoding="utf-8",
+                connect_timeout=self.connect_timeout,
+                read_timeout=self.read_timeout,
+            )
+
+            if status != 200 or not text:
+                break
+
             items = self.parse_topic_feed(text, topic_name=clean_topic)
-            results.extend(items)
+            if not items:
+                break
+
+            new_items = []
+            for it in items:
+                dedup_key = str(it.get("post_id") or it.get("url") or "")
+                if dedup_key and dedup_key in seen_keys:
+                    continue
+                if dedup_key:
+                    seen_keys.add(dedup_key)
+                new_items.append(it)
+
+            if not new_items:
+                logger.info(f"Page {page} of Blind topic '{clean_topic}' repeated previously seen items. Halting loop.")
+                break
+            results.extend(new_items)
 
         logger.info(f"Found {len(results)} posts in Blind topic '{clean_topic}'.")
         return results

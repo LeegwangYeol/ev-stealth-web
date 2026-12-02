@@ -420,7 +420,8 @@ def test_cli_main_loops_distinguish_zero_match_from_transport_failure(tmp_path):
         (200, pomppu_hit, b""),
     ]
     miner_inst = CafeForumMiner(client=mock_client_c, cache_fallback=False)
+    cafe_out = str(tmp_path / "cafe_complaints.json")
     with patch.object(miner_mod, "CafeForumMiner", return_value=miner_inst), \
-         patch.object(sys, "argv", ["cafe_forum_miner.py", "--keywords", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]):
+         patch.object(sys, "argv", ["cafe_forum_miner.py", "--keywords", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "--output", cafe_out]):
         miner_mod.main()
     assert mock_client_c.request.call_count == 7

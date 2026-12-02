@@ -252,8 +252,8 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     (re.compile(r"(리비안|rivian|(?<![a-zA-Z0-9])(?:r1t|r1s)(?![a-zA-Z0-9]))", re.IGNORECASE), "Rivian", BRAND_OTHER),
     (re.compile(r"(루시드\s*에어|lucid\s*air|루시드)", re.IGNORECASE), "Lucid Air", BRAND_OTHER),
     (re.compile(r"(샤오미\s*su7|(?<![a-zA-Z0-9])su7(?![a-zA-Z0-9]))", re.IGNORECASE), "샤오미 SU7", BRAND_OTHER),
-    (re.compile(r"(폭스바겐\s*id\s*\.?\s*4|vw\s*id\s*\.?\s*4|(?<![a-zA-Z0-9])id\s*\.?\s*4(?![a-zA-Z0-9]))", re.IGNORECASE), "Volkswagen ID.4", BRAND_OTHER),
-    (re.compile(r"(폭스바겐\s*id\s*\.?\s*버즈|vw\s*id\s*\.?\s*buzz|(?<![a-zA-Z0-9])id\s*\.?\s*(?:buzz|버즈)(?![a-zA-Z0-9]))", re.IGNORECASE), "Volkswagen ID.Buzz", BRAND_OTHER),
+    (re.compile(r"(폭스바겐\s*id(?:\s*\.\s*|\s*)4|vw\s*id(?:\s*\.\s*|\s*)4|(?<![a-zA-Z0-9])id(?:\s*\.\s*|\s*)4(?![a-zA-Z0-9]))", re.IGNORECASE), "Volkswagen ID.4", BRAND_OTHER),
+    (re.compile(r"(폭스바겐\s*id(?:\s*\.\s*|\s*)버즈|vw\s*id(?:\s*\.\s*|\s*)buzz|(?<![a-zA-Z0-9])id(?:\s*\.\s*|\s*)(?:buzz|버즈)(?![a-zA-Z0-9]))", re.IGNORECASE), "Volkswagen ID.Buzz", BRAND_OTHER),
     (
         re.compile(
             r"(캐딜락\s*리릭|cadillac\s*lyriq|"

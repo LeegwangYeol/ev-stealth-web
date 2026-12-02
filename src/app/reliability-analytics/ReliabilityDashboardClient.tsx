@@ -362,8 +362,8 @@ const BrandRankingItem = React.memo(function BrandRankingItem({
       }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 mb-2">
-        <div className="flex items-center gap-2">
-          <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center" aria-hidden="true">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-6 h-6 shrink-0 rounded-full bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center" aria-hidden="true">
             {idx + 1}
           </span>
           <span className="font-bold text-slate-900 text-sm sm:text-base">
@@ -1923,7 +1923,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                     aria-label="비교 브랜드 A와 B 맞바꾸기"
                   >
                     <span aria-hidden="true">⇄</span>
-                    <span>두 브랜드 맞바꾸기</span>
+                    <span>비교 브랜드 A와 B 맞바꾸기</span>
                   </button>
                 </div>
               </div>

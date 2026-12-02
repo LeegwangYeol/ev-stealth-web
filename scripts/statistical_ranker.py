@@ -448,6 +448,52 @@ class StatisticalRanker:
 
         return ranked_results
 
+    _BRAND_TEXT_MATCHERS: Dict[str, Tuple[Tuple[str, ...], Optional[re.Pattern[str]]]] = {
+        "tesla": (("tesla", "테슬라", "model 3", "model y", "model s", "model x", "하이랜드", "주니퍼", "사이버트럭", "cybertruck", "위버터빈"), None),
+        "hyundai_kia": (("hyundai", "kia", "ioniq", "아이오닉", "현대", "기아", "코나", "kona", "니로", "niro", "포터", "porter", "봉고", "bongo", "iccu", "egmp", "e-gmp"), re.compile(r"\b(?:ev3|ev6|ev9)\b")),
+        "genesis": (("genesis", "제네시스", "gv60", "eg80", "egv70", "electrified g80", "electrified gv70"), None),
+        "mercedes": (("mercedes", "benz", "벤츠", "메르세데스", "파라시스"), re.compile(r"\b(?:eqa|eqb|eqe|eqs)\b")),
+        "bmw": (("bmw", "mk c2"), re.compile(r"\b(?:i4|i5|i7|ix1|ix3|ix)\b")),
+        "porsche": (("taycan", "타이칸", "porsche", "포르쉐"), None),
+        "polestar": (("polestar", "폴스타", "tcam", "티캠"), None),
+        "gm": (("chevrolet", "쉐보레", "equinox", "이쿼녹스", "볼트ev", "볼트 ev", "볼트euv", "볼트 euv", "chevrolet bolt", "bolt ev", "bolt euv", "얼티엄", "ultium"), re.compile(r"\b(?:bolt|gm)\b")),
+        "byd": (("byd", "비와이디", "비야디", "atto", "아토", "seal", "돌핀", "dolphin", "sealion", "씰리온", "씨라이언", "t4k", "dfsk", "동풍소콘", "masada", "마사다", "이티밴", "et-van", "etvan", "제이스모빌리티", "짱차", "짱깨차"), None),
+    }
+
+    _BRAND_ALIAS_MAP: Dict[str, str] = {
+        "tesla": "tesla", "테슬라": "tesla",
+        "hyundai_kia": "hyundai_kia", "현대기아": "hyundai_kia", "hyundai": "hyundai_kia",
+        "kia": "hyundai_kia", "현대": "hyundai_kia", "기아": "hyundai_kia",
+        "genesis": "genesis", "제네시스": "genesis",
+        "mercedes": "mercedes", "benz": "mercedes", "벤츠": "mercedes", "메르세데스": "mercedes",
+        "bmw": "bmw",
+        "porsche": "porsche", "포르쉐": "porsche",
+        "polestar": "polestar", "폴스타": "polestar",
+        "gm": "gm", "chevrolet": "gm", "쉐보레": "gm",
+        "byd": "byd", "chinese": "byd", "중국산": "byd", "dfsk": "byd", "et-van": "byd",
+    }
+
+    @classmethod
+    def _matches_brand_text(cls, text: str, canonical_brand: str) -> bool:
+        if not text:
+            return False
+        matcher = cls._BRAND_TEXT_MATCHERS.get(canonical_brand)
+        if matcher is None:
+            return False
+        substrings, word_re = matcher
+        if any(k in text for k in substrings):
+            return True
+        return bool(word_re is not None and word_re.search(text))
+
+    @classmethod
+    def _detect_any_brand_in_text(cls, text: str) -> Optional[str]:
+        if not text:
+            return None
+        for bkey in cls._BRAND_TEXT_MATCHERS:
+            if cls._matches_brand_text(text, bkey):
+                return bkey
+        return None
+
     def compute_brand_top_keywords(
         self,
         records: Optional[List[Dict[str, Any]]] = None,
@@ -456,51 +502,39 @@ class StatisticalRanker:
     ) -> List[Dict[str, Any]]:
         """
         Compute top complaint keywords filtered for a specific automotive brand family.
-        Supported brands: 'tesla', 'hyundai_kia', 'genesis', 'mercedes', 'bmw', 'porsche', 'polestar', 'byd', 'chinese'
+        Supported brands: 'tesla', 'hyundai_kia', 'genesis', 'mercedes', 'bmw', 'porsche', 'polestar', 'gm', 'chevrolet', 'byd', 'chinese'
         """
         if not isinstance(top_n, int) or isinstance(top_n, bool) or top_n <= 0:
             return []
         raw_recs = records if records is not None else self.records
         recs = [r for r in raw_recs if isinstance(r, dict)] if isinstance(raw_recs, (list, tuple)) else []
         brand_lower = str(brand or "").strip().lower()
+        if not brand_lower:
+            return []
+        canonical_brand = self._BRAND_ALIAS_MAP.get(brand_lower)
 
         filtered_recs = []
         for r in recs:
             v = str(r.get("target_vehicle") or "").lower()
             q = str(r.get("raw_quote") or "").lower()
             t = str(r.get("post_title") or "").lower()
-            combined = f"{v} {q} {t}"
 
-            if brand_lower in ["tesla", "테슬라"]:
-                if any(k in combined for k in ["tesla", "테슬라", "model 3", "model y", "model s", "model x", "하이랜드", "주니퍼", "사이버트럭", "cybertruck", "위버터빈"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["hyundai_kia", "현대기아", "hyundai", "kia", "현대", "기아"]:
-                if any(k in combined for k in ["ioniq", "아이오닉", "ev6", "ev9", "현대", "기아", "코나", "니로", "iccu", "egmp", "e-gmp"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["genesis", "제네시스"]:
-                if any(k in combined for k in ["genesis", "제네시스", "gv60", "eg80", "egv70"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["mercedes", "benz", "벤츠", "메르세데스"]:
-                if any(k in combined for k in ["eqe", "eqs", "eqb", "eqa", "mercedes", "benz", "벤츠", "파라시스"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["bmw"]:
-                if any(k in combined for k in ["i4", "ix3", "ix", "i7", "i5", "bmw", "mk c2"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["porsche", "포르쉐"]:
-                if any(k in combined for k in ["taycan", "타이칸", "porsche", "포르쉐"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["polestar", "폴스타"]:
-                if any(k in combined for k in ["polestar", "폴스타", "tcam", "티캠"]):
-                    filtered_recs.append(r)
-            elif brand_lower in ["byd", "chinese", "중국산"]:
-                if any(k in combined for k in ["byd", "비와이디", "atto", "아토", "seal", "돌핀", "t4k", "마사다", "이티밴", "짱차", "짱깨차"]):
+            if canonical_brand is not None:
+                veh_brand = self._detect_any_brand_in_text(v)
+                if veh_brand is not None:
+                    if veh_brand == canonical_brand:
+                        filtered_recs.append(r)
+                elif self._matches_brand_text(f"{t} {q}", canonical_brand):
                     filtered_recs.append(r)
             else:
-                if brand_lower in combined:
+                if v:
+                    if brand_lower in v:
+                        filtered_recs.append(r)
+                elif brand_lower in f"{t} {q}":
                     filtered_recs.append(r)
 
         if not filtered_recs:
-            filtered_recs = recs
+            return []
 
         can_slice_precomputed = (
             (records is None or (len(recs) == len(self._fitted_records) and all(a is b for a, b in zip(recs, self._fitted_records))))

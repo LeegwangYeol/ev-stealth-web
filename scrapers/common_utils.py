@@ -2009,12 +2009,13 @@ class SafeHttpClient:
                         detected_encoding = encoding or self._detect_encoding(content_type, raw_bytes)
                         decoded_text = robust_decode(raw_bytes, declared_encoding=detected_encoding)
 
+                        transient_failure_codes = (403, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
                         if 200 <= status_code < 400:
                             self.circuit_breaker.record_success(norm_url)
                             cb_resolved = True
                             if is_cacheable_method and status_code == 200 and decoded_text and not stream_truncated:
                                 self.set_cached_response(norm_url, status_code, decoded_text, raw_bytes)
-                        elif status_code in (403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524):
+                        elif status_code in transient_failure_codes:
                             self.circuit_breaker.record_failure(norm_url, status_code=status_code)
                             cb_resolved = True
                         elif self.circuit_breaker.get_state(norm_url) == CircuitBreakerState.HALF_OPEN:
@@ -2059,7 +2060,7 @@ class SafeHttpClient:
                             time.sleep(backoff)
                         else:
                             retry_after = self._parse_retry_after(he) if he.code in (429, 503) else None
-                            if he.code in (403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524):
+                            if he.code in retryable_codes:
                                 tripped = self.circuit_breaker.record_failure(
                                     norm_url, status_code=he.code, retry_after=retry_after
                                 )
@@ -2071,7 +2072,7 @@ class SafeHttpClient:
                             elif self.circuit_breaker.get_state(norm_url) == CircuitBreakerState.HALF_OPEN:
                                 self.circuit_breaker.record_success(norm_url)
                                 cb_resolved = True
-                            if is_cacheable_method and he.code in (403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524) and self.cache_fallback:
+                            if is_cacheable_method and he.code in retryable_codes and self.cache_fallback:
                                 cached = self.get_cached_response(norm_url)
                                 if cached is not None:
                                     logger.warning(
@@ -2462,17 +2463,38 @@ def _find_tag_end(html_str: str, start: int) -> int:
     quote = html_str[i]
     n = len(html_str)
     i += 1
+    cached_gt = gt_idx
+    dq_until = gt_idx
+    sq_until = gt_idx
     while i < n:
         close_q = html_str.find(quote, i)
         if close_q == -1:
             return last_gt
         i = close_q + 1
-        next_gt = html_str.find(">", i)
-        if next_gt == -1:
-            return last_gt
+        if cached_gt < i:
+            cached_gt = html_str.find(">", i)
+            if cached_gt == -1:
+                return last_gt
+        next_gt = cached_gt
         last_gt = next_gt
-        ndq = html_str.find('"', i, next_gt)
-        nsq = html_str.find("'", i, next_gt)
+        if dq != -1 and dq >= i:
+            ndq = dq if dq < next_gt else -1
+        elif dq == -1 and dq_until >= next_gt:
+            ndq = -1
+        else:
+            dq_start = max(i, dq_until) if dq == -1 else i
+            ndq = html_str.find('"', dq_start, next_gt)
+            dq = ndq
+            dq_until = next_gt
+        if sq != -1 and sq >= i:
+            nsq = sq if sq < next_gt else -1
+        elif sq == -1 and sq_until >= next_gt:
+            nsq = -1
+        else:
+            sq_start = max(i, sq_until) if sq == -1 else i
+            nsq = html_str.find("'", sq_start, next_gt)
+            sq = nsq
+            sq_until = next_gt
         if ndq == -1 and nsq == -1:
             return next_gt
         i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
@@ -3098,6 +3120,7 @@ def save_complaints_json(records: List[Union[ComplaintRecord, Dict[str, Any]]], 
         )
         with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+        os.chmod(temp_path, 0o644)
         os.replace(temp_path, abs_output)
         temp_path = None
         logger.info(f"Saved {len(data)} complaint records to {output_path}")

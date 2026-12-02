@@ -15,13 +15,21 @@ export interface SubsidyBadgeProps {
 const LEADING_EMOJI_SPACE_RE = /^[^a-zA-Z0-9가-힣]+\s*/;
 const LEADING_EMOJI_RE = /^[^a-zA-Z0-9가-힣]+/;
 
+export function stripPulseClasses(classes: string): string {
+  return classes
+    .replace(/\bmotion-reduce:animate-none\b/g, '')
+    .replace(/\banimate-pulse\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const SubsidyBadge = React.memo(function SubsidyBadge({
   status,
   showIcon = true,
   className = '',
 }: SubsidyBadgeProps) {
   const label = getStatusLabel(status);
-  const style = getBadgeStyle(status);
+  const style = stripPulseClasses(getBadgeStyle(status));
   const cleanLabel = label.replace(LEADING_EMOJI_SPACE_RE, '');
   const emoji = label.match(LEADING_EMOJI_RE)?.[0]?.trim() || '';
 

@@ -585,9 +585,22 @@ class ReportGenerator:
                         neg_scores.append(max(0.0, f_ns))
                 except (ValueError, TypeError, OverflowError):
                     continue
-            avg_negativity = (sum(neg_scores) / len(neg_scores)) if neg_scores else 0.0
+            if neg_scores:
+                n_neg = len(neg_scores)
+                avg_negativity = sum(neg_scores) / n_neg
+                if math.isnan(avg_negativity) or math.isinf(avg_negativity):
+                    avg_negativity = sum(s / n_neg for s in neg_scores)
+                if math.isnan(avg_negativity) or math.isinf(avg_negativity):
+                    avg_negativity = 0.0
+                avg_negativity = max(0.0, avg_negativity)
+                if avg_negativity == 0.0:
+                    avg_negativity = 0.0
+            else:
+                avg_negativity = 0.0
         else:
             avg_negativity = max(0.0, _safe_float_val(raw_avg_neg, 0.0))
+            if avg_negativity == 0.0:
+                avg_negativity = 0.0
 
         # Category aggregation
         category_counts: Dict[str, int] = {}

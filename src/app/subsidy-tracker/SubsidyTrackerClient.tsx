@@ -94,7 +94,7 @@ export const getBadgeStyle = (status?: AlertSeverity | string | null): string =>
     case 'critical':
     case 'danger':
     case 'emergency':
-      return 'bg-rose-950 text-rose-200 border-rose-400 animate-pulse motion-reduce:animate-none';
+      return 'bg-rose-950 text-rose-200 border-rose-400';
     case 'depleted':
     case 'exhausted':
     case 'closed':
@@ -136,7 +136,7 @@ const SubsidyTableView = dynamic(() => import('@/components/subsidy/SubsidyTable
     <div
       role="status"
       aria-live="polite"
-      className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-300 animate-pulse motion-reduce:animate-none"
+      className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-300"
     >
       <div className="text-sm font-semibold text-slate-300">표 형식 데이터를 불러오는 중...</div>
     </div>
@@ -283,7 +283,7 @@ const FALLBACK_THRESHOLDS: Record<AlertSeverity, AlertThresholdConfig> = Object.
     label_ko: '위험 (잔여 극소)',
     severity: 'CRITICAL',
     color_hex: '#EF4444',
-    badge_class: 'bg-rose-950 text-rose-200 border-rose-400 animate-pulse motion-reduce:animate-none',
+    badge_class: 'bg-rose-950 text-rose-200 border-rose-400',
     recommended_action: '선착순 마감 직전입니다. 담당 지자체 문의 및 추경 예산 편성 여부를 확인하세요.',
   },
   DEPLETED: {
@@ -526,7 +526,7 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
               onClick={() => onSelectAlertFilter(key)}
               className={`p-3 min-h-[44px] rounded-xl border text-left transition flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 ${
                 isSelected
-                  ? 'ring-2 ring-amber-400 ' + getBadgeStyle(key).replace(' animate-pulse motion-reduce:animate-none', '')
+                  ? 'ring-2 ring-amber-400 ' + getBadgeStyle(key)
                   : 'bg-slate-950 hover:bg-slate-800 border-slate-500 text-slate-300'
               }`}
             >

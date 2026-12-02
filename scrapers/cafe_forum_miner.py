@@ -470,6 +470,7 @@ def main():
 
     with CafeForumMiner() as miner:
         pomppu_items = []
+        seen_keys: Set[str] = set()
         consecutive_failures = 0
         for kw in args.keywords:
             if consecutive_failures >= 5 or miner.client.is_circuit_open(POMPPU_BASE_URL):
@@ -486,14 +487,42 @@ def main():
                     consecutive_failures = 0
             else:
                 consecutive_failures = 0
-            pomppu_items.extend(items)
+            for item in items:
+                dedup_key = str(item.get("post_no") or item.get("url") or "")
+                if dedup_key and dedup_key in seen_keys:
+                    continue
+                if dedup_key:
+                    seen_keys.add(dedup_key)
+                pomppu_items.append(item)
 
-        if not pomppu_items and miner.cache_fallback:
-            logger.warning("No items mined from live forums. Falling back to seed datasets.")
-            fallback_records = miner.load_seed_records(limit=10)
-            print(f"Loaded {len(fallback_records)} fallback records from seed datasets.")
-        else:
+        output_records: List[Union[ComplaintRecord, Dict[str, Any]]] = []
+        if pomppu_items:
+            for item in pomppu_items:
+                title = str(item.get("title") or "").strip()
+                veh, _ = classify_ev_text(
+                    title,
+                    vehicle_patterns=VEHICLE_PATTERNS,
+                    category_keywords=CATEGORY_KEYWORDS,
+                )
+                rec = miner.normalize_record({
+                    "platform": item.get("platform", "pomppu"),
+                    "board_name": item.get("board_name", "뽐뿌 자동차포럼"),
+                    "post_url": item.get("url", ""),
+                    "post_title": title,
+                    "target_vehicle": veh,
+                    "raw_quote": title,
+                    "platform_metadata": {"post_no": item.get("post_no", "")} if item.get("post_no") else {},
+                })
+                output_records.append(rec if rec is not None else item)
             print(f"Mined {len(pomppu_items)} raw items from Pomppu.")
+        elif miner.cache_fallback:
+            logger.warning("No items mined from live forums. Falling back to seed datasets.")
+            output_records = miner.load_seed_records(limit=10)
+            print(f"Loaded {len(output_records)} fallback records from seed datasets.")
+        else:
+            print("Mined 0 raw items from Pomppu.")
+
+        save_complaints_json(output_records, args.output)
 
 
 if __name__ == "__main__":

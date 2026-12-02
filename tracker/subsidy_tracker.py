@@ -7,7 +7,7 @@ nationwide aggregations, fallback resilience, and atomic persistence.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from enum import Enum
 from fractions import Fraction
 import http.client
@@ -571,35 +571,44 @@ def calculate_depletion_rate(
         clean_quota = _clean_num(target_quota)
         clean_applied = _clean_num(applied)
 
-        use_decimal = isinstance(clean_quota, Decimal) or isinstance(clean_applied, Decimal)
-        if not use_decimal:
+        if type(clean_quota) is int and type(clean_applied) is int:
+            if clean_quota <= 0 or clean_applied <= 0:
+                return 0.0
+            q_tenths, rem = divmod(clean_applied * 1000, clean_quota)
+            if 2 * rem > clean_quota or (2 * rem == clean_quota and (q_tenths & 1)):
+                q_tenths += 1
             try:
-                if isinstance(clean_quota, str) and _RE_PLAIN_INT.match(clean_quota) and len(clean_quota.lstrip("+-")) > 300:
-                    raise OverflowError
-                if isinstance(clean_applied, str) and _RE_PLAIN_INT.match(clean_applied) and len(clean_applied.lstrip("+-")) > 300:
-                    raise OverflowError
-                quota_val = float(clean_quota)
-                applied_val = float(clean_applied)
-                if (
-                    (math.isinf(quota_val) and isinstance(clean_quota, str) and clean_quota.lstrip("+-").lower() not in ("inf", "infinity"))
-                    or (math.isinf(applied_val) and isinstance(clean_applied, str) and clean_applied.lstrip("+-").lower() not in ("inf", "infinity"))
-                    or (quota_val == 0.0 and isinstance(clean_quota, str))
-                    or (applied_val == 0.0 and isinstance(clean_applied, str))
-                ):
-                    use_decimal = True
+                rate = q_tenths / 10.0
             except OverflowError:
-                use_decimal = True
-
-        if use_decimal:
+                rate = float("inf")
+            if math.isnan(rate):
+                return 0.0
+            if math.isinf(rate):
+                if clamp_100 or clamp:
+                    rate = 100.0
+                else:
+                    return 0.0
+            else:
+                rate = max(0.0, rate)
+                if clamp_100 or clamp:
+                    rate = min(100.0, rate)
+        else:
             d_quota = _to_finite_decimal(clean_quota)
             d_applied = _to_finite_decimal(clean_applied)
             if d_quota is None or d_applied is None or d_quota <= 0 or d_applied <= 0:
                 return 0.0
+            needs_float_round = False
             try:
                 with localcontext() as ctx:
                     ctx.prec = 34
                     raw_dec = (d_applied / d_quota) * Decimal(100)
-                raw_rate = float(raw_dec)
+                    if not raw_dec.is_finite():
+                        raw_rate = float("inf")
+                    else:
+                        needs_float_round = raw_dec.adjusted() >= 30
+                        if not needs_float_round:
+                            raw_dec = raw_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
+                        raw_rate = float(raw_dec)
             except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
                 raw_rate = float("inf")
             if math.isnan(raw_rate):
@@ -610,25 +619,7 @@ def calculate_depletion_rate(
                 else:
                     return 0.0
             else:
-                rate = max(0.0, round(raw_rate, 1))
-                if clamp_100 or clamp:
-                    rate = min(100.0, rate)
-        else:
-            if math.isnan(quota_val) or math.isnan(applied_val) or math.isinf(quota_val) or math.isinf(applied_val):
-                return 0.0
-            if quota_val <= 0.0 or applied_val <= 0.0:
-                return 0.0
-            scaled = applied_val * 100.0
-            raw_rate = (scaled / quota_val) if not math.isinf(scaled) else ((applied_val / quota_val) * 100.0)
-            if math.isnan(raw_rate):
-                return 0.0
-            if math.isinf(raw_rate):
-                if clamp_100 or clamp:
-                    rate = 100.0
-                else:
-                    return 0.0
-            else:
-                rate = max(0.0, round(raw_rate, 1))
+                rate = max(0.0, round(raw_rate, 1) if needs_float_round else raw_rate)
                 if clamp_100 or clamp:
                     rate = min(100.0, rate)
         if max_rate is not None and not isinstance(max_rate, bool):
@@ -804,7 +795,13 @@ def calculate_depletion_velocity(
                     d_diff = d_end - d_start
                     if d_diff <= 0:
                         return 0.0
-                    velocity = round(float(d_diff / d_days), 2)
+                    d_vel = d_diff / d_days
+                    needs_float_round = d_vel.is_finite() and d_vel.adjusted() >= needed_prec - 4
+                    if d_vel.is_finite() and not needs_float_round:
+                        d_vel = d_vel.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+                    velocity = float(d_vel)
+                    if needs_float_round:
+                        velocity = round(velocity, 2)
             except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
                 return 0.0
             if math.isnan(velocity) or math.isinf(velocity):

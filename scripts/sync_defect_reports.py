@@ -444,10 +444,10 @@ def normalize_report_item(item: Dict[str, Any], default_idx: int = 1) -> Dict[st
     # Optional: platform
     normalized["platform"] = _first_non_empty_str(item.get("platform"), default=normalized["source"])
 
-    # Optional: url & post_url
+    # Required: url (string, empty if unavailable) & optional post_url
     url_val = _first_non_empty_str(item.get("url"), item.get("post_url"))
+    normalized["url"] = url_val
     if url_val:
-        normalized["url"] = url_val
         normalized["post_url"] = url_val
 
     # Required: title (string)
@@ -508,10 +508,10 @@ def normalize_report_item(item: Dict[str, Any], default_idx: int = 1) -> Dict[st
         summary = f"[{model}] {normalized['defect_category_ko']}: {title}"
     normalized["summary"] = summary
 
-    # Optional: verbatim_quote & raw_quote
+    # Required: verbatim_quote (string, empty if unavailable) & optional raw_quote
     quote = _first_non_empty_str(item.get("verbatim_quote"), item.get("raw_quote"))
+    normalized["verbatim_quote"] = quote
     if quote:
-        normalized["verbatim_quote"] = quote
         normalized["raw_quote"] = quote
 
     # Required: slang_tags (string[])
@@ -952,6 +952,11 @@ def sync_defect_reports(
     lock_ctx = FileLock(sync_lock_path, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout) if FileLock else None
 
     with lock_ctx if lock_ctx else contextlib.nullcontext():
+        if lock_ctx is not None and not getattr(lock_ctx, "acquired", True):
+            msg = f"Timed out acquiring sync lock at {sync_lock_path}; aborting sync_defect_reports."
+            logger.warning(msg)
+            raise TimeoutError(msg)
+
         # Discover and sort candidate source files
         existing_candidates = [p for p in all_target_paths if p.is_file()]
 

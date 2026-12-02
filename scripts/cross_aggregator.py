@@ -34,9 +34,39 @@ except ImportError:
 
 _YEAR_REGEX = re.compile(r"(?<!\d)(202[4-6])(?:(?!\d)|(?=\d{4}(?!\d)))")
 _COMMERCIAL_KEYWORDS = ("t4k", "masada", "van", "truck", "마사다", "이티밴", "1톤", "포터", "봉고")
-_TESLA_KEYWORDS = ("tesla", "테슬라", "model 3", "model y", "model s", "model x", "사이버트럭", "하이랜드")
-_HMG_KEYWORDS = ("ioniq", "아이오닉", "ev6", "ev9", "현대", "기아", "코나", "니로", "gv60", "genesis", "제네시스", "eg80", "egv70", "iccu", "e-gmp")
-_GLOBAL_KEYWORDS = ("벤츠", "benz", "eqe", "eqs", "eqb", "bmw", "i4", "ix3", "ix", "i7", "타이칸", "taycan", "포르쉐", "폴스타", "polestar", "볼트", "bolt", "얼티엄")
+_TESLA_KEYWORDS = ("tesla", "테슬라", "model 3", "model y", "model s", "model x", "사이버트럭", "cybertruck", "하이랜드", "주니퍼", "위버터빈")
+_HMG_KEYWORDS = ("hyundai", "kia", "genesis", "ioniq", "아이오닉", "현대", "기아", "제네시스", "코나", "kona", "니로", "niro", "포터", "porter", "봉고", "bongo", "gv60", "eg80", "egv70", "iccu", "e-gmp")
+_HMG_WORD_RE = re.compile(r"\b(?:ev3|ev6|ev9)\b")
+_GLOBAL_KEYWORDS = ("mercedes", "벤츠", "benz", "bmw", "포르쉐", "porsche", "타이칸", "taycan", "폴스타", "polestar", "chevrolet", "쉐보레", "equinox", "이쿼녹스", "볼트ev", "볼트 ev", "볼트euv", "볼트 euv", "bolt ev", "bolt euv", "얼티엄", "ultium", "tcam", "티캠", "mk c2")
+_GLOBAL_WORD_RE = re.compile(r"\b(?:eqa|eqb|eqe|eqs|i4|i5|i7|ix1|ix3|ix|bolt|gm)\b")
+_BYD_KEYWORDS = ("byd", "비와이디", "비야디", "바이드", "atto", "아토", "seal", "돌핀", "dolphin", "sealion", "씰리온", "씨라이언", "t4k", "dfsk", "동풍소콘", "masada", "마사다", "et-van", "etvan", "이티밴", "제이스모빌리티", "짱차", "짱깨차")
+
+
+def _match_brand_family_text(text: str) -> Optional[str]:
+    """Match a lowercase text fragment to one of the 4 brand families, or None if unmatched."""
+    if not text:
+        return None
+    if any(k in text for k in _TESLA_KEYWORDS):
+        return "Tesla"
+    if any(k in text for k in _HMG_KEYWORDS) or _HMG_WORD_RE.search(text):
+        return "Hyundai_Kia_Genesis"
+    if any(k in text for k in _GLOBAL_KEYWORDS) or _GLOBAL_WORD_RE.search(text):
+        return "Global_Imports"
+    if any(k in text for k in _BYD_KEYWORDS):
+        return "BYD_Chinese"
+    return None
+
+
+def _classify_brand_family(record: Dict[str, Any]) -> str:
+    """Classify record brand family primarily from target_vehicle before falling back to title/quote."""
+    veh = str(record.get("target_vehicle") or "").lower()
+    matched = _match_brand_family_text(veh)
+    if matched is not None:
+        return matched
+    title = str(record.get("post_title") or "").lower()
+    quote = str(record.get("raw_quote") or "").lower()
+    matched = _match_brand_family_text(f"{title} {quote}")
+    return matched if matched is not None else "BYD_Chinese"
 
 
 def _safe_finite_float(val: Any, default: float) -> float:
@@ -123,7 +153,7 @@ class CrossAggregator:
                 "brand_family": "Tesla",
                 "count": 0,
                 "sentiment_counts": {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0, "STRONGLY_NEGATIVE": 0},
-                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
                 "dsi_sum": 0.0,
                 "critical_defect_count": 0,  # DSI >= 7.5
                 "toxic_sentiment_count": 0,   # Polarity <= -0.70
@@ -134,7 +164,7 @@ class CrossAggregator:
                 "brand_family": "Hyundai / Kia / Genesis",
                 "count": 0,
                 "sentiment_counts": {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0, "STRONGLY_NEGATIVE": 0},
-                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
                 "dsi_sum": 0.0,
                 "critical_defect_count": 0,
                 "toxic_sentiment_count": 0,
@@ -145,7 +175,7 @@ class CrossAggregator:
                 "brand_family": "Global Imports (German/Euro/US)",
                 "count": 0,
                 "sentiment_counts": {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0, "STRONGLY_NEGATIVE": 0},
-                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
                 "dsi_sum": 0.0,
                 "critical_defect_count": 0,
                 "toxic_sentiment_count": 0,
@@ -156,7 +186,7 @@ class CrossAggregator:
                 "brand_family": "BYD & Chinese EVs",
                 "count": 0,
                 "sentiment_counts": {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0, "STRONGLY_NEGATIVE": 0},
-                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+                "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
                 "dsi_sum": 0.0,
                 "critical_defect_count": 0,
                 "toxic_sentiment_count": 0,
@@ -167,25 +197,13 @@ class CrossAggregator:
 
         clean_records = [r for r in (records or []) if isinstance(r, dict)]
         for r in clean_records:
-            veh = str(r.get("target_vehicle") or "").lower()
-            quote = str(r.get("raw_quote") or "").lower()
-            title = str(r.get("post_title") or "").lower()
-            combined = f"{veh} {quote} {title}"
-
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
             cat = str(r.get("category") or "parking").strip().lower() or "parking"
             dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
             pol = _safe_finite_float(r.get("polarity_score"), -0.5)
 
-            # Classify Brand Family
-            if any(k in combined for k in _TESLA_KEYWORDS):
-                target_key = "Tesla"
-            elif any(k in combined for k in _HMG_KEYWORDS):
-                target_key = "Hyundai_Kia_Genesis"
-            elif any(k in combined for k in _GLOBAL_KEYWORDS):
-                target_key = "Global_Imports"
-            else:
-                target_key = "BYD_Chinese"
+            # Classify Brand Family primarily from target_vehicle
+            target_key = _classify_brand_family(r)
 
             grp = brand_groups[target_key]
             grp["count"] += 1
@@ -510,9 +528,16 @@ class CrossAggregator:
         """
         clean_records = [r for r in (records or []) if isinstance(r, dict)]
 
-        target_platforms = ["bobaedream", "dcinside", "blind", "naver_cafe", "youtube"]
+        base_platforms = ["bobaedream", "dcinside", "blind", "naver_cafe", "clien", "pomppu"]
+        extra_platforms = sorted({
+            str(r.get("platform") or "").strip().lower()
+            for r in clean_records
+            if str(r.get("platform") or "").strip().lower() not in base_platforms
+            and str(r.get("platform") or "").strip()
+        })
+        target_platforms = base_platforms + extra_platforms
         sentiment_tiers = ["POSITIVE", "NEUTRAL", "NEGATIVE", "STRONGLY_NEGATIVE"]
-        categories = ["parking", "charging", "rain_driving", "hill_climbing"]
+        categories = ["parking", "charging", "rain_driving", "hill_climbing", "repair_as"]
         segments = ["Passenger EV", "Commercial EV"]
         brand_families = ["Tesla", "Hyundai_Kia_Genesis", "Global_Imports", "BYD_Chinese"]
 
@@ -532,16 +557,7 @@ class CrossAggregator:
             tier = r.get("sentiment_tier")
             cat = r.get("category")
             target_veh_lower = str(r.get("target_vehicle") or "").lower()
-            combined = f"{r.get('target_vehicle') or ''} {r.get('raw_quote') or ''} {r.get('post_title') or ''}".lower()
-
-            if any(k in combined for k in _TESLA_KEYWORDS):
-                brand_idx = brand_idx_map["Tesla"]
-            elif any(k in combined for k in _HMG_KEYWORDS):
-                brand_idx = brand_idx_map["Hyundai_Kia_Genesis"]
-            elif any(k in combined for k in _GLOBAL_KEYWORDS):
-                brand_idx = brand_idx_map["Global_Imports"]
-            else:
-                brand_idx = brand_idx_map["BYD_Chinese"]
+            brand_idx = brand_idx_map[_classify_brand_family(r)]
 
             p_idx = plat_idx_map.get(plat)
             t_idx = tier_idx_map.get(tier.strip().upper()) if isinstance(tier, str) else None

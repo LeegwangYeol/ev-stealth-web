@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -248,11 +249,16 @@ class TestJsonWriterAndRunnersHardening20261124(unittest.TestCase):
             corrupt_target = root / "corrupt_target.json"
             corrupt_target.write_text("{corrupt", encoding="utf-8")
 
+            rs_mod = sys.modules[run_scraper.ScraperPipeline.run.__module__]
+            isolated_repo = root / "isolated_repo"
+            isolated_repo.mkdir(parents=True, exist_ok=True)
             with run_scraper.ScraperPipeline(cache_fallback=False) as pipeline:
                 pipeline.harvest = MagicMock(return_value=([], {"bobaedream": 0, "dcinside": 0}))
-                with patch("run_scraper._resolve_web_reports_path", return_value=empty_mirror), \
-                     patch("run_scraper._resolve_root_reports_path", return_value=rich_mirror), \
-                     patch("run_scraper._resolve_public_reports_path", return_value=empty_mirror):
+                with patch.object(rs_mod, "REPO_ROOT", isolated_repo), \
+                     patch.object(rs_mod, "DEFAULT_OUTPUT_PATH", str(rich_mirror)), \
+                     patch.object(rs_mod, "_resolve_web_reports_path", return_value=empty_mirror), \
+                     patch.object(rs_mod, "_resolve_root_reports_path", return_value=rich_mirror), \
+                     patch.object(rs_mod, "_resolve_public_reports_path", return_value=empty_mirror):
                     pipeline.run(output_path=str(corrupt_target), dry_run=False)
 
             healed = json.loads(corrupt_target.read_text(encoding="utf-8"))

@@ -8,7 +8,7 @@ popular vehicle price/subsidy matrices.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, DecimalException, InvalidOperation, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_EVEN, localcontext
 from enum import Enum
 import math
 import re
@@ -118,59 +118,46 @@ def _to_finite_decimal(val: Any) -> Optional[Decimal]:
 
 
 def _safe_rate_percent(numerator: Any, denominator: Any) -> float:
-    """Compute rounded percentage (1 decimal) scaling numerator first to avoid float drift."""
+    """Compute rounded percentage (1 decimal) using exact integer/Decimal half-even rounding."""
     if numerator is None or denominator is None or isinstance(numerator, bool) or isinstance(denominator, bool):
         return 0.0
     clean_num = numerator.strip().replace(",", "") if isinstance(numerator, str) else numerator
     clean_den = denominator.strip().replace(",", "") if isinstance(denominator, str) else denominator
     if clean_num == "" or clean_den == "":
         return 0.0
-    use_decimal = isinstance(clean_num, Decimal) or isinstance(clean_den, Decimal)
-    if not use_decimal:
+    if type(clean_num) is int and type(clean_den) is int:
+        if clean_den <= 0 or clean_num <= 0:
+            return 0.0
+        q_tenths, rem = divmod(clean_num * 1000, clean_den)
+        if 2 * rem > clean_den or (2 * rem == clean_den and (q_tenths & 1)):
+            q_tenths += 1
         try:
-            if isinstance(clean_num, str) and _RE_PLAIN_INT.match(clean_num) and len(clean_num.lstrip("+-")) > 300:
-                raise OverflowError
-            if isinstance(clean_den, str) and _RE_PLAIN_INT.match(clean_den) and len(clean_den.lstrip("+-")) > 300:
-                raise OverflowError
-            num = float(clean_num)
-            den = float(clean_den)
-            if (
-                (math.isinf(num) and isinstance(clean_num, str) and clean_num.lstrip("+-").lower() not in ("inf", "infinity"))
-                or (math.isinf(den) and isinstance(clean_den, str) and clean_den.lstrip("+-").lower() not in ("inf", "infinity"))
-                or (num == 0.0 and isinstance(clean_num, str))
-                or (den == 0.0 and isinstance(clean_den, str))
-            ):
-                use_decimal = True
+            res = q_tenths / 10.0
         except OverflowError:
-            use_decimal = True
-        except (ValueError, TypeError):
             return 0.0
+        if math.isnan(res) or math.isinf(res):
+            return 0.0
+        return max(0.0, res)
 
-    if use_decimal:
-        d_num = _to_finite_decimal(clean_num)
-        d_den = _to_finite_decimal(clean_den)
-        if d_num is None or d_den is None or d_den <= 0 or d_num <= 0:
-            return 0.0
-        try:
-            with localcontext() as ctx:
-                ctx.prec = 34
-                raw_dec = (d_num / d_den) * Decimal(100)
-            raw = float(raw_dec)
-        except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
-            return 0.0
-        if math.isnan(raw) or math.isinf(raw):
-            return 0.0
-        return max(0.0, round(raw, 1))
-
-    if math.isnan(num) or math.isnan(den) or math.isinf(num) or math.isinf(den):
+    d_num = _to_finite_decimal(clean_num)
+    d_den = _to_finite_decimal(clean_den)
+    if d_num is None or d_den is None or d_den <= 0 or d_num <= 0:
         return 0.0
-    if den <= 0.0 or num <= 0.0:
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 34
+            raw_dec = (d_num / d_den) * Decimal(100)
+            if not raw_dec.is_finite():
+                return 0.0
+            needs_float_round = raw_dec.adjusted() >= 30
+            if not needs_float_round:
+                raw_dec = raw_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
+        raw = float(raw_dec)
+    except (DecimalException, ZeroDivisionError, OverflowError, ValueError, TypeError):
         return 0.0
-    scaled = num * 100.0
-    raw = (scaled / den) if not math.isinf(scaled) else ((num / den) * 100.0)
     if math.isnan(raw) or math.isinf(raw):
         return 0.0
-    return max(0.0, round(raw, 1))
+    return max(0.0, round(raw, 1) if needs_float_round else raw)
 
 
 def _first_not_none(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
@@ -1553,7 +1540,7 @@ class SubsidyPayload:
             r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
             if (r_ko and target in r_ko) or (r_en and target in r_en):
                 return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
-            if r_ko and r_ko in target:
+            if (r_ko and r_ko in target) or (r_en and r_en in target):
                 return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
 
         return None
