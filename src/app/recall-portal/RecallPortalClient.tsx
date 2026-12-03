@@ -561,7 +561,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
         vinDebounceTimerRef.current = null;
       }
       setIsSearchingVin(false);
-      const cleanVin = normalizeVinInput(vin);
+      const cleanVin = normalizeVinInput(vin, 17);
       const isExactLength = cleanVin.length === 17;
       vinInputRef.current = cleanVin;
       setVinInput(cleanVin);
@@ -605,6 +605,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     vinInputRef.current = clean;
     setVinInput(clean);
     setVinTouched(true);
+    setVinBlurred(false);
     setVinSubmitted(false);
 
     if (vinDebounceTimerRef.current) {
@@ -664,7 +665,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
       vinDebounceTimerRef.current = null;
     }
     setIsSearchingVin(false);
-    const clean = normalizeVinInput(vinInput);
+    const clean = normalizeVinInput(vinInput, 17);
     const result = decodeVinAndCheckRecalls(clean, initialDatabase);
     setCheckResult(result);
     focusResultSection();
@@ -1197,7 +1198,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     )}
                   </p>
                 ) : cleanVinLength > 0 ? (
-                  <p id="vin-counter-hint" role="status" aria-live="polite" className="mt-2 text-xs text-slate-300 flex items-center gap-1.5 font-medium">
+                  <p id="vin-counter-hint" className="mt-2 text-xs text-slate-300 flex items-center gap-1.5 font-medium">
                     <span>ℹ️ 차대번호 17자리 중 {cleanVinLength}자리 입력 중 (남은 자리: {17 - cleanVinLength}자리)</span>
                   </p>
                 ) : null}
@@ -1386,69 +1387,69 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
         {/* 3. Live Search Result Display */}
         {checkResult && (
-          <section
-            id="search-result-section"
-            tabIndex={-1}
-            aria-live="polite"
-            aria-labelledby="search-result-heading"
-            className="space-y-6 scroll-mt-24 focus:outline-none"
-          >
-            {!checkResult.valid ? (
-              <div
-                className="rounded-2xl p-6 sm:p-8 shadow-2xl border border-red-700 bg-gradient-to-br from-red-950 via-red-900 to-slate-950 text-white space-y-4"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="p-3 rounded-xl bg-black/40 text-2xl flex-shrink-0" aria-hidden="true">
-                    ⚠️
-                  </div>
-                  <div className="space-y-2 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-red-950 text-red-200 border border-red-700">
-                        {checkResult.mode === 'MODEL' ? '차종 선택 검증 안내' : '차대번호(VIN) 유효성 검증 실패'}
-                      </span>
-                      <span className="text-xs text-slate-300 break-all">
-                        입력값: <span className="font-mono text-amber-300 font-bold">{checkResult.query || '(선택 없음)'}</span>
-                      </span>
+          <div className="space-y-6">
+            <section
+              id="search-result-section"
+              tabIndex={-1}
+              aria-live="polite"
+              aria-labelledby="search-result-heading"
+              className="space-y-6 scroll-mt-24 focus:outline-none"
+            >
+              {!checkResult.valid ? (
+                <div
+                  className="rounded-2xl p-6 sm:p-8 shadow-2xl border border-red-700 bg-gradient-to-br from-red-950 via-red-900 to-slate-950 text-white space-y-4"
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="p-3 rounded-xl bg-black/40 text-2xl flex-shrink-0" aria-hidden="true">
+                      ⚠️
                     </div>
+                    <div className="space-y-2 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-red-950 text-red-200 border border-red-700">
+                          {checkResult.mode === 'MODEL' ? '차종 선택 검증 안내' : '차대번호(VIN) 유효성 검증 실패'}
+                        </span>
+                        <span className="text-xs text-slate-300 break-all">
+                          입력값: <span className="font-mono text-amber-300 font-bold">{checkResult.query || '(선택 없음)'}</span>
+                        </span>
+                      </div>
 
-                    <h2 id="search-result-heading" className="text-xl sm:text-2xl font-black text-white">
-                      {checkResult.mode === 'MODEL'
-                        ? '차종 선택 정보 확인 안내'
-                        : '차대번호 표준 규격(ISO 3779) 불일치 안내'}
-                    </h2>
+                      <h2 id="search-result-heading" className="text-xl sm:text-2xl font-black text-white">
+                        {checkResult.mode === 'MODEL'
+                          ? '차종 선택 정보 확인 안내'
+                          : '차대번호 표준 규격(ISO 3779) 불일치 안내'}
+                      </h2>
 
-                    <p className="text-sm text-red-200 leading-relaxed font-medium">
-                      {checkResult.validationError ||
-                        (checkResult.mode === 'MODEL'
-                          ? '제조사 및 모델명을 올바르게 선택해 주십시오.'
-                          : '입력하신 차대번호가 국제 표준 17자리 형식과 일치하지 않습니다.')}
-                    </p>
-
-                    <div className="pt-2 text-xs text-slate-300 space-y-1 bg-black/40 p-4 rounded-xl border border-red-800/60">
-                      <p className="font-semibold text-amber-300 flex items-center gap-1.5">
-                        <span aria-hidden="true">💡</span>{' '}
-                        {checkResult.mode === 'MODEL' ? '차종 선택 요령:' : '올바른 차대번호 확인 및 입력 요령:'}
+                      <p className="text-sm text-red-200 leading-relaxed font-medium">
+                        {checkResult.validationError ||
+                          (checkResult.mode === 'MODEL'
+                            ? '제조사 및 모델명을 올바르게 선택해 주십시오.'
+                            : '입력하신 차대번호가 국제 표준 17자리 형식과 일치하지 않습니다.')}
                       </p>
-                      {checkResult.mode === 'MODEL' ? (
-                        <ul className="list-disc list-inside space-y-1 text-slate-300 pt-1">
-                          <li>위 드롭다운에서 조회하실 <strong>제조사</strong>(예: 현대자동차, 기아, 테슬라 등)를 먼저 선택하십시오.</li>
-                          <li>이후 해당 제조사의 <strong>상세 모델</strong>(예: 아이오닉 5, EV6 등)을 선택해 주십시오.</li>
-                          <li>필요한 경우 특정 생산 연식을 지정하여 정밀 진단할 수 있습니다.</li>
-                        </ul>
-                      ) : (
-                        <ul className="list-disc list-inside space-y-1 text-slate-300 pt-1">
-                          <li>자동차등록증(차량등록증) 5번 항목 [차대번호] 17자리를 확인해 주십시오.</li>
-                          <li>차량 운전석 전면 유리창 하단 또는 운전석 B필러 도어 스티커에서도 확인 가능합니다.</li>
-                          <li>국제 규격상 숫자 1, 0과의 혼동을 막기 위해 <strong>I(아이), O(오), Q(큐)</strong>는 사용되지 않습니다.</li>
-                        </ul>
-                      )}
+
+                      <div className="pt-2 text-xs text-slate-300 space-y-1 bg-black/40 p-4 rounded-xl border border-red-800/60">
+                        <p className="font-semibold text-amber-300 flex items-center gap-1.5">
+                          <span aria-hidden="true">💡</span>{' '}
+                          {checkResult.mode === 'MODEL' ? '차종 선택 요령:' : '올바른 차대번호 확인 및 입력 요령:'}
+                        </p>
+                        {checkResult.mode === 'MODEL' ? (
+                          <ul className="list-disc list-inside space-y-1 text-slate-300 pt-1">
+                            <li>위 드롭다운에서 조회하실 <strong>제조사</strong>(예: 현대자동차, 기아, 테슬라 등)를 먼저 선택하십시오.</li>
+                            <li>이후 해당 제조사의 <strong>상세 모델</strong>(예: 아이오닉 5, EV6 등)을 선택해 주십시오.</li>
+                            <li>필요한 경우 특정 생산 연식을 지정하여 정밀 진단할 수 있습니다.</li>
+                          </ul>
+                        ) : (
+                          <ul className="list-disc list-inside space-y-1 text-slate-300 pt-1">
+                            <li>자동차등록증(차량등록증) 5번 항목 [차대번호] 17자리를 확인해 주십시오.</li>
+                            <li>차량 운전석 전면 유리창 하단 또는 운전석 B필러 도어 스티커에서도 확인 가능합니다.</li>
+                            <li>국제 규격상 숫자 1, 0과의 혼동을 막기 위해 <strong>I(아이), O(오), Q(큐)</strong>는 사용되지 않습니다.</li>
+                          </ul>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <>
-                {/* Overall Risk Banner */}
+              ) : (
+                /* Overall Risk Banner */
                 <div
                   className={`rounded-2xl p-6 shadow-2xl border ${
                     checkResult.overallRiskGrade === 'CRITICAL'
@@ -1525,6 +1526,12 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     </div>
                   </div>
                 </div>
+              )}
+            </section>
+
+            {/* Interactive & detailed search result cards kept outside the aria-live region */}
+            {checkResult.valid && (
+              <div className="space-y-6">
 
                 {/* Battery Safety Profile Card & Underground Parking Advisory */}
                 {checkResult.batteryProfile && (
@@ -1659,9 +1666,9 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     ))
                   )}
                 </div>
-              </>
+              </div>
             )}
-          </section>
+          </div>
         )}
 
         {/* 4. Battery Safety Directory (공개 배터리 제조사 및 지하주차장 안전 가이드) */}

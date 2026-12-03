@@ -26,6 +26,7 @@ from tracker.subsidy_models import (
     RegionRecord,
     SubsidyMetadata,
     SubsidyPayload,
+    _krw_to_billion_rounded,
     _safe_rate_percent,
 )
 
@@ -1023,20 +1024,8 @@ def build_initial_baseline(regions: Optional[List[Any]] = None) -> SubsidyPayloa
             remaining_budget_krw=0,
         )
 
-    try:
-        total_budget_billion = round(total_budget_sum / 1_000_000_000, 1)
-    except OverflowError:
-        try:
-            total_budget_billion = float(total_budget_sum // 1_000_000_000)
-        except OverflowError:
-            total_budget_billion = 0.0
-    try:
-        disbursed_budget_billion = max(0.0, round(disbursed_budget_sum / 1_000_000_000, 1))
-    except OverflowError:
-        try:
-            disbursed_budget_billion = max(0.0, float(disbursed_budget_sum // 1_000_000_000))
-        except OverflowError:
-            disbursed_budget_billion = 0.0
+    total_budget_billion = _krw_to_billion_rounded(total_budget_sum)
+    disbursed_budget_billion = _krw_to_billion_rounded(disbursed_budget_sum)
 
     summary = NationwideSummary(
         total_announced_units=total_announced,

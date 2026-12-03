@@ -123,7 +123,6 @@ export default class SubsidyErrorBoundary extends Component<Props, State> {
               ref={this.retryButtonRef}
               type="button"
               onClick={this.handleReset}
-              aria-label={retryText === '다시 계산 시도' ? '보조금 계산 다시 시도' : retryText}
               className="px-4 py-2.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
             >
               <span aria-hidden="true">🔄</span>

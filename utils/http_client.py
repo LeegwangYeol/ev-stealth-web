@@ -99,6 +99,7 @@ _SRV6_SID_PREFIX = ipaddress.IPv6Network("5f00::/16")
 _IPV4_TRANSLATED_PREFIX = ipaddress.IPv6Network("::ffff:0:0/96")
 _IPV4_COMPAT_PREFIX = ipaddress.IPv6Network("::/96")
 _RE_URL_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_RE_LONE_SURROGATES = re.compile(r"[\ud800-\udfff]")
 
 
 def is_safe_ip(ip: Union[ipaddress.IPv4Address, ipaddress.IPv6Address]) -> bool:
@@ -166,6 +167,8 @@ def is_safe_url(
         return False, "Empty URL"
     if _RE_URL_CONTROL_CHARS.search(url_str):
         return False, "SSRF blocked: URL contains control characters"
+    if _RE_LONE_SURROGATES.search(url_str):
+        return False, "SSRF blocked: URL contains invalid Unicode surrogate"
 
     try:
         parsed = urllib.parse.urlsplit(url_str)
@@ -318,7 +321,7 @@ def encode_euc_kr_query(param: Union[str, Dict[str, Any], None]) -> str:
 
     pairs = []
     for k, v in param.items():
-        k_str = urllib.parse.quote(str(k))
+        k_str = urllib.parse.quote(str(k), errors="replace")
         v_str = str(v)
         try:
             v_enc = urllib.parse.quote(v_str.encode("euc-kr"))
@@ -1153,7 +1156,7 @@ class SafeHttpClient:
 
     def _cache_key(self, url: str) -> str:
         norm = (url or "").strip()
-        return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        return hashlib.sha256(norm.encode("utf-8", errors="surrogatepass")).hexdigest()
 
     def get_cached_response(self, url: str) -> Optional[Tuple[int, str, bytes]]:
         """Retrieve cached (status_code, decoded_text, raw_bytes) if present."""
@@ -1179,7 +1182,7 @@ class SafeHttpClient:
                     status = int(data.get("status", 200))
                     text = str(data.get("text", ""))
                     raw_hex = data.get("raw_hex", "")
-                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8")
+                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8", errors="replace")
                     with self._cache_lock:
                         self._memory_cache[key] = {
                             "status": status,

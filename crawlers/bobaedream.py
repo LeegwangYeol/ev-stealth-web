@@ -28,6 +28,7 @@ from crawlers.base_crawler import (
     _has_class_token,
     _has_unsafe_authority,
     _is_safe_client_url,
+    _is_self_closing_attrs,
     _iter_tag_elements,
     _mask_comments_and_scripts,
     _normalize_limit,
@@ -761,7 +762,7 @@ class BobaeDreamCrawler(BaseCrawler):
             match = open_pattern.search(masked, pos)
             if not match:
                 break
-            if match.group(0).rstrip(">").rstrip().endswith("/"):
+            if _is_self_closing_attrs(match.group(0).rstrip()[:-1]):
                 pos = match.end()
                 continue
             start_idx = match.end()
@@ -784,7 +785,7 @@ class BobaeDreamCrawler(BaseCrawler):
                         end_idx = m.start()
                         next_pos = gt_idx + 1
                         break
-                elif not tag_attrs.rstrip().endswith("/"):
+                elif not _is_self_closing_attrs(tag_attrs):
                     depth += 1
             results.append(html_str[start_idx:end_idx])
             pos = next_pos
@@ -953,14 +954,14 @@ class BobaeDreamCrawler(BaseCrawler):
         if not html_content or not isinstance(html_content, str) or not html_content.strip():
             return {
                 "platform": "bobaedream",
-                "post_id": str(post_id) if post_id is not None else "",
-                "url": post_url or "",
+                "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
+                "url": _strip_lone_surrogates(post_url or ""),
                 "title": "",
                 "content": "",
                 "comments": [],
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "author": "",
-                "board_code": board_code,
+                "board_code": _strip_lone_surrogates(str(board_code)) if board_code is not None else "",
                 "is_deleted": True,
                 "status": "empty_content",
             }
@@ -970,14 +971,14 @@ class BobaeDreamCrawler(BaseCrawler):
         if is_blocked:
             return {
                 "platform": "bobaedream",
-                "post_id": str(post_id) if post_id is not None else "",
-                "url": post_url or "",
+                "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
+                "url": _strip_lone_surrogates(post_url or ""),
                 "title": "",
                 "content": "",
                 "comments": [],
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "author": "",
-                "board_code": board_code,
+                "board_code": _strip_lone_surrogates(str(board_code)) if board_code is not None else "",
                 "is_deleted": block_reason == "deleted_post",
                 "is_restricted": block_reason in ("restricted_post", "cloudflare_challenge", "abnormal_access_blocked", "ip_blocked", "captcha_challenge"),
                 "status": block_reason,
@@ -1124,7 +1125,7 @@ class BobaeDreamCrawler(BaseCrawler):
             "comments": [_strip_lone_surrogates(c) if isinstance(c, str) else c for c in comments],
             "created_at": created_at_iso,
             "author": _strip_lone_surrogates(author),
-            "board_code": board_code,
+            "board_code": _strip_lone_surrogates(str(board_code)) if board_code is not None else "",
         }
 
     def fetch_post(

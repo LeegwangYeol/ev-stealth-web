@@ -25,7 +25,7 @@ logger = logging.getLogger("BaseCrawler")
 
 MAX_POST_CACHE_SIZE: int = 500
 _RE_SEMICOLON_HTML_ENTITY = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);")
-_RE_OPEN_COMMENT_OR_SCRIPT = re.compile(r"<!--|<(script|style)\b[^>]*>", re.IGNORECASE)
+_RE_OPEN_COMMENT_OR_SCRIPT = re.compile(r"<!--|<(script|style)(?=[\s>/])", re.IGNORECASE)
 _RE_CLOSE_SCRIPT = re.compile(r"</script\s*>", re.IGNORECASE)
 _RE_CLOSE_STYLE = re.compile(r"</style\s*>", re.IGNORECASE)
 
@@ -73,16 +73,27 @@ def _mask_comments_and_scripts(html_str: str) -> str:
             pos = close_end
         else:
             tag_name = tag_group.lower()
-            if not has_close_tag[tag_name]:
+            gt_idx = _find_tag_end(html_str, m.end())
+            if gt_idx == -1:
                 parts.append(html_str[pos:m.end()])
                 pos = m.end()
                 continue
+            tag_attrs = html_str[m.end() : gt_idx]
+            if _is_self_closing_attrs(tag_attrs):
+                parts.append(html_str[pos:m.start()])
+                parts.append(" " * (gt_idx + 1 - m.start()))
+                pos = gt_idx + 1
+                continue
+            if not has_close_tag[tag_name]:
+                parts.append(html_str[pos : gt_idx + 1])
+                pos = gt_idx + 1
+                continue
             close_re = _RE_CLOSE_SCRIPT if tag_name == "script" else _RE_CLOSE_STYLE
-            close_m = close_re.search(html_str, m.end())
+            close_m = close_re.search(html_str, gt_idx + 1)
             if close_m is None:
                 has_close_tag[tag_name] = False
-                parts.append(html_str[pos:m.end()])
-                pos = m.end()
+                parts.append(html_str[pos : gt_idx + 1])
+                pos = gt_idx + 1
                 continue
             parts.append(html_str[pos:m.start()])
             parts.append(" " * (close_m.end() - m.start()))
@@ -167,6 +178,46 @@ def _extract_attr_value(attrs: str, attr_name: str) -> Optional[str]:
             if name.lower() == target:
                 return val
     return None
+
+
+def _is_self_closing_attrs(attrs: str) -> bool:
+    """Return True if tag attributes end with a self-closing '/' outside quoted/unquoted values."""
+    if not attrs or not attrs.rstrip().endswith("/"):
+        return False
+    n = len(attrs)
+    i = 0
+    trailing_slash = False
+    while i < n:
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if attrs[i] == "/":
+            trailing_slash = True
+            i += 1
+            continue
+        trailing_slash = False
+        name_start = i
+        while i < n and not attrs[i].isspace() and attrs[i] not in ("=", ">", "/"):
+            i += 1
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i < n and attrs[i] == "=":
+            i += 1
+            while i < n and attrs[i].isspace():
+                i += 1
+            if i < n and attrs[i] in ('"', "'"):
+                q = attrs[i]
+                end_q = attrs.find(q, i + 1)
+                if end_q == -1:
+                    return False
+                i = end_q + 1
+            else:
+                while i < n and not attrs[i].isspace() and attrs[i] != ">":
+                    i += 1
+        elif i == name_start:
+            i += 1
+    return trailing_slash
 
 
 def _has_class_token(attrs: str, token: str, partial: bool = False) -> bool:
@@ -314,7 +365,7 @@ def _extract_balanced_elements_from_masked(
             break
         attrs = masked_html[m.end() : gt_idx]
         body_start = gt_idx + 1
-        if attrs.rstrip().endswith("/") or not attr_predicate(attrs):
+        if _is_self_closing_attrs(attrs) or not attr_predicate(attrs):
             pos = body_start
             continue
 
@@ -342,7 +393,7 @@ def _extract_balanced_elements_from_masked(
                     end_idx = tm.start()
                     next_pos = t_gt + 1
                     break
-            elif not t_attrs.rstrip().endswith("/"):
+            elif not _is_self_closing_attrs(t_attrs):
                 depth += 1
 
         results.append((attrs, orig_html[body_start:end_idx]))
@@ -400,7 +451,7 @@ def _iter_tag_elements(
                 yield tname, attrs, orig_html[body_start:m.start()]
         else:
             attrs = masked_html[m.end() : gt_idx]
-            if attrs.rstrip().endswith("/"):
+            if _is_self_closing_attrs(attrs):
                 continue
             stk = stacks.setdefault(tname, [])
             if not allow_nesting:
@@ -441,7 +492,7 @@ def _strip_elements_by_class(
                     spans.append((open_start, pos))
         else:
             attrs = html_str[m.end() : gt_idx]
-            if attrs.rstrip().endswith("/"):
+            if _is_self_closing_attrs(attrs):
                 continue
             is_target = _has_class_token(attrs, class_token, partial=partial)
             stacks.setdefault(tname, []).append((m.start(), is_target))
@@ -657,7 +708,11 @@ class BaseCrawler(abc.ABC):
         if not raw_url or not isinstance(raw_url, str) or not raw_url.strip():
             return None
         eff_url = _unescape_url_entities(raw_url.strip()).strip()
-        if not eff_url or any(ord(c) < 32 or ord(c) == 127 for c in eff_url):
+        if (
+            not eff_url
+            or any(ord(c) < 32 or ord(c) == 127 for c in eff_url)
+            or _RE_LONE_SURROGATES.search(eff_url)
+        ):
             return None
         try:
             parsed_input = urllib.parse.urlsplit(eff_url)
@@ -670,7 +725,10 @@ class BaseCrawler(abc.ABC):
                 return None
 
         eff_base = base_url if isinstance(base_url, str) and base_url.strip() else self.base_url
-        if isinstance(eff_base, str) and any(ord(c) < 32 or ord(c) == 127 for c in eff_base):
+        if isinstance(eff_base, str) and (
+            any(ord(c) < 32 or ord(c) == 127 for c in eff_base)
+            or _RE_LONE_SURROGATES.search(eff_base)
+        ):
             return None
         if eff_url.startswith("//"):
             base_scheme = "https"
@@ -686,7 +744,7 @@ class BaseCrawler(abc.ABC):
             if eff_base and isinstance(eff_base, str):
                 eff_url = urllib.parse.urljoin(eff_base.strip(), eff_url)
 
-        if any(ord(c) < 32 or ord(c) == 127 for c in eff_url):
+        if any(ord(c) < 32 or ord(c) == 127 for c in eff_url) or _RE_LONE_SURROGATES.search(eff_url):
             return None
         try:
             parsed_out = urllib.parse.urlsplit(eff_url)

@@ -105,6 +105,7 @@ JOURNALISTIC_WIRE_REGEXES: Tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:밝혔다|전했다|보도했다|배포했다)\b"),
     re.compile(r"연합뉴스|뉴시스|뉴스1"),
 )
+_RE_STRONG_WIRE_REPORT_VERBS: re.Pattern[str] = re.compile(r"(?:보도했다|배포했다)\b")
 RE_AS_KEYWORD: re.Pattern[str] = re.compile(r"(?<![a-zA-Z0-9])(?:as|a/s)(?![a-zA-Z0-9])", re.IGNORECASE)
 _RE_BOUNDED_CATEGORY_KEYWORDS: Dict[str, re.Pattern[str]] = {
     "ota": re.compile(r"(?<![a-zA-Z])ota(?![a-zA-Z])", re.IGNORECASE),
@@ -614,13 +615,13 @@ class SpamFilter:
             if pattern.search(text_str):
                 # Protect owner reports that mention reporting/filing to government agencies or quoting mechanics/advisors
                 # unless strong journalistic wire markers appear
-                if pattern.pattern in (r"국토부", r"국토교통부", r"산업부", r"리콜 발표", r"에 따르면"):
+                if pattern.pattern in (r"국토부", r"국토교통부", r"산업부", r"리콜 발표", r"에 따르면", r"밝혔다\b", r"전했다\b"):
                     has_journalistic_wire = any(
                         p.search(text_str)
                         for p in JOURNALISTIC_WIRE_REGEXES
-                        if p.pattern != r"에 따르면"
-                    )
-                    if pattern.pattern == r"에 따르면":
+                        if p.pattern not in (r"에 따르면", r"(?:밝혔다|전했다|보도했다|배포했다)\b")
+                    ) or (_RE_STRONG_WIRE_REPORT_VERBS.search(text_str) is not None)
+                    if pattern.pattern in (r"에 따르면", r"밝혔다\b", r"전했다\b"):
                         if not has_journalistic_wire and (is_owner_complaint or has_ownership_anchor):
                             continue
                     elif not has_journalistic_wire and (has_ownership_anchor or "신고" in text_str or "접수" in text_str or "민원" in text_str or has_defect_symptom):

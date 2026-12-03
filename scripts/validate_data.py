@@ -192,23 +192,55 @@ def validate_database(
                 errors.append(f"{prefix} Invalid id type '{type(raw_id).__name__}'")
                 continue
 
-            slang_terms = raw_rec.get("slang_terms")
-            if not isinstance(slang_terms, list):
-                slang_terms = [str(slang_terms)] if slang_terms is not None else []
+            raw_slang = raw_rec.get("slang_terms")
+            if "slang_terms" in raw_rec and raw_slang is not None and not isinstance(raw_slang, list):
+                errors.append(f"{prefix} Field 'slang_terms' must be a list, got {type(raw_slang).__name__}")
+                slang_terms: List[Any] = []
+            else:
+                slang_terms = raw_slang if isinstance(raw_slang, list) else []
+
+            required_str_fields = (
+                "platform",
+                "board_name",
+                "post_url",
+                "post_title",
+                "target_vehicle",
+                "category",
+                "defect_topic",
+                "raw_quote",
+                "severity",
+            )
+            str_values: Dict[str, str] = {}
+            for fname in required_str_fields:
+                fval = raw_rec.get(fname)
+                if fname in raw_rec and fval is not None and not isinstance(fval, str):
+                    errors.append(f"{prefix} Field '{fname}' must be a string, got {type(fval).__name__}")
+                    str_values[fname] = ""
+                else:
+                    str_values[fname] = fval if isinstance(fval, str) else ""
+
+            raw_collected_at = raw_rec.get("collected_at")
+            if "collected_at" in raw_rec and raw_collected_at is not None and not isinstance(raw_collected_at, str):
+                errors.append(
+                    f"{prefix} Field 'collected_at' must be a string, got {type(raw_collected_at).__name__}"
+                )
+                collected_at_val = ""
+            else:
+                collected_at_val = raw_collected_at if isinstance(raw_collected_at, str) else ""
 
             rec = ComplaintRecord(
                 id=raw_id.strip() if isinstance(raw_id, str) else (str(raw_id) if raw_id is not None else ""),
-                platform=str(raw_rec.get("platform") or ""),
-                board_name=str(raw_rec.get("board_name") or ""),
-                post_url=str(raw_rec.get("post_url") or ""),
-                post_title=str(raw_rec.get("post_title") or ""),
-                target_vehicle=str(raw_rec.get("target_vehicle") or ""),
-                category=str(raw_rec.get("category") or ""),
-                defect_topic=str(raw_rec.get("defect_topic") or ""),
-                raw_quote=str(raw_rec.get("raw_quote") or ""),
+                platform=str_values["platform"],
+                board_name=str_values["board_name"],
+                post_url=str_values["post_url"],
+                post_title=str_values["post_title"],
+                target_vehicle=str_values["target_vehicle"],
+                category=str_values["category"],
+                defect_topic=str_values["defect_topic"],
+                raw_quote=str_values["raw_quote"],
                 slang_terms=slang_terms,
-                severity=str(raw_rec.get("severity") or "functional_failure"),
-                collected_at=str(raw_rec.get("collected_at") or "")
+                severity=str_values["severity"],
+                collected_at=collected_at_val,
             )
             valid, rec_errors = rec.validate()
             if not valid:
@@ -293,6 +325,13 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
         for req_key in ("version", "generated_at", "policy_year", "currency"):
             if req_key not in metadata:
                 errors.append(f"Metadata missing required key '{req_key}'")
+        for str_key in ("version", "generated_at", "currency"):
+            if str_key in metadata and (not isinstance(metadata[str_key], str) or not metadata[str_key].strip()):
+                errors.append(f"Metadata '{str_key}' must be a non-empty string, got {metadata[str_key]!r}")
+        if "policy_year" in metadata:
+            policy_year = metadata["policy_year"]
+            if not isinstance(policy_year, int) or isinstance(policy_year, bool) or policy_year <= 0:
+                errors.append(f"Metadata 'policy_year' must be a positive integer, got {policy_year!r}")
 
     # 2. Alert thresholds validation
     alert_thresholds = data.get("alert_thresholds")
@@ -620,6 +659,9 @@ def validate_models_matrix(file_path: Union[str, Path]) -> Tuple[bool, List[str]
         for rf in req_fields:
             if rf not in m:
                 errors.append(f"{prefix} Missing required field '{rf}'")
+        for str_field in ("name_ko", "manufacturer", "battery_type"):
+            if str_field in m and (not isinstance(m[str_field], str) or not m[str_field].strip()):
+                errors.append(f"{prefix} Field '{str_field}' must be a non-empty string, got {m[str_field]!r}")
 
         cap = m.get("battery_capacity_kwh")
         if "battery_capacity_kwh" in m and (not _is_finite_number(cap) or cap <= 0):
@@ -691,6 +733,9 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
     for req_k in ("generated_at", "pipeline_version", "statistics", "reports"):
         if req_k not in data:
             errors.append(f"Missing required top-level key '{req_k}'")
+    for top_str_k in ("generated_at", "pipeline_version"):
+        if top_str_k in data and (not isinstance(data[top_str_k], str) or not data[top_str_k].strip()):
+            errors.append(f"Top-level '{top_str_k}' must be a non-empty string, got {data[top_str_k]!r}")
 
     raw_stats = data.get("statistics")
     if not isinstance(raw_stats, dict):

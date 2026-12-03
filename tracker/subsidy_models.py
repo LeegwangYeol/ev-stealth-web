@@ -160,6 +160,42 @@ def _safe_rate_percent(numerator: Any, denominator: Any) -> float:
     return max(0.0, round(raw, 1) if needs_float_round else raw)
 
 
+def _krw_to_billion_rounded(krw_amount: Any) -> float:
+    """Convert a KRW amount to billion KRW rounded to 1 decimal using exact ROUND_HALF_EVEN."""
+    if krw_amount is None or isinstance(krw_amount, bool):
+        return 0.0
+    if type(krw_amount) is int:
+        if krw_amount <= 0:
+            return 0.0
+        q_tenths, rem = divmod(krw_amount, 100_000_000)
+        if 2 * rem > 100_000_000 or (2 * rem == 100_000_000 and (q_tenths & 1)):
+            q_tenths += 1
+        try:
+            res = q_tenths / 10.0
+        except OverflowError:
+            return 0.0
+        return 0.0 if (math.isnan(res) or math.isinf(res) or res <= 0.0) else res
+
+    d_val = _to_finite_decimal(krw_amount)
+    if d_val is None or d_val <= 0:
+        return 0.0
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 50
+            billions = d_val / Decimal(1_000_000_000)
+            if not billions.is_finite():
+                return 0.0
+            needs_float_round = billions.adjusted() >= 48
+            if not needs_float_round:
+                billions = billions.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
+        res = float(billions)
+        if math.isnan(res) or math.isinf(res) or res <= 0.0:
+            return 0.0
+        return round(res, 1) if needs_float_round else res
+    except (DecimalException, OverflowError, ValueError, TypeError):
+        return 0.0
+
+
 def _first_not_none(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
     """Return the value of the first key in `keys` present in `data` whose value is not None."""
     for k in keys:
@@ -729,7 +765,7 @@ class RegionRecord:
                     if base_ko in ko_variants:
                         return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
                     tokens = [tok for tok in re.split(r"[\s()·,/]+", m_ko) if tok]
-                    if target in tokens:
+                    if target in tokens or any(tok in ko_variants for tok in tokens):
                         return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
                 if m_en and m_en in en_variants:
                     return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
@@ -927,31 +963,37 @@ _REGION_LOOKUP_ALIAS_MAP: Dict[str, tuple[str, ...]] = {
     "강원": ("kr-42", "강원특별자치도", "gangwon"),
     "강원도": ("kr-42", "강원특별자치도", "gangwon"),
     "충북": ("kr-43", "충청북도", "chungbuk"),
+    "충북도": ("kr-43", "충청북도", "chungbuk"),
     "충청북": ("kr-43", "충청북도", "chungbuk"),
     "충청북도": ("kr-43", "충청북도", "chungbuk"),
     "chungcheongbuk": ("kr-43", "충청북도", "chungbuk"),
     "chungcheongbuk-do": ("kr-43", "충청북도", "chungbuk"),
     "충남": ("kr-44", "충청남도", "chungnam"),
+    "충남도": ("kr-44", "충청남도", "chungnam"),
     "충청남": ("kr-44", "충청남도", "chungnam"),
     "충청남도": ("kr-44", "충청남도", "chungnam"),
     "chungcheongnam": ("kr-44", "충청남도", "chungnam"),
     "chungcheongnam-do": ("kr-44", "충청남도", "chungnam"),
     "전북": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "전북도": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전라북": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전라북도": ("kr-45", "전북특별자치도", "jeonbuk"),
     "jeollabuk": ("kr-45", "전북특별자치도", "jeonbuk"),
     "jeollabuk-do": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전남": ("kr-46", "전라남도", "jeonnam"),
+    "전남도": ("kr-46", "전라남도", "jeonnam"),
     "전라남": ("kr-46", "전라남도", "jeonnam"),
     "전라남도": ("kr-46", "전라남도", "jeonnam"),
     "jeollanam": ("kr-46", "전라남도", "jeonnam"),
     "jeollanam-do": ("kr-46", "전라남도", "jeonnam"),
     "경북": ("kr-47", "경상북도", "gyeongbuk"),
+    "경북도": ("kr-47", "경상북도", "gyeongbuk"),
     "경상북": ("kr-47", "경상북도", "gyeongbuk"),
     "경상북도": ("kr-47", "경상북도", "gyeongbuk"),
     "gyeongsangbuk": ("kr-47", "경상북도", "gyeongbuk"),
     "gyeongsangbuk-do": ("kr-47", "경상북도", "gyeongbuk"),
     "경남": ("kr-48", "경상남도", "gyeongnam"),
+    "경남도": ("kr-48", "경상남도", "gyeongnam"),
     "경상남": ("kr-48", "경상남도", "gyeongnam"),
     "경상남도": ("kr-48", "경상남도", "gyeongnam"),
     "gyeongsangnam": ("kr-48", "경상남도", "gyeongnam"),
@@ -968,6 +1010,28 @@ _EN_FULL_PROVINCE_ALIASES: Dict[str, str] = {
     "gyeongsangbuk": "gyeongbuk",
     "gyeongsangnam": "gyeongnam",
 }
+
+_EN_SHORT_TO_ALL_EN_ALIASES: Dict[str, tuple[str, ...]] = {}
+for _full_en, _short_en in _EN_FULL_PROVINCE_ALIASES.items():
+    _EN_SHORT_TO_ALL_EN_ALIASES.setdefault(_short_en, (_short_en,))
+    _EN_SHORT_TO_ALL_EN_ALIASES[_short_en] = _EN_SHORT_TO_ALL_EN_ALIASES[_short_en] + (_full_en,)
+
+_GENERIC_REGION_QUERY_TERMS: frozenset[str] = frozenset({
+    "특별시",
+    "광역시",
+    "특별자치시",
+    "특별자치도",
+    "자치시",
+    "자치도",
+    "북도",
+    "남도",
+    "city",
+    "province",
+    "special city",
+    "metropolitan city",
+    "do",
+    "si",
+})
 
 
 @dataclass
@@ -1051,41 +1115,32 @@ class PopularModelEntry:
                     break
         if entry is None:
             code_lower = code_str.lower()
+            candidate_en_keys: List[str] = []
             mapped_en = _ISO_ALIAS_MAP.get(code_str.upper())
             if mapped_en:
-                iso_cands = _EN_TO_ISO_CODES.get(mapped_en, ())
-                ko_cands = _EN_TO_KO_ALIASES.get(mapped_en, ())
+                candidate_en_keys.append(mapped_en)
+            else:
+                for ko_key, en_key in _KO_REGION_ALIAS_MAP.items():
+                    if (ko_key in code_str or en_key in code_lower) and en_key not in candidate_en_keys:
+                        candidate_en_keys.append(en_key)
+                for full_en, short_en in _EN_FULL_PROVINCE_ALIASES.items():
+                    if full_en in code_lower and short_en not in candidate_en_keys:
+                        candidate_en_keys.append(short_en)
+            for en_key in candidate_en_keys:
+                en_cands = _EN_SHORT_TO_ALL_EN_ALIASES.get(en_key, (en_key,))
+                iso_cands = _EN_TO_ISO_CODES.get(en_key, ())
+                ko_cands = _EN_TO_KO_ALIASES.get(en_key, ())
                 for k, v in self.regional_subsidy_samples.items():
                     k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
                     if (
-                        mapped_en in k_lower
+                        any(en_c in k_lower for en_c in en_cands)
                         or k_lower in iso_cands
                         or any(ko_c in k_lower for ko_c in ko_cands)
                     ):
                         entry = v
                         break
-            if entry is None:
-                matched_en_keys: List[str] = []
-                for ko_key, en_key in _KO_REGION_ALIAS_MAP.items():
-                    if ko_key in code_str or en_key in code_lower:
-                        matched_en_keys.append(en_key)
-                for full_en, short_en in _EN_FULL_PROVINCE_ALIASES.items():
-                    if full_en in code_lower and short_en not in matched_en_keys:
-                        matched_en_keys.append(short_en)
-                for en_key in matched_en_keys:
-                    iso_cands = _EN_TO_ISO_CODES.get(en_key, ())
-                    ko_cands = _EN_TO_KO_ALIASES.get(en_key, ())
-                    for k, v in self.regional_subsidy_samples.items():
-                        k_lower = unicodedata.normalize("NFC", str(k)).strip().lower()
-                        if (
-                            en_key in k_lower
-                            or k_lower in iso_cands
-                            or any(ko_c in k_lower for ko_c in ko_cands)
-                        ):
-                            entry = v
-                            break
-                    if entry is not None:
-                        break
+                if entry is not None:
+                    break
         if entry is None:
             return 0
         if isinstance(entry, (int, float, str, Decimal)) and not isinstance(entry, bool):
@@ -1349,10 +1404,7 @@ class NationwideSummary:
         if tb_billion_raw is not None:
             tb_billion = max(0.0, _safe_float(tb_billion_raw, 0.0))
         elif exact_tb_krw is not None:
-            try:
-                tb_billion = max(0.0, round(_safe_float(exact_tb_krw, 0.0) / 1_000_000_000, 1))
-            except (OverflowError, ValueError, TypeError):
-                tb_billion = 0.0
+            tb_billion = _krw_to_billion_rounded(exact_tb_krw)
         else:
             tb_billion = 0.0
 
@@ -1362,10 +1414,7 @@ class NationwideSummary:
         if db_billion_raw is not None:
             db_billion = max(0.0, _safe_float(db_billion_raw, 0.0))
         elif exact_db_krw is not None:
-            try:
-                db_billion = max(0.0, round(_safe_float(exact_db_krw, 0.0) / 1_000_000_000, 1))
-            except (OverflowError, ValueError, TypeError):
-                db_billion = 0.0
+            db_billion = _krw_to_billion_rounded(exact_db_krw)
         else:
             db_billion = 0.0
 
@@ -1534,14 +1583,15 @@ class SubsidyPayload:
                     if cand in (r_id, r_iso, r_code, r_ko, r_en):
                         return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
 
-        # 3. Substring match on Korean name or English name
-        for r in self.regions:
-            r_ko = unicodedata.normalize("NFC", str(((r.get("name_ko") or r.get("name") or r.get("region_name")) if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
-            r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
-            if (r_ko and target in r_ko) or (r_en and target in r_en):
-                return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
-            if (r_ko and r_ko in target) or (r_en and r_en in target):
-                return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
+        # 3. Substring match on Korean name or English name (require len >= 2 and non-generic term)
+        if len(target) >= 2 and target not in _GENERIC_REGION_QUERY_TERMS:
+            for r in self.regions:
+                r_ko = unicodedata.normalize("NFC", str(((r.get("name_ko") or r.get("name") or r.get("region_name")) if isinstance(r, dict) else getattr(r, "name_ko", "")) or "")).strip().lower()
+                r_en = unicodedata.normalize("NFC", str((r.get("name_en") if isinstance(r, dict) else getattr(r, "name_en", "")) or "")).strip().lower()
+                if (r_ko and target in r_ko) or (r_en and target in r_en):
+                    return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
+                if (r_ko and r_ko in target) or (r_en and r_en in target):
+                    return r if isinstance(r, RegionRecord) else RegionRecord.from_dict(r)
 
         return None
 

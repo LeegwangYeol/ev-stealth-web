@@ -28,6 +28,7 @@ from scrapers.common_utils import (
     ComplaintRecord,
     SafeHttpClient,
     _find_tag_end,
+    _is_self_closing_attrs,
     _strip_lone_surrogates,
     attrs_has_class,
     bounded_cache_set,
@@ -416,6 +417,7 @@ class DCInsideScraper:
         board_prefix = "mgallery/board" if is_minor else "board"
         desktop_url = f"{DC_BASE_URL}/{board_prefix}/view/?id={safe_gid}&no={safe_pid}"
 
+        desktop_salvaged: Optional[Dict[str, Any]] = None
         try:
             status, text, raw = self.client.request(
                 desktop_url,
@@ -425,6 +427,7 @@ class DCInsideScraper:
                 connect_timeout=self.connect_timeout,
                 read_timeout=self.read_timeout,
             )
+            desktop_truncated = getattr(self.client, "last_response_truncated", False) is True
 
             if status == 200 and text:
                 try:
@@ -439,9 +442,14 @@ class DCInsideScraper:
                         ajax_comments = self.fetch_comments_ajax(gid_clean, pid_clean, e_s_n_o=e_s_n_o, is_minor=is_minor)
                         if ajax_comments:
                             post_data["comments"] = ajax_comments
-                    if has_meaningful_post_content(post_data):
-                        bounded_cache_set(self.post_cache, cache_key, post_data)
-                        return post_data
+                    desktop_has_body_or_comments = bool(
+                        str(post_data.get("body") or "").strip() or post_data.get("comments")
+                    )
+                    if desktop_has_body_or_comments and has_meaningful_post_content(post_data):
+                        if not desktop_truncated:
+                            bounded_cache_set(self.post_cache, cache_key, post_data)
+                            return post_data
+                        desktop_salvaged = post_data
         except Exception as e:
             logger.warning(f"Error fetching DC desktop post ({desktop_url}): {e}")
 
@@ -460,13 +468,20 @@ class DCInsideScraper:
                 connect_timeout=self.connect_timeout,
                 read_timeout=self.read_timeout,
             )
+            mobile_truncated = getattr(self.client, "last_response_truncated", False) is True
 
             if status == 200 and text:
                 try:
                     res = self.parse_post_detail(text, mobile_url, gid_clean, pid_clean, is_desktop=False)
-                    if has_meaningful_post_content(res):
-                        bounded_cache_set(self.post_cache, cache_key, res)
-                        return res
+                    mobile_has_body_or_comments = bool(
+                        str(res.get("body") or "").strip() or res.get("comments")
+                    )
+                    if mobile_has_body_or_comments and has_meaningful_post_content(res):
+                        if not mobile_truncated:
+                            bounded_cache_set(self.post_cache, cache_key, res)
+                            return res
+                        if desktop_salvaged is None:
+                            desktop_salvaged = res
                 except Exception as e:
                     logger.warning(f"Error parsing DC mobile post detail ({mobile_url}): {e}")
         except Exception as e:
@@ -475,6 +490,9 @@ class DCInsideScraper:
         if cache_key in self.post_cache:
             logger.warning(f"Remote DC post unreachable ({gallery_id}/{post_id}); falling back to cached post.")
             return self.post_cache[cache_key]
+
+        if desktop_salvaged is not None:
+            return desktop_salvaged
 
         logger.warning(f"Failed to fetch DC post {gallery_id}/{post_id}")
         return {}
@@ -498,7 +516,7 @@ class DCInsideScraper:
             if m.group(1):
                 continue
             attrs = html_str[m.end() : gt_idx]
-            if attrs.rstrip().endswith("/") or not attrs_has_class(attrs, "title_headtext"):
+            if _is_self_closing_attrs(attrs) or not attrs_has_class(attrs, "title_headtext"):
                 continue
             depth = 1
             head_end = -1
@@ -515,7 +533,7 @@ class DCInsideScraper:
                     if depth == 0:
                         head_end = pos
                         break
-                elif not html_str[im.end() : igt].rstrip().endswith("/"):
+                elif not _is_self_closing_attrs(html_str[im.end() : igt]):
                     depth += 1
             if head_end == -1:
                 return ""

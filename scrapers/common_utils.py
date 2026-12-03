@@ -218,10 +218,16 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
     if not base_url or not isinstance(base_url, str):
         return None
     stripped_raw = raw_url.strip()
-    if not stripped_raw or any(ord(c) < 32 or ord(c) == 127 for c in stripped_raw):
+    if not stripped_raw or any(
+        ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in stripped_raw
+    ):
         return None
     eff_url = html.unescape(stripped_raw).strip()
-    if not eff_url or any(ord(c) < 32 or ord(c) == 127 for c in eff_url):
+    if not eff_url or any(
+        ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in eff_url
+    ):
+        return None
+    if eff_url.startswith("#"):
         return None
     try:
         parsed = urllib.parse.urlsplit(eff_url)
@@ -238,30 +244,48 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
     if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
         return None
     if eff_url.startswith("//"):
-        base_scheme = urllib.parse.urlsplit(base_url).scheme or "https"
+        base_scheme = (urllib.parse.urlsplit(base_url).scheme or "https").lower()
+        if base_scheme not in ("http", "https"):
+            base_scheme = "https"
         candidate = f"{base_scheme}:{eff_url}"
-        try:
-            cand_parsed = urllib.parse.urlsplit(candidate)
-            _ = cand_parsed.port
-        except Exception:
-            return None
-        if (
-            "\\" in (cand_parsed.netloc or "")
-            or any(c.isspace() for c in (cand_parsed.netloc or ""))
-            or cand_parsed.username is not None
-            or cand_parsed.password is not None
-        ):
-            return None
-        return candidate if cand_parsed.netloc else None
-    if eff_url.lower().startswith(("http://", "https://")):
-        return eff_url if parsed.netloc else None
-    if parsed.scheme:
+    elif eff_url.lower().startswith(("http://", "https://")):
+        candidate = eff_url
+    elif parsed.scheme:
         # Malformed scheme-relative or schemed URL without '//' (e.g. 'https:evil.com')
         return None
-    if eff_url.startswith("/"):
-        return urllib.parse.urljoin(base_url, eff_url)
-    base_clean = base_url.rstrip("/")
-    return f"{base_clean}/{eff_url}"
+    elif eff_url.startswith("/"):
+        candidate = urllib.parse.urljoin(base_url, eff_url)
+    else:
+        base_dir = base_url.rstrip("/") + "/"
+        candidate = urllib.parse.urljoin(base_dir, eff_url)
+
+    try:
+        cand_parsed = urllib.parse.urlsplit(candidate)
+        cand_port = cand_parsed.port
+    except Exception:
+        return None
+    if (
+        not cand_parsed.scheme
+        or cand_parsed.scheme.lower() not in ("http", "https")
+        or not cand_parsed.netloc
+        or not cand_parsed.hostname
+        or "\\" in cand_parsed.netloc
+        or any(c.isspace() for c in cand_parsed.netloc)
+        or cand_parsed.username is not None
+        or cand_parsed.password is not None
+    ):
+        return None
+    canon_scheme = cand_parsed.scheme.lower()
+    canon_host = cand_parsed.hostname.lower().rstrip(".")
+    if ":" in canon_host and not canon_host.startswith("["):
+        canon_host = f"[{canon_host}]"
+    canon_netloc = f"{canon_host}:{cand_port}" if cand_port is not None else canon_host
+    resolved_path = ""
+    if cand_parsed.path:
+        resolved_path = urllib.parse.urlsplit(
+            urllib.parse.urljoin(f"{canon_scheme}://{canon_netloc}/", cand_parsed.path)
+        ).path
+    return urllib.parse.urlunsplit((canon_scheme, canon_netloc, resolved_path, cand_parsed.query, ""))
 
 
 _NAT64_WELL_KNOWN_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
@@ -325,8 +349,8 @@ def is_safe_url(
     """Verify URL against SSRF attacks (private subnets, cloud metadata, non-HTTP schemes)."""
     if not url or not isinstance(url, str):
         return False, "Empty or invalid URL"
-    if any(ord(c) < 32 or ord(c) == 127 for c in url):
-        return False, "Invalid control character in URL"
+    if any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in url):
+        return False, "Invalid control or surrogate character in URL"
 
     url_str = url.strip()
     if not url_str:
@@ -786,13 +810,13 @@ class ResilientHTTPSConnection(http.client.HTTPSConnection):
 
 
 def _ascii_encode_url(url: str) -> str:
-    """Convert an IRI with non-ASCII host/path/query into an ASCII-safe URI for http.client."""
-    if not url or url.isascii():
+    """Convert an IRI or URL with spaces/non-ASCII host/path/query into an ASCII-safe URI for http.client."""
+    if not url:
         return url
     try:
         parsed = urllib.parse.urlsplit(url)
     except Exception:
-        return urllib.parse.quote(url, safe="%/:@!$&'()*+,;=~-._[]?#")
+        return urllib.parse.quote(url, safe="%/:@!$&'()*+,;=~-._[]?#", errors="replace")
     host = parsed.hostname or ""
     if host and not host.isascii():
         try:
@@ -810,19 +834,20 @@ def _ascii_encode_url(url: str) -> str:
     netloc = f"{ascii_host}:{port}" if port is not None else ascii_host
     if not parsed.netloc:
         netloc = ""
-    path = urllib.parse.quote(parsed.path, safe="%/:@!$&'()*+,;=~-._")
-    query = urllib.parse.quote(parsed.query, safe="%/:@!$&'()*+,;=~-._?")
-    fragment = urllib.parse.quote(parsed.fragment, safe="%/:@!$&'()*+,;=~-._?")
+    path = urllib.parse.quote(parsed.path, safe="%/:@!$&'()*+,;=~-._", errors="replace")
+    query = urllib.parse.quote(parsed.query, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
+    fragment = urllib.parse.quote(parsed.fragment, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
     return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, fragment))
 
 
 def _sanitize_header_latin1(value: str) -> str:
     """Ensure HTTP header value is latin-1 encodable by percent-encoding non-latin-1 characters."""
+    clean_val = _strip_lone_surrogates(str(value))
     try:
-        value.encode("latin-1")
-        return value
+        clean_val.encode("latin-1")
+        return clean_val
     except UnicodeEncodeError:
-        return urllib.parse.quote(value, safe="%/:@!$&'()*+,;=~-._[]?# ")
+        return urllib.parse.quote(clean_val, safe="%/:@!$&'()*+,;=~-._[]?# ", errors="replace")
 
 
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -1326,6 +1351,7 @@ class SafeHttpClient:
         self.request_count = 0
         self.last_request_time = 0.0
         self.last_response_from_cache = False
+        self.last_response_truncated = False
         self._memory_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._cache_lock = threading.Lock()
         self._rate_lock = threading.Lock()
@@ -1659,7 +1685,7 @@ class SafeHttpClient:
         if not base_url or not isinstance(base_url, str) or not base_url.strip():
             logger.warning(f"Invalid base_url for session warm-up: {base_url!r}")
             return False
-        norm_url = base_url.strip()
+        norm_url = _strip_lone_surrogates(base_url.strip())
         is_safe, reason = is_safe_url(
             norm_url,
             allow_private_ips=self.allow_private_ips,
@@ -1817,6 +1843,7 @@ class SafeHttpClient:
         Returns: (status_code, decoded_text, raw_bytes)
         """
         self.last_response_from_cache = False
+        self.last_response_truncated = False
         if not url or not isinstance(url, str) or not url.strip():
             logger.warning(f"Invalid or empty URL provided to request: {url!r}")
             return 0, "", b""
@@ -2022,6 +2049,7 @@ class SafeHttpClient:
                             self.circuit_breaker.record_success(norm_url)
                             cb_resolved = True
 
+                        self.last_response_truncated = bool(stream_truncated)
                         return status_code, decoded_text, raw_bytes
                     finally:
                         if hasattr(resp, "close"):
@@ -2272,9 +2300,12 @@ def robust_decode(raw_bytes: Union[bytes, bytearray, memoryview, str, None], dec
         except UnicodeDecodeError:
             pass
 
-    encodings_to_try: List[Optional[str]] = [norm_declared, "utf-8", "cp949", "euc-kr"]
-    if norm_declared in ("latin-1", "latin1", "iso-8859-1", "iso8859-1"):
-        encodings_to_try.append("latin-1")
+    is_latin1_declared = norm_declared in ("latin-1", "latin1", "iso-8859-1", "iso8859-1")
+    encodings_to_try: List[Optional[str]] = (
+        ["utf-8", "cp949", "euc-kr", "latin-1"]
+        if is_latin1_declared
+        else [norm_declared, "utf-8", "cp949", "euc-kr"]
+    )
 
     seen: Set[str] = set()
     for enc in encodings_to_try:
@@ -2319,7 +2350,7 @@ def extract_balanced_tag_content(
         m = re.compile(open_tag_pattern, re.IGNORECASE | re.DOTALL).search(html_content, start_pos)
     if not m:
         return ""
-    if m.group(0).rstrip().endswith("/>"):
+    if _is_self_closing_attrs(m.group(0).rstrip()[:-1]):
         return ""
     start = m.end()
     esc_tag = re.escape(tag_name)
@@ -2348,7 +2379,7 @@ def extract_balanced_tag_content(
         if gt_idx == -1:
             break
         if tm.group(1) is not None:
-            if html_content[tm.end() : gt_idx].rstrip().endswith("/"):
+            if _is_self_closing_attrs(html_content[tm.end() : gt_idx]):
                 pos = gt_idx + 1
                 continue
             close_re = _RE_CLOSE_SCRIPT_TAG if tm.group(1).lower() == "script" else _RE_CLOSE_STYLE_TAG
@@ -2364,7 +2395,7 @@ def extract_balanced_tag_content(
             depth -= 1
             if depth == 0:
                 return html_content[start : tm.start()]
-        elif not html_content[tm.end() : gt_idx].rstrip().endswith("/"):
+        elif not _is_self_closing_attrs(html_content[tm.end() : gt_idx]):
             depth += 1
     # Unclosed tag fallback: up to first closing tag or end
     if first_close_start != -1:
@@ -2411,7 +2442,7 @@ _RE_SCRIPT_STYLE = re.compile(
 _RE_COMMENT_OR_SCRIPT_STYLE = re.compile(
     r"<!--.*?-->|<(script|style)\b[^>]*>(?:.*?</\1\s*>|.*$)", re.DOTALL | re.IGNORECASE
 )
-_RE_OPEN_COMMENT_OR_SCRIPT_STYLE = re.compile(r"<!--|<(script|style)\b[^>]*>", re.IGNORECASE)
+_RE_OPEN_COMMENT_OR_SCRIPT_STYLE = re.compile(r"<!--|<(script|style)(?=[\s>/])", re.IGNORECASE)
 _RE_CLOSE_SCRIPT_TAG = re.compile(r"</script\s*>", re.IGNORECASE)
 _RE_CLOSE_STYLE_TAG = re.compile(r"</style\s*>", re.IGNORECASE)
 _RE_OPEN_HEAD_TAG = re.compile(r"<head(?=[\s>/])", re.IGNORECASE)
@@ -2425,6 +2456,46 @@ _BLOCK_HTML_TAGS = frozenset({"br", "p", "div", "li", "tr", "dt", "dd"})
 _RE_TAG_ATTR_TOKEN = re.compile(
     r'([^\s="\'<>`/]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+)))?'
 )
+
+
+def _is_self_closing_attrs(attrs: str) -> bool:
+    """Return True if tag attributes end with a self-closing '/' outside quoted/unquoted values."""
+    if not attrs or not attrs.rstrip().endswith("/"):
+        return False
+    n = len(attrs)
+    i = 0
+    trailing_slash = False
+    while i < n:
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if attrs[i] == "/":
+            trailing_slash = True
+            i += 1
+            continue
+        trailing_slash = False
+        name_start = i
+        while i < n and not attrs[i].isspace() and attrs[i] not in ("=", ">", "/"):
+            i += 1
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i < n and attrs[i] == "=":
+            i += 1
+            while i < n and attrs[i].isspace():
+                i += 1
+            if i < n and attrs[i] in ('"', "'"):
+                q = attrs[i]
+                end_q = attrs.find(q, i + 1)
+                if end_q == -1:
+                    return False
+                i = end_q + 1
+            else:
+                while i < n and not attrs[i].isspace() and attrs[i] != ">":
+                    i += 1
+        elif i == name_start:
+            i += 1
+    return trailing_slash
 
 
 def extract_tag_attr(attrs: str, attr_name: str) -> str:
@@ -2541,7 +2612,7 @@ def extract_all_balanced_tag_contents(
                         break
         else:
             attrs = html_content[m.end() : gt_idx]
-            if attrs.rstrip().endswith("/"):
+            if _is_self_closing_attrs(attrs):
                 continue
             is_target = bool(attr_predicate(attrs)) if (target_depth == 0 or close_unclosed_at_next) else False
             if is_target:
@@ -2619,10 +2690,19 @@ def _strip_comments_and_scripts_linear(html_str: str) -> str:
             parts.append(" ")
             pos = end_idx + 3
         else:
+            gt_idx = _find_tag_end(html_str, m.end())
+            if gt_idx == -1:
+                parts.append(html_str[pos:m.start()])
+                parts.append(" ")
+                break
             parts.append(html_str[pos:m.start()])
             parts.append(" ")
+            attrs = html_str[m.end() : gt_idx]
+            if _is_self_closing_attrs(attrs):
+                pos = gt_idx + 1
+                continue
             close_re = _RE_CLOSE_SCRIPT_TAG if tag_group.lower() == "script" else _RE_CLOSE_STYLE_TAG
-            close_m = close_re.search(html_str, m.end())
+            close_m = close_re.search(html_str, gt_idx + 1)
             if close_m is None:
                 # Unclosed script/style consumes to EOF to prevent script leakage
                 break
@@ -2791,7 +2871,7 @@ def _strip_head_blocks_linear(html_str: str) -> str:
         if gt_idx == -1:
             parts.append(html_str[pos:])
             break
-        if html_str[m.end() : gt_idx].rstrip().endswith("/"):
+        if _is_self_closing_attrs(html_str[m.end() : gt_idx]):
             parts.append(html_str[pos : gt_idx + 1])
             pos = gt_idx + 1
             continue

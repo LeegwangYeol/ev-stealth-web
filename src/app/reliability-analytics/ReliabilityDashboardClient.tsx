@@ -1483,9 +1483,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
 
               {/* Heatmap Cell Instant Hover Preview Tooltip */}
               <div
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
                 className={
                   cellPreview && !hoveredCell
                     ? 'p-3 bg-slate-900 text-white rounded-xl border border-slate-700 shadow-md text-xs flex flex-wrap items-center justify-between gap-2 animate-fade-in motion-reduce:animate-none'
@@ -1769,9 +1766,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   {/* Live SVG Bar Tooltip Card */}
                   <div
                     id="brand-dsi-svg-tooltip"
-                    role="status"
-                    aria-live="polite"
-                    aria-atomic="true"
                     className={
                       hoveredSvgBrand
                         ? 'mt-4 p-4 bg-slate-800 text-white rounded-xl border border-slate-700 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-fade-in motion-reduce:animate-none'
@@ -2168,9 +2162,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
 
                 {/* Interactive Tooltip Popover for Active Category */}
                 <div
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
                   className={
                     activeRadarItem
                       ? 'mt-4 p-4 bg-slate-800 text-white rounded-xl border border-slate-700 shadow-xl text-xs space-y-2 animate-fade-in motion-reduce:animate-none'

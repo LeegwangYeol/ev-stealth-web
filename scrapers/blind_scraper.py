@@ -27,6 +27,7 @@ from scrapers.common_utils import (
     ComplaintRecord,
     SafeHttpClient,
     _find_tag_end,
+    _is_self_closing_attrs,
     _strip_lone_surrogates,
     attrs_has_class,
     bounded_cache_set,
@@ -272,7 +273,7 @@ class BlindScraper:
             if gt_idx == -1:
                 break
             attrs = html_content[m.end() : gt_idx]
-            if attrs.rstrip().endswith("/"):
+            if _is_self_closing_attrs(attrs):
                 pos = gt_idx + 1
                 continue
             close_m = close_script_re.search(html_content, gt_idx + 1)
@@ -418,10 +419,20 @@ class BlindScraper:
             logger.warning(f"Failed to fetch Blind post detail: {norm_url}")
             return {}
 
+        is_truncated = getattr(self.client, "last_response_truncated", False) is True
         try:
             detail = self.parse_post_detail(text, norm_url)
             if has_meaningful_post_content(detail):
-                bounded_cache_set(self.post_cache, norm_url, detail)
+                has_body_or_comments = bool(
+                    str(detail.get("body") or "").strip() or detail.get("comments")
+                )
+                if not is_truncated and has_body_or_comments:
+                    bounded_cache_set(self.post_cache, norm_url, detail)
+                elif is_truncated and norm_url in self.post_cache:
+                    logger.warning(
+                        f"Truncated Blind response for {norm_url}; falling back to cached post."
+                    )
+                    return self.post_cache[norm_url]
                 return detail
             if norm_url in self.post_cache:
                 logger.warning(f"Parsed empty/deleted Blind post detail for {norm_url}; falling back to cached post.")

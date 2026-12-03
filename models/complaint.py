@@ -714,7 +714,7 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
     if not has_text:
         return False, "Missing required content: title, summary, or quote cannot all be empty"
 
-    # 3. Numeric bounds validation (no NaN or Inf allowed)
+    # 3. Numeric bounds validation (bool/non-numeric always fail; NaN/Inf and bounds fail in strict mode)
     for num_key, min_val, max_val in (
         ("sentiment_polarity", -1.0, 1.0),
         ("sentiment_score", 0.0, 1.0),
@@ -725,9 +725,7 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
         v = _get(num_key)
         if v is not None:
             if isinstance(v, bool):
-                if strict:
-                    return False, f"Non-numeric bool value for numeric field '{num_key}'"
-                continue
+                return False, f"Non-numeric bool value for numeric field '{num_key}'"
             try:
                 fv = float(v)
                 if math.isnan(fv) or math.isinf(fv):
@@ -736,22 +734,52 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
                 elif strict and (fv < min_val or fv > max_val):
                     return False, f"Numeric field '{num_key}' value {fv} out of bounds [{min_val}, {max_val}]"
             except (ValueError, TypeError, OverflowError):
-                if strict:
-                    return False, f"Non-numeric value for numeric field '{num_key}'"
+                return False, f"Non-numeric value for numeric field '{num_key}'"
 
-    # 4. Defect category check if strict=True
+    # 4. Defect category, vehicle_brand, and dsi_breakdown checks if strict=True
     if strict:
         raw_dc = _get("defect_category")
         raw_c = _get("category")
         dc_is_blank = raw_dc is None or (isinstance(raw_dc, str) and not raw_dc.strip())
         if isinstance(raw_dc, bool) or (dc_is_blank and isinstance(raw_c, bool)):
             return False, "Invalid bool value for defect_category"
+        if raw_dc is not None and not isinstance(raw_dc, str):
+            return False, f"Invalid type for defect_category: {type(raw_dc).__name__}"
+        if dc_is_blank and raw_c is not None and not isinstance(raw_c, str):
+            return False, f"Invalid type for category: {type(raw_c).__name__}"
         cat = raw_c if dc_is_blank else raw_dc
+        if isinstance(entry, Mapping) and "defect_category" in entry and (cat is None or not str(cat).strip()):
+            return False, "Missing or empty defect_category"
         if cat is not None and str(cat).strip():
             s_cat_nfc = unicodedata.normalize("NFC", str(cat)).strip()
             s_cat = s_cat_nfc.upper()
             if not validate_category(s_cat) and s_cat not in CATEGORY_ALIASES and s_cat_nfc not in CATEGORY_ALIASES:
                 return False, f"Invalid defect_category: '{cat}'"
+
+        raw_brand = _get("vehicle_brand")
+        if raw_brand is not None:
+            if isinstance(raw_brand, bool) or not isinstance(raw_brand, str):
+                return False, f"Invalid vehicle_brand type: {type(raw_brand).__name__}"
+            s_brand = unicodedata.normalize("NFC", raw_brand).strip()
+            if s_brand and s_brand.lower() not in _VALID_BRAND_NAMES_LOWER:
+                return False, f"Invalid vehicle_brand: '{raw_brand}'"
+
+        raw_dsi = _get("dsi_breakdown")
+        if raw_dsi is not None:
+            if not isinstance(raw_dsi, (Mapping, DSIBreakdown)):
+                return False, f"Invalid dsi_breakdown type: {type(raw_dsi).__name__}"
+            if isinstance(raw_dsi, Mapping):
+                for dim in ("safety", "functional", "economic", "social", "convenience"):
+                    dv = raw_dsi.get(dim)
+                    if dv is not None:
+                        if isinstance(dv, bool):
+                            return False, f"Invalid bool value for dsi_breakdown.{dim}"
+                        try:
+                            fdv = float(dv)
+                        except (ValueError, TypeError, OverflowError):
+                            return False, f"Non-numeric value for dsi_breakdown.{dim}"
+                        if math.isnan(fdv) or math.isinf(fdv) or fdv < 0.0 or fdv > 10.0:
+                            return False, f"Invalid value {fdv} for dsi_breakdown.{dim}"
 
     return True, ""
 
@@ -812,6 +840,14 @@ _TARGET_BRAND_MAP: Dict[str, str] = {
     "루시드": "Lucid",
     "other": "Other",
     "기타": "Other",
+}
+
+_VALID_BRAND_NAMES_LOWER: Set[str] = {
+    b.lower() for b in VALID_BRANDS
+} | set(_TARGET_BRAND_MAP.keys()) | {
+    "현대차", "현대자동차", "기아차", "기아자동차", "쌍용", "쌍용차", "kgm", "케이지엠",
+    "kg 모빌리티", "샤오미", "xiaomi", "르노", "renault", "르노코리아", "푸조", "peugeot",
+    "지프", "jeep",
 }
 
 _TARGET_MODEL_BRAND_MAP: Dict[str, str] = {

@@ -354,7 +354,7 @@ const TrackerHeader = React.memo(function TrackerHeader({
           key={critKey}
           type="button"
           onClick={() => onSelectCriticalRegion(typeof crit.name_ko === 'string' ? crit.name_ko : '', critRegionId || critKey)}
-          aria-label={`${critName} 소진율 ${critRate.toFixed(1)}%, 보조금 계산기로 이동`}
+          aria-label={`${critName} (${critRate.toFixed(1)}%) - 소진율 확인 및 보조금 계산기로 이동`}
           className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-500/50 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
           title={`${critName} 보조금 계산기로 이동`}
         >
@@ -517,12 +517,14 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
         {ALERT_TIER_ORDER.map((key) => {
           const t = (hasOwn(thresholds, key) ? thresholds[key] : undefined) || FALLBACK_THRESHOLDS[key];
           const isSelected = alertFilter === key;
+          const rawStatusLabel = getStatusLabel(key);
+          const cleanStatusLabel = rawStatusLabel.replace(/^[^a-zA-Z0-9가-힣]+\s*/, '');
+          const statusEmoji = rawStatusLabel.match(/^[^a-zA-Z0-9가-힣]+/)?.[0]?.trim() || '';
           return (
             <button
               key={key}
               type="button"
               aria-pressed={isSelected}
-              aria-label={`${t?.label_ko || key} 경보 필터 ${isSelected ? '해제' : '적용'}`}
               onClick={() => onSelectAlertFilter(key)}
               className={`p-3 min-h-[44px] rounded-xl border text-left transition flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 ${
                 isSelected
@@ -532,13 +534,17 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className={`text-xs px-2 py-0.5 rounded font-semibold border ${getBadgeStyle(key)}`}>
-                  {getStatusLabel(key)}
+                  {statusEmoji && <span aria-hidden="true">{statusEmoji} </span>}
+                  <span>{cleanStatusLabel}</span>
                 </span>
                 <span className={`text-[11px] font-medium ${isSelected ? 'text-slate-100 font-semibold' : 'text-slate-300'}`}>{(t?.min_percent ?? 0)}%~{(t?.max_percent ?? 100)}%</span>
               </div>
               <div className={`text-[11px] line-clamp-2 mt-2 leading-relaxed ${isSelected ? 'text-slate-100' : 'text-slate-300'}`}>
                 {t?.recommended_action || ''}
               </div>
+              <span className="sr-only">
+                {` — ${t?.label_ko || key} 경보 필터 ${isSelected ? '해제' : '적용'}`}
+              </span>
             </button>
           );
         })}
@@ -1438,8 +1444,8 @@ const RegionCard = React.memo(function RegionCard({
               aria-label={`${regionName} 세부 시·군·구 ${munis.length}개 현황 ${isExpanded ? '접기' : '보기'}`}
               className="w-full py-2.5 px-3 min-h-[44px] rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium flex items-center justify-between transition border border-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             >
-              <span>세부 시·군·구 {munis.length}개 현황 보기</span>
-              <span aria-hidden="true">{isExpanded ? '▲ 접기' : '▼ 펼치기'}</span>
+              <span>세부 시·군·구 {munis.length}개 현황 {isExpanded ? '접기' : '보기'}</span>
+              <span aria-hidden="true">{isExpanded ? '▲' : '▼'}</span>
             </button>
 
             {/* Preserved in DOM with hidden attribute so aria-controls never breaks */}
@@ -1463,7 +1469,6 @@ const RegionCard = React.memo(function RegionCard({
         <button
           type="button"
           onClick={handleSelectCalc}
-          aria-label={`${regionName} 보조금으로 실구매가 계산`}
           className="w-full py-3 px-4 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
         >
           <span aria-hidden="true">⚡</span> 이 지역({regionName})으로 실구매가 계산
@@ -1919,7 +1924,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
                   </button>
                   <button
                     type="button"
-                    aria-label="차량 출고가 6,200만 원 (50% 감액 구간) 프리셋 적용"
+                    aria-label="6,200만 원 (50% 감액) 구간 출고가 프리셋 적용"
                     onClick={() => handleSetPresetMsrp('62000000')}
                     className="px-2.5 py-1 min-h-[44px] inline-flex items-center justify-center text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
                   >
@@ -1927,7 +1932,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
                   </button>
                   <button
                     type="button"
-                    aria-label="차량 출고가 8,600만 원 (보조금 0원 구간) 프리셋 적용"
+                    aria-label="8,600만 원 (보조금 0원) 구간 출고가 프리셋 적용"
                     onClick={() => handleSetPresetMsrp('86000000')}
                     className="px-2.5 py-1 min-h-[44px] inline-flex items-center justify-center text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
                   >

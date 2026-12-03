@@ -760,21 +760,33 @@ def load_reports_from_file(path: Path) -> Tuple[List[Dict[str, Any]], Dict[str, 
     return [], {}
 
 
+def _validate_no_null_bytes(path_val: Optional[Union[str, Path]], label: str) -> None:
+    """Reject path arguments containing embedded null bytes."""
+    if path_val is not None and "\x00" in str(path_val):
+        raise ValueError(f"{label} path cannot contain null bytes")
+
+
 def _is_repo_path(p: Path, repo_root: Path) -> bool:
     """Return True if path p resides inside known repository data/web directories."""
+    if "\x00" in str(p) or "\x00" in str(repo_root):
+        return False
     try:
         res = p.resolve()
+        is_json_file_path = p.suffix == ".json" and not p.is_dir()
         for cand in (
             repo_root / "data",
             repo_root / "ev-stealth-web",
             repo_root / "ev-stealth-web" / "src" / "data",
             repo_root / "ev-stealth-web" / "data",
+            repo_root / "ev-stealth-web" / "public" / "data",
             repo_root / "src" / "data",
             repo_root / "public" / "data",
         ):
-            if cand.exists() and (res == cand.resolve() or res.parent == cand.resolve()):
-                return True
-    except (OSError, RuntimeError):
+            if cand.exists():
+                cand_res = cand.resolve()
+                if res == cand_res or (is_json_file_path and res.parent == cand_res):
+                    return True
+    except (OSError, RuntimeError, ValueError):
         pass
     return False
 
@@ -784,26 +796,32 @@ def get_default_known_paths(
     web_dir: Optional[Union[str, Path]] = None,
 ) -> Tuple[Path, Path, List[Path]]:
     """Determine root_reports_path, web_reports_path, and public mirrors."""
+    _validate_no_null_bytes(root_dir, "root_dir")
+    _validate_no_null_bytes(web_dir, "web_dir")
     repo_root = REPO_ROOT
 
     has_root_dir = bool(root_dir and str(root_dir).strip())
     has_web_dir = bool(web_dir and str(web_dir).strip())
     is_custom_run = has_root_dir or has_web_dir
+    is_custom_non_repo_web = False
+    is_custom_non_repo_root = False
 
     # 1. Root reports path
     if has_root_dir:
         rp = Path(str(root_dir).strip())
         root_path = rp if (rp.suffix == ".json" and not rp.is_dir()) else rp / "daily_reports.json"
+        is_custom_non_repo_root = not _is_repo_path(root_path.parent, repo_root)
     elif has_web_dir:
         w_base = Path(str(web_dir).strip())
         if _is_repo_path(w_base, repo_root):
             root_path = repo_root / "data" / "daily_reports.json" if (repo_root / "data").is_dir() else Path.cwd() / "data" / "daily_reports.json"
         else:
+            is_custom_non_repo_web = True
             custom_root_cand = next(
                 (
                     d / "daily_reports.json"
                     for d in (w_base.parent / "data", w_base.parent.parent / "data", w_base.parent.parent.parent / "data")
-                    if d.is_dir()
+                    if d.is_dir() and not _is_repo_path(d, repo_root)
                 ),
                 None,
             )
@@ -821,6 +839,7 @@ def get_default_known_paths(
     # 2. Web reports path (src/data/)
     if has_web_dir:
         w = Path(str(web_dir).strip())
+        is_custom_non_repo_web = not _is_repo_path(w, repo_root)
         if w.suffix == ".json" and not w.is_dir():
             web_path = w
         elif (w / "src" / "data").is_dir():
@@ -844,7 +863,7 @@ def get_default_known_paths(
                         rp_base.parent / "ev-stealth-web" / "src" / "data",
                         rp_base.parent / "src" / "data",
                     )
-                    if d.is_dir()
+                    if d.is_dir() and not _is_repo_path(d, repo_root)
                 ),
                 None,
             )
@@ -862,14 +881,17 @@ def get_default_known_paths(
         if has_web_dir:
             w_base = Path(str(web_dir).strip())
             for cand_root in (w_base, w_base.parent, w_base.parent.parent):
-                if (cand_root / "public" / "data").is_dir():
-                    additional.append(cand_root / "public" / "data" / "daily_reports.json")
-                if (cand_root / "data").is_dir():
-                    additional.append(cand_root / "data" / "daily_reports.json")
+                pub_dir = cand_root / "public" / "data"
+                if pub_dir.is_dir() and not (is_custom_non_repo_web and _is_repo_path(pub_dir, repo_root)):
+                    additional.append(pub_dir / "daily_reports.json")
+                data_dir = cand_root / "data"
+                if data_dir.is_dir() and not (is_custom_non_repo_web and _is_repo_path(data_dir, repo_root)):
+                    additional.append(data_dir / "daily_reports.json")
         if has_root_dir:
             for root_pub_base in (root_path.parent, root_path.parent.parent):
-                if (root_pub_base / "public" / "data").is_dir():
-                    additional.append(root_pub_base / "public" / "data" / "daily_reports.json")
+                pub_dir = root_pub_base / "public" / "data"
+                if pub_dir.is_dir() and not (is_custom_non_repo_root and _is_repo_path(pub_dir, repo_root)):
+                    additional.append(pub_dir / "daily_reports.json")
     else:
         additional = [
             repo_root / "ev-stealth-web" / "data" / "daily_reports.json",
@@ -910,6 +932,8 @@ def sync_defect_reports(
     
     Returns list of paths successfully synchronized.
     """
+    _validate_no_null_bytes(root_dir, "root_dir")
+    _validate_no_null_bytes(web_dir, "web_dir")
     root_reports_path, web_reports_path, additional_paths = get_default_known_paths(root_dir, web_dir)
     all_target_paths: List[Path] = []
     seen_targets: Set[str] = set()
@@ -1163,7 +1187,11 @@ def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Enable verbose debug logging",
     )
-    return parser.parse_args(argv)
+    parsed = parser.parse_args(argv)
+    for opt_name, raw_val in (("--root-dir", parsed.root_dir), ("--web-dir", parsed.web_dir)):
+        if raw_val is not None and "\x00" in str(raw_val):
+            parser.error(f"{opt_name} path cannot contain null bytes")
+    return parsed
 
 
 def main(argv: Optional[List[str]] = None) -> int:

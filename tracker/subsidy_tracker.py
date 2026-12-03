@@ -56,6 +56,7 @@ from tracker.subsidy_models import (
     RegionRecord,
     SubsidyMetadata,
     SubsidyPayload,
+    _krw_to_billion_rounded,
     _to_finite_decimal,
 )
 
@@ -1399,20 +1400,8 @@ class SubsidyTracker:
                 "status": self.evaluate_status(c_rate).value,
             }
 
-        try:
-            total_budget_billion = round(total_budget_krw / 1_000_000_000, 1)
-        except OverflowError:
-            try:
-                total_budget_billion = float(total_budget_krw // 1_000_000_000)
-            except OverflowError:
-                total_budget_billion = 0.0
-        try:
-            disbursed_budget_billion = max(0.0, round(disbursed_budget_krw / 1_000_000_000, 1))
-        except OverflowError:
-            try:
-                disbursed_budget_billion = max(0.0, float(disbursed_budget_krw // 1_000_000_000))
-            except OverflowError:
-                disbursed_budget_billion = 0.0
+        total_budget_billion = _krw_to_billion_rounded(total_budget_krw)
+        disbursed_budget_billion = _krw_to_billion_rounded(disbursed_budget_krw)
 
         return NationwideSummary(
             total_announced_units=total_announced,
@@ -1738,7 +1727,8 @@ class SubsidyTracker:
                     )
                 if isinstance(raw_meta, dict) and "policy_year" in raw_meta:
                     raw_py = raw_meta["policy_year"]
-                    if isinstance(raw_py, bool) or _safe_int_metric(raw_py, -1) != 2026:
+                    py_dec = _to_finite_decimal(raw_py)
+                    if isinstance(raw_py, bool) or py_dec is None or py_dec != 2026:
                         raise ValueError(
                             f"Invalid cache policy_year: expected 2026, got {raw_py!r}"
                         )
@@ -1836,7 +1826,6 @@ class SubsidyTracker:
         """Run complete tracking cycle. Returns (payload, is_fallback_used)."""
         logger.info("Starting EV Subsidy tracking cycle...")
 
-        should_validate = self.validate_cache if validate_cache is None else validate_cache
         should_quarantine = self.quarantine_corrupted if quarantine_corrupted is None else quarantine_corrupted
 
         live_data = None
@@ -1871,7 +1860,7 @@ class SubsidyTracker:
                 if self.cache_fallback_path.exists() and self.cache_fallback_path.is_file():
                     payload = self.load_cached_payload(
                         cache_path=self.cache_fallback_path,
-                        validate=should_validate,
+                        validate=True,
                         quarantine=should_quarantine,
                     )
             except OSError as err:

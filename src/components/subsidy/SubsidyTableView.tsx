@@ -321,10 +321,15 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
               onClick={handleToggle}
               aria-expanded={isExpanded}
               aria-controls={'muni-details-table-' + safeDomId}
-              aria-label={`${regionName} 세부 시·군·구 ${munis.length}개 현황 ${isExpanded ? '접기' : '보기'}`}
-              className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-xs rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 font-medium border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+              aria-label={
+                isExpanded
+                  ? `${regionName} 세부 시·군·구 ${munis.length}개 현황 접기`
+                  : `${regionName} ${munis.length}개 시·군 세부 현황 보기`
+              }
+              className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 text-xs rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 font-medium border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             >
-              {isExpanded ? '접기 ▲' : `${munis.length}개 시·군 ▼`}
+              <span>{isExpanded ? '접기' : `${munis.length}개 시·군`}</span>
+              <span aria-hidden="true">{isExpanded ? '▲' : '▼'}</span>
             </button>
           ) : (
             <span className="text-slate-300 text-xs">-</span>
@@ -556,7 +561,7 @@ export const SubsidyTableView = memo(function SubsidyTableView({
               <button
                 type="button"
                 onClick={handleSortLocalSubsidy}
-                aria-label={`지방비 지원금 ${normSort === 'LOCAL_SUBSIDY_DESC' ? '낮은 순(오름차순)으로 정렬' : '높은 순(내림차순)으로 정렬'}`}
+                aria-label={`지방비 최대 지원금 ${normSort === 'LOCAL_SUBSIDY_DESC' ? '낮은 순(오름차순)으로 정렬' : '높은 순(내림차순)으로 정렬'}`}
                 className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 hover:text-white transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 rounded px-1.5 ml-auto"
               >
                 <span>지방비 최대</span>

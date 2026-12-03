@@ -419,10 +419,20 @@ class BobaedreamScraper:
             logger.warning(f"Failed to fetch post detail: {norm_url}")
             return {}
 
+        is_truncated = getattr(self.client, "last_response_truncated", False) is True
         try:
             detail = self.parse_post_detail(text, norm_url)
             if has_meaningful_post_content(detail):
-                bounded_cache_set(self.post_cache, norm_url, detail)
+                has_body_or_comments = bool(
+                    str(detail.get("body") or "").strip() or detail.get("comments")
+                )
+                if not is_truncated and has_body_or_comments:
+                    bounded_cache_set(self.post_cache, norm_url, detail)
+                elif is_truncated and norm_url in self.post_cache:
+                    logger.warning(
+                        f"Truncated Bobaedream response for {norm_url}; falling back to cached post."
+                    )
+                    return self.post_cache[norm_url]
                 return detail
             if norm_url in self.post_cache:
                 logger.warning(f"Parsed empty/deleted Bobaedream post detail for {norm_url}; falling back to cached post.")
@@ -741,10 +751,17 @@ def main():
                     consecutive_failures = 0
                 for item in items[:eff_limit]:
                     item_url = item.get("url")
-                    if not item_url or item_url in seen_urls:
+                    if not item_url:
                         continue
-                    seen_urls.add(item_url)
-                    post_data = scraper.fetch_post_detail(item_url)
+                    item_post_no = str(item.get("post_no") or "").strip()
+                    item_board = str(item.get("board_code") or b_code).strip()
+                    canon_url = normalize_scraper_url(item_url, BOBAE_BASE_URL) or item_url
+                    dedup_key = f"{item_board}:{item_post_no}" if item_post_no else canon_url
+                    if dedup_key in seen_urls or canon_url in seen_urls:
+                        continue
+                    seen_urls.add(dedup_key)
+                    seen_urls.add(canon_url)
+                    post_data = scraper.fetch_post_detail(canon_url)
                     if post_data:
                         records = scraper.extract_complaint_records(post_data, board_name=BOBAE_BOARDS.get(b_code, f"보배드림 ({b_code})"))
                         all_records.extend(records)

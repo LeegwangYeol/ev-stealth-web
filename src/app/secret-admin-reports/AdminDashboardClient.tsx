@@ -264,8 +264,6 @@ function getSeverityBadge(severity: string) {
   if (sev.includes('CRITICAL')) {
     return (
       <span
-        role="status"
-        aria-label="심각도: 치명 (CRITICAL)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-700 text-white shadow-sm ring-1 ring-rose-600"
       >
         <svg className="w-3 h-3 animate-pulse motion-reduce:animate-none" width="12" height="12" focusable="false" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
@@ -275,90 +273,78 @@ function getSeverityBadge(severity: string) {
             clipRule="evenodd"
           />
         </svg>
-        치명 (CRITICAL)
+        <span className="sr-only">심각도: </span>치명 (CRITICAL)
       </span>
     );
   }
   if (sev === 'HIGH') {
     return (
       <span
-        role="status"
-        aria-label="심각도: 높음 (HIGH)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-orange-700 text-white shadow-sm ring-1 ring-orange-600"
       >
         <svg className="w-3 h-3" width="12" height="12" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
-        높음 (HIGH)
+        <span className="sr-only">심각도: </span>높음 (HIGH)
       </span>
     );
   }
   if (sev === 'WARNING') {
     return (
       <span
-        role="status"
-        aria-label="심각도: 경고 (WARNING)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-400 text-slate-950 border border-amber-500 shadow-sm"
       >
         <svg className="w-3 h-3" width="12" height="12" focusable="false" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
           <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
         </svg>
-        경고 (WARNING)
+        <span className="sr-only">심각도: </span>경고 (WARNING)
       </span>
     );
   }
   if (sev === 'MEDIUM') {
     return (
       <span
-        role="status"
-        aria-label="심각도: 주의 (MEDIUM)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-950 border border-amber-400 shadow-sm"
       >
         <svg className="w-3 h-3 text-amber-800" width="12" height="12" focusable="false" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
           <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
         </svg>
-        주의 (MEDIUM)
+        <span className="sr-only">심각도: </span>주의 (MEDIUM)
       </span>
     );
   }
   if (sev === 'LOW') {
     return (
       <span
-        role="status"
-        aria-label="심각도: 낮음 (LOW)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-950 border border-emerald-300 shadow-sm"
       >
         <svg className="w-3 h-3 text-emerald-800" width="12" height="12" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
         </svg>
-        낮음 (LOW)
+        <span className="sr-only">심각도: </span>낮음 (LOW)
       </span>
     );
   }
   if (sev === 'INFO') {
     return (
       <span
-        role="status"
-        aria-label="심각도: 안정 (INFO)"
         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-900 border border-slate-300 shadow-sm"
       >
         <svg className="w-3 h-3 text-slate-700" width="12" height="12" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
-        안정 (INFO)
+        <span className="sr-only">심각도: </span>안정 (INFO)
       </span>
     );
   }
   return (
     <span
-      role="status"
-      aria-label="심각도: 주의 (CAUTION)"
       className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300 shadow-sm"
     >
       <svg className="w-3 h-3 text-amber-800" width="12" height="12" focusable="false" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
         <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
       </svg>
-      주의 (CAUTION)
+      <span className="sr-only">심각도: </span>주의 (CAUTION)
     </span>
   );
 }
@@ -1079,41 +1065,32 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               </span>
               {reports.length === 0 ? (
                 <span
-                  role="status"
-                  aria-label="파이프라인 상태: 데이터 동기화 대기 중"
                   className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30"
                 >
                   <span className="relative flex h-2 w-2" aria-hidden="true">
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
                   </span>
-                  데이터 동기화 대기 중
+                  <span className="sr-only">파이프라인 상태: </span>데이터 동기화 대기 중
                 </span>
               ) : (
                 <span
-                  role="status"
-                  aria-label="파이프라인 상태: 파이프라인 정상 가동"
                   className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                 >
                   <span className="relative flex h-2 w-2" aria-hidden="true">
                     <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
                   </span>
-                  파이프라인 정상 가동
+                  <span className="sr-only">파이프라인 상태: </span>파이프라인 정상 가동
                 </span>
               )}
               {/* Deduplication Status Badge */}
               <span
-                role="status"
-                aria-label={`데이터 정제 상태: ${
-                  duplicatesRemovedCount > 0
-                    ? `중복 ${duplicatesRemovedCount}건 정제 완료 (고유성 100%)`
-                    : '중복 0건 (고유 제보 100% 검증)'
-                }`}
                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
               >
                 <svg className="w-3 h-3 text-cyan-300" width="12" height="12" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
+                <span className="sr-only">데이터 정제 상태: </span>
                 {duplicatesRemovedCount > 0
                   ? `중복 ${duplicatesRemovedCount}건 정제 완료`
                   : '중복 0건 · 고유 제보 100%'}
@@ -1238,18 +1215,6 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               {Math.round(safeScore * 100)}%
             </span>
             <span
-              role="status"
-              aria-label={`부정 감성 평가: ${
-                reports.length === 0
-                  ? '데이터 없음'
-                  : safeScore >= 0.8
-                  ? '극도로 부정적'
-                  : safeScore >= 0.6
-                  ? '부정적 우세'
-                  : safeScore >= 0.4
-                  ? '중립적'
-                  : '안정'
-              }`}
               className={`text-xs font-bold px-2 py-0.5 rounded ${
                 reports.length === 0
                   ? 'bg-slate-100 text-slate-800'
@@ -1262,6 +1227,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                   : 'bg-emerald-100 text-emerald-950 border border-emerald-300'
               }`}
             >
+              <span className="sr-only">부정 감성 평가: </span>
               {reports.length === 0
                 ? '데이터 없음'
                 : safeScore >= 0.8
@@ -1606,8 +1572,6 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           {/* Active filter counter & reset button */}
           <div className="flex items-center gap-3">
             <span
-              aria-live="polite"
-              aria-atomic="true"
               className="text-slate-700 font-medium"
             >
               결과 <strong className="text-slate-900 font-bold">{filteredReports.length}</strong>건
@@ -1703,8 +1667,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                           <td className="px-3 py-3 text-slate-800 whitespace-nowrap font-mono text-xs">{report.date}</td>
                           <td className="px-3 py-3 text-slate-900 font-semibold whitespace-nowrap">{report.vehicle_model}</td>
                           <td className="px-3 py-3 whitespace-nowrap">
-                            <span role="status" aria-label={`결함 분류: ${report.defect_category_ko}`} className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold border ${getCategoryBadgeClass(report.defect_category)}`}>
-                              {report.defect_category_ko}
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold border ${getCategoryBadgeClass(report.defect_category)}`}>
+                              <span className="sr-only">결함 분류: </span>{report.defect_category_ko}
                             </span>
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">{getSeverityBadge(report.severity)}</td>
@@ -1769,7 +1733,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         </div>
 
         {reports.length === 0 ? (
-          <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center space-y-3" role="status">
+          <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center space-y-3">
             <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 mx-auto flex items-center justify-center">
               <svg className="w-6 h-6" width="24" height="24" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path
@@ -1786,7 +1750,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
             </p>
           </div>
         ) : filteredReports.length === 0 ? (
-          <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center space-y-3" role="status" aria-live="polite">
+          <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center space-y-3">
             <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-700 mx-auto flex items-center justify-center">
               <svg className="w-6 h-6" width="24" height="24" focusable="false" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path
@@ -1827,7 +1791,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
 
             {/* Accessible Pagination Navigation Component */}
             <nav aria-label="결함 제보 목록 페이지 탐색" className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-6 border-t border-slate-200">
-              <div className="text-xs text-slate-700 font-medium" aria-live="polite">
+              <div className="text-xs text-slate-700 font-medium">
                 전체 <strong className="text-slate-900 font-bold">{filteredReports.length}</strong>건 중{' '}
                 <span className="font-semibold text-slate-900">{Math.min((validCurrentPage - 1) * pageSize + 1, filteredReports.length)}</span>
                 -
@@ -2099,12 +2063,11 @@ const DefectReportCard = memo(function DefectReportCard({
         <div className="flex flex-wrap items-center gap-2">
           {/* Category Badge */}
           <span
-            role="status"
-            aria-label={`결함 분류: ${report.defect_category_ko}`}
             className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${getCategoryBadgeClass(
               report.defect_category
             )}`}
           >
+            <span className="sr-only">결함 분류: </span>
             {report.defect_category_ko}
           </span>
 

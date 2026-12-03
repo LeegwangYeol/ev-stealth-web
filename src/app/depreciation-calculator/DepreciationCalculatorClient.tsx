@@ -111,6 +111,21 @@ function getChartBarY(val: number, maxVal: number): number {
 }
 
 /**
+ * Returns true when the depreciation chart should render on a 0–100% scale
+ * (percentage view mode or non-positive/invalid purchase price).
+ */
+export function shouldUsePercentageScale(
+  currentPurchasePrice: number,
+  chartViewMode: 'price' | 'percentage'
+): boolean {
+  return (
+    chartViewMode !== 'price' ||
+    !Number.isFinite(currentPurchasePrice) ||
+    currentPurchasePrice <= 0
+  );
+}
+
+/**
  * Formats Y-axis grid/baseline tick labels so sub-50,000 KRW prices render in 원
  * and 0 KRW falls back to percentage scale without duplicate '0만' labels.
  */
@@ -949,6 +964,8 @@ export default function DepreciationCalculatorClient({
   // ----------------------------------------------------
   // 6. RENDER
   // ----------------------------------------------------
+  const usePercentageScale = shouldUsePercentageScale(currentPurchasePrice, chartViewMode);
+
   return (
     <div className="space-y-8">
       {/* 1. MAIN HERO HEADER */}
@@ -1599,7 +1616,7 @@ export default function DepreciationCalculatorClient({
 
           {/* SVG Chart */}
           <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-            {`차트 표시 단위: ${chartViewMode === 'price' ? '예상 시세 (만 원)' : '잔존가치율 (%)'}, ${selectedModel.model_name} ${debouncedChartYear}년차 강조`}
+            {`차트 표시 단위: ${!usePercentageScale ? '예상 시세 (만 원)' : '잔존가치율 (%)'}, ${selectedModel.model_name} ${debouncedChartYear}년차 강조`}
           </div>
           <div
             tabIndex={0}
@@ -1661,13 +1678,10 @@ export default function DepreciationCalculatorClient({
                 const safeIcePrice = Number.isFinite(pt.iceBenchmarkPrice) ? pt.iceBenchmarkPrice : 0;
                 const safeIcePct = Number.isFinite(pt.iceBenchmarkPct) ? pt.iceBenchmarkPct : 0;
 
-                const maxRef = chartViewMode === 'price' ? currentPurchasePrice : 100;
-                const evVal =
-                  chartViewMode === 'price' ? safeEvPrice : safeEvPct;
-                const evAvgVal =
-                  chartViewMode === 'price' ? safeEvAvgPrice : safeEvAvgPct;
-                const iceVal =
-                  chartViewMode === 'price' ? safeIcePrice : safeIcePct;
+                const maxRef = usePercentageScale ? 100 : currentPurchasePrice;
+                const evVal = usePercentageScale ? safeEvPct : safeEvPrice;
+                const evAvgVal = usePercentageScale ? safeEvAvgPct : safeEvAvgPrice;
+                const iceVal = usePercentageScale ? safeIcePct : safeIcePrice;
 
                 const yEv = getChartBarY(evVal, maxRef);
                 const yEvAvg = getChartBarY(evAvgVal, maxRef);
@@ -1702,7 +1716,7 @@ export default function DepreciationCalculatorClient({
                       fill={isSelectedYear ? '#3b82f6' : '#2563eb'}
                       className="transition-all duration-300 motion-reduce:transition-none hover:opacity-90"
                     >
-                      <title>{`${selectedModel.model_name} ${pt.year}년차: ${chartViewMode === 'price' ? `${formatNonNegativeManWon(safeEvPrice).toLocaleString('ko-KR')}만 원` : `${safeEvPct.toFixed(0)}%`}`}</title>
+                      <title>{`${selectedModel.model_name} ${pt.year}년차: ${!usePercentageScale ? `${formatNonNegativeManWon(safeEvPrice).toLocaleString('ko-KR')}만 원` : `${safeEvPct.toFixed(0)}%`}`}</title>
                     </rect>
                     <text
                       x={groupX - 19}
@@ -1712,7 +1726,7 @@ export default function DepreciationCalculatorClient({
                       fontSize="10"
                       fontWeight="bold"
                     >
-                      {chartViewMode === 'price'
+                      {!usePercentageScale
                         ? `${formatNonNegativeManWon(safeEvPrice).toLocaleString('ko-KR')}`
                         : `${safeFiniteNumber(safeEvPct, 0).toFixed(0)}%`}
                     </text>
@@ -1727,7 +1741,7 @@ export default function DepreciationCalculatorClient({
                       fill="#10b981"
                       className="transition-all duration-300 motion-reduce:transition-none hover:opacity-90"
                     >
-                      <title>{`${pt.year}년차 전기차 전체 평균: ${chartViewMode === 'price' ? `${formatNonNegativeManWon(safeEvAvgPrice).toLocaleString('ko-KR')}만 원` : `${safeEvAvgPct.toFixed(0)}%`}`}</title>
+                      <title>{`${pt.year}년차 전기차 전체 평균: ${!usePercentageScale ? `${formatNonNegativeManWon(safeEvAvgPrice).toLocaleString('ko-KR')}만 원` : `${safeEvAvgPct.toFixed(0)}%`}`}</title>
                     </rect>
 
                     {/* Bar 3: ICE Benchmark */}
@@ -1740,7 +1754,7 @@ export default function DepreciationCalculatorClient({
                       fill="#94a3b8"
                       className="transition-all duration-300 motion-reduce:transition-none hover:opacity-90"
                     >
-                      <title>{`${pt.year}년차 동급 내연기관(가솔린): ${chartViewMode === 'price' ? `${formatNonNegativeManWon(safeIcePrice).toLocaleString('ko-KR')}만 원` : `${safeIcePct.toFixed(0)}%`}`}</title>
+                      <title>{`${pt.year}년차 동급 내연기관(가솔린): ${!usePercentageScale ? `${formatNonNegativeManWon(safeIcePrice).toLocaleString('ko-KR')}만 원` : `${safeIcePct.toFixed(0)}%`}`}</title>
                     </rect>
 
                     {/* X-axis Year Label */}

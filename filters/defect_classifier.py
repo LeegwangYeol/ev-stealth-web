@@ -286,7 +286,12 @@ _EXPECTED_OUTPUT_NOUNS: Tuple[str, ...] = (
 )
 _HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
     "난다더니", "들린다더니", "보인다더니", "나온다더니",
-    "나온다니", "나온대서", "나온다는데", "난다는데", "들린다는데", "보인다는데",
+    "난다던데", "들린다던데", "보인다던데", "나온다던데",
+    "난다길래", "들린다길래", "보인다길래", "나온다길래",
+    "난다니", "들린다니", "보인다니", "나온다니",
+    "난대서", "들린대서", "보인대서", "나온대서",
+    "난다는데", "들린다는데", "보인다는데", "나온다는데",
+    "난다지만", "들린다지만", "보인다지만", "나온다지만",
 )
 _UNSPACED_AN_NA_PERCEPTION: Tuple[str, ...] = (
     "안남", "안나옴", "안나와", "안나요", "안납니다", "안나네", "안나고", "안나서", "안나는", "안나면", "안나오",
@@ -360,6 +365,7 @@ _MALFUNCTION_VERBS: Tuple[str, ...] = (
     "작동하고", "작동해", "작동함", "작동된다", "작동",
     "잡히고", "잡혀", "잡힘", "잡힌다", "잡히",
     "고쳐지고", "고쳐져", "고쳐짐", "고쳐진다", "고쳐",
+    "고치고", "고치면", "고치지", "고치", "고쳤", "고침",
     "해결되고", "해결돼", "해결됨", "해결된다", "해결",
     "사라지고", "사라져", "사라짐", "사라진다",
     "없어지고", "없어져", "없어짐", "없어진다",
@@ -372,6 +378,9 @@ _MALFUNCTION_VERBS: Tuple[str, ...] = (
     "들어오", "들어와", "들어옴", "들어온", "들어왔",
     "들어", "들고", "들지", "듦", "든다",
     "움직이", "움직여", "움직임", "움직인", "움직였",
+    "닫히고", "닫혀", "닫힘", "닫힌다", "닫히", "닫혔",
+    "잠기고", "잠겨", "잠김", "잠긴다", "잠기", "잠겼",
+    "맞아", "맞고", "맞지", "맞는", "맞음", "맞다", "맞네", "맞습", "맞으", "맞췄", "맞춰", "맞추",
 )
 _MULTI_CHAR_NEGATORS: Tuple[str, ...] = tuple(
     neg
@@ -404,7 +413,7 @@ _PURE_DEFECT_NOUNS: Tuple[str, ...] = (
     "파손", "꺼짐", "찌걱",
 )
 _OPERATIONAL_OR_REMEDIATION_NOUNS: Tuple[str, ...] = (
-    "충전", "작동", "동작", "시동", "브레이크", "제동", "가속", "회생제동",
+    "충전", "작동", "동작", "시동", "주행", "운행", "운전", "브레이크", "제동", "가속", "회생제동",
     "오토홀드", "연결", "인식", "업데이트", "조향", "핸들", "도어", "손잡이",
     "도어캐치", "캐치", "창문", "트렁크", "히터", "에어컨", "와이퍼",
     "깜빡이", "v2l", "터치", "수리", "해결", "조치", "처리", "개선", "교체",
@@ -415,6 +424,10 @@ _DEFECT_NEGATABLE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("심하", "심각하", "�
 _ATTACHED_AFFIRMATIVE_SUFFIXES: Tuple[str, ...] = (
     "있음", "있고", "있다", "있어", "있는데", "있네요", "있습니다", "있어요",
     "났음", "났다", "났는데", "났어", "났어요", "났네요", "났습니다", "나서", "나고", "나네요", "납니다",
+    "들림", "들려", "들려요", "들린다", "들리네", "들리네요", "들립니다", "들리고", "들려서", "들리는데", "들렸",
+    "보임", "보여", "보여요", "보인다", "보이네", "보이네요", "보입니다", "보이고", "보여서", "보이는데", "보였",
+    "느껴짐", "느껴져", "느껴져요", "느껴진다", "느껴지네", "느껴지네요", "느껴집니다", "느껴지고", "느껴져서", "느껴지는데", "느껴졌",
+    "고장남", "고장나서", "고장나고", "고장나네", "고장나다", "고장납니다", "고장나는데", "고장났",
     "심함", "심해", "심해서", "심한", "심하네", "심하다", "심합니다", "심해요", "심했",
     "발생", "생김", "생겼", "생겨", "터짐", "터졌", "터져",
     "됨", "됐다", "됐어", "됐어요", "됐음", "됐는데", "됐네요", "됐습니다", "됐고", "돼서",
@@ -435,6 +448,53 @@ _EOPDA_CONTRASTIVE_FOLLOWERS: Tuple[str, ...] = (
     "개뿔", "커녕", "무슨", "개뿔이", "들었는데", "하더니", "해서", "했으나", "봤는데",
 )
 _QUOTATIVE_ENDINGS: Tuple[str, ...] = ("다고", "라고", "냐고", "자고")
+_DOUBLE_NEGATION_NOUNS: Tuple[str, ...] = ("건", "게", "것", "것은", "것이", "것도", "편", "편은")
+
+
+def _double_negation_span_end(tokens: List[str], idx: int) -> Optional[int]:
+    """Return inclusive index of trailing '아니...' token if idx starts a Korean double-negation phrase."""
+    tok = str(tokens[idx] or "").strip()
+    if not tok:
+        return None
+    if "없는건아니" in tok or "없는게아니" in tok:
+        return idx
+    if tok.startswith("안") and ("는건아니" in tok or "는게아니" in tok):
+        return idx
+    if tok.endswith(("없는", "없는건", "없는게")) or (
+        tok.startswith("안") and tok.endswith(("는", "는건", "는게"))
+    ):
+        if tok.endswith(("없는", "는")):
+            if idx + 2 < len(tokens) and str(tokens[idx + 1] or "").strip() in _DOUBLE_NEGATION_NOUNS:
+                tail = str(tokens[idx + 2] or "").strip()
+                if tail == "아님" or tail.startswith(("아니", "아냐")):
+                    return idx + 2
+            if idx + 1 < len(tokens):
+                nxt = str(tokens[idx + 1] or "").strip()
+                if nxt.startswith(("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐")):
+                    return idx + 1
+        else:
+            if idx + 1 < len(tokens):
+                tail = str(tokens[idx + 1] or "").strip()
+                if tail == "아님" or tail.startswith(("아니", "아냐")):
+                    return idx + 1
+    elif tok == "안" and idx + 1 < len(tokens):
+        nxt = str(tokens[idx + 1] or "").strip()
+        if "는건아니" in nxt or "는게아니" in nxt:
+            return idx + 1
+        if nxt.endswith("는"):
+            if idx + 3 < len(tokens) and str(tokens[idx + 2] or "").strip() in _DOUBLE_NEGATION_NOUNS:
+                tail = str(tokens[idx + 3] or "").strip()
+                if tail == "아님" or tail.startswith(("아니", "아냐")):
+                    return idx + 3
+            if idx + 2 < len(tokens) and str(tokens[idx + 2] or "").strip().startswith(
+                ("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐")
+            ):
+                return idx + 2
+        elif nxt.endswith(("는건", "는게")) and idx + 2 < len(tokens):
+            tail = str(tokens[idx + 2] or "").strip()
+            if tail == "아님" or tail.startswith(("아니", "아냐")):
+                return idx + 2
+    return None
 
 
 def _slice_forward_negation_window(
@@ -453,8 +513,12 @@ def _slice_forward_negation_window(
         and tokens[last_defect_idx].endswith(_CLAUSE_LINKING_PREDICATE_ENDINGS)
     ):
         return tokens[start:check_from]
-    for k in range(check_from, end):
+    k = check_from
+    while k < end:
         tok = tokens[k]
+        dn_end = _double_negation_span_end(tokens, k)
+        if dn_end is not None:
+            end = min(len(tokens), max(end, dn_end + 1))
         if (
             tok.startswith("없")
             and k + 1 < len(tokens)
@@ -463,9 +527,11 @@ def _slice_forward_negation_window(
                 or (tok == "없을" and tokens[k + 1].startswith("줄"))
             )
         ):
+            k += 1
             continue
         if tok.endswith(_CLAUSE_LINKING_PREDICATE_ENDINGS):
             return tokens[start:k + 1]
+        k += 1
     return tokens[start:end]
 _SLANG_TERM_LOWER_PAIRS: Tuple[Tuple[SlangEntry, str, str], ...] = tuple(
     (entry, unicodedata.normalize("NFC", entry.term), unicodedata.normalize("NFC", entry.term).lower())
@@ -751,9 +817,17 @@ class DefectClassifier:
 
     def _is_negator_in_window(self, window: List[str], allow_emission_negation: bool = False) -> bool:
         """Check if any token in the window is a genuine negator, respecting token boundaries and exclusions."""
+        skip_until = -1
         for j, w in enumerate(window):
+            if j <= skip_until:
+                continue
             w_strip = str(w or "").strip()
             if not w_strip:
+                continue
+
+            dn_end = _double_negation_span_end(window, j)
+            if dn_end is not None:
+                skip_until = dn_end
                 continue
 
             # Explicitly exclude positive/distress words containing negator characters
@@ -797,8 +871,8 @@ class DefectClassifier:
                     return True
                 continue
 
-            # Rhetorical and hearsay contrastive exclusions: '없기는 개뿔', '없기는커녕', '없다더니', '없다는데'
-            if w_strip.startswith(("없기는", "없다더니", "없다는데", "없다지만", "없긴")):
+            # Rhetorical and hearsay contrastive exclusions: '없기는 개뿔', '없기는커녕', '없다더니', '없다는데', '없다길래', '없다던데'
+            if w_strip.startswith(("없기는", "없다더니", "없다는데", "없다지만", "없다길래", "없다던데", "없다니", "없대서", "없긴")):
                 continue
             if w_strip == "없을" and j + 1 < len(window) and window[j + 1].startswith("줄"):
                 continue
@@ -850,7 +924,7 @@ class DefectClassifier:
             if (
                 w_strip.startswith("안")
                 and not w_strip.startswith(("안나가", "안나감", "안나간", "안나갔"))
-                and not w_strip.endswith(("다더니", "다는데", "다지만", "다니", "대서"))
+                and not w_strip.endswith(("다더니", "다는데", "다지만", "다니", "대서", "다던데", "다길래"))
                 and (
                     w_strip.startswith(("안들려", "안들림", "안들리", "안들렸", "안들음", "안보", "안느껴"))
                     or w_strip.startswith(_UNSPACED_AN_NA_PERCEPTION)
@@ -1112,10 +1186,19 @@ class DefectClassifier:
                 return True
             if idx > 0 and clause_tokens[idx - 1] == "안":
                 return True
-            for offset, nxt in enumerate(clause_tokens[idx + 1:idx + 3]):
-                if nxt in ("안", "아님") or nxt.startswith(("않", "아니")):
+            if idx + 1 < len(clause_tokens):
+                nxt = clause_tokens[idx + 1]
+                if nxt == "아님" or nxt.startswith("아니"):
                     return True
-                if tok.endswith(("지", "질", "진", "지는", "지도")) and offset == 0 and nxt.startswith(("않", "안")):
+                if tok.endswith(("지", "질", "진", "지는", "지도")) and (
+                    nxt in ("안", "아님") or nxt.startswith(("않", "아니"))
+                ):
+                    return True
+                if (
+                    idx + 2 < len(clause_tokens)
+                    and nxt in _DOUBLE_NEGATION_NOUNS
+                    and (clause_tokens[idx + 2] == "아님" or clause_tokens[idx + 2].startswith("아니"))
+                ):
                     return True
         return False
 

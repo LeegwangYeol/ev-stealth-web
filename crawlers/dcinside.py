@@ -28,6 +28,7 @@ from crawlers.base_crawler import (
     _has_class_token,
     _has_unsafe_authority,
     _is_safe_client_url,
+    _is_self_closing_attrs,
     _iter_open_tags,
     _iter_tag_elements,
     _mask_comments_and_scripts,
@@ -176,7 +177,7 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
             return None
         attrs = row_html[m.end() : gt_idx]
         body_start = gt_idx + 1
-        if attrs.rstrip().endswith("/") or not _has_class_token(attrs, class_token):
+        if _is_self_closing_attrs(attrs) or not _has_class_token(attrs, class_token):
             pos = body_start
             continue
         depth = 1
@@ -194,7 +195,7 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
                 depth -= 1
                 if depth == 0:
                     return row_html[body_start:tm.start()]
-            elif not t_attrs.rstrip().endswith("/"):
+            elif not _is_self_closing_attrs(t_attrs):
                 depth += 1
         return None
     return None
@@ -1040,14 +1041,14 @@ class DCInsideCrawler(BaseCrawler):
         if not html_content or not isinstance(html_content, str) or not html_content.strip():
             return {
                 "platform": "dcinside",
-                "post_id": eff_post_id,
-                "url": post_url or "",
+                "post_id": _strip_lone_surrogates(eff_post_id),
+                "url": _strip_lone_surrogates(post_url or ""),
                 "title": "",
                 "content": "",
                 "comments": [],
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "author": "",
-                "gallery_id": eff_gallery_id,
+                "gallery_id": _strip_lone_surrogates(eff_gallery_id),
                 "is_deleted": True,
                 "status": "empty_content",
             }
@@ -1057,14 +1058,14 @@ class DCInsideCrawler(BaseCrawler):
         if is_blocked:
             return {
                 "platform": "dcinside",
-                "post_id": eff_post_id,
-                "url": post_url or "",
+                "post_id": _strip_lone_surrogates(eff_post_id),
+                "url": _strip_lone_surrogates(post_url or ""),
                 "title": "",
                 "content": "",
                 "comments": [],
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "author": "",
-                "gallery_id": eff_gallery_id,
+                "gallery_id": _strip_lone_surrogates(eff_gallery_id),
                 "is_deleted": block_reason == "deleted_post",
                 "is_restricted": block_reason in ("restricted_post", "cloudflare_challenge", "abnormal_access_blocked", "ip_blocked", "captcha_challenge"),
                 "status": block_reason,
@@ -1086,7 +1087,7 @@ class DCInsideCrawler(BaseCrawler):
         if not title and "title_headtext" in masked_html.lower():
             sib_open_re = re.compile(r"\s*<(span|div|h[1-6]|p)(?=[\s>])", re.IGNORECASE)
             for htag, _, body_start, attrs in _iter_open_tags(masked_html, title_tags):
-                if attrs.rstrip().endswith("/") or not _has_class_token(attrs, "title_headtext"):
+                if _is_self_closing_attrs(attrs) or not _has_class_token(attrs, "title_headtext"):
                     continue
                 close_m = re.compile(rf"</{re.escape(htag)}\s*>", re.IGNORECASE).search(masked_html, body_start)
                 if close_m:

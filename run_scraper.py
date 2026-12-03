@@ -108,9 +108,11 @@ def _find_repo_root() -> Path:
         Path.cwd().parent,
     ]
     for c in candidates:
+        if (c / "data").is_dir() and (c / "ev-stealth-web").is_dir():
+            return c.resolve()
+    for c in candidates:
         if (c / "data").is_dir() and (
-            (c / "ev-stealth-web").is_dir()
-            or (c / "run_scraper.py").is_file()
+            (c / "run_scraper.py").is_file()
             or (c / "run_tracker.py").is_file()
         ):
             return c.resolve()
