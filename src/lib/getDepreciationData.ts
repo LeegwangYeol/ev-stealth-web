@@ -1,4 +1,5 @@
 import rawDepreciationData from '../data/ev_depreciation_data.json' with { type: 'json' };
+import { findModelById } from './depreciationCalculations.ts';
 import type {
   BatteryChemistryType,
   ResaleDefenseTier,
@@ -699,33 +700,6 @@ export function getDepreciationDatabase(): DepreciationDatabase {
 
 const DATABASE: DepreciationDatabase = getDepreciationDatabase();
 
-interface ModelIndex {
-  exact: Map<string, EvModelDepreciation>;
-  normalized: Map<string, EvModelDepreciation>;
-  length: number;
-}
-
-const modelIndexCache = new WeakMap<readonly EvModelDepreciation[], ModelIndex>();
-
-function getModelIndex(models: readonly EvModelDepreciation[]): ModelIndex {
-  const cached = modelIndexCache.get(models);
-  if (cached && cached.length === models.length) return cached;
-
-  const exact = new Map<string, EvModelDepreciation>();
-  const normalized = new Map<string, EvModelDepreciation>();
-  for (const m of models) {
-    if (!isPlainRecord(m) || typeof m.id !== 'string') continue;
-    const lower = m.id.toLowerCase().trim();
-    if (!lower) continue;
-    if (!exact.has(lower)) exact.set(lower, m as unknown as EvModelDepreciation);
-    const norm = lower.replace(/[-_\s]/g, '');
-    if (norm && !normalized.has(norm)) normalized.set(norm, m as unknown as EvModelDepreciation);
-  }
-  const index: ModelIndex = { exact, normalized, length: models.length };
-  modelIndexCache.set(models, index);
-  return index;
-}
-
 /**
  * Returns all EV depreciation models.
  */
@@ -850,17 +824,6 @@ function sanitizeDefenseTier(tier: unknown): ResaleDefenseTier {
   return typeof tier === 'string' && VALID_DEFENSE_TIERS.has(tier)
     ? (tier as ResaleDefenseTier)
     : 'B';
-}
-
-function findModelById(models: readonly EvModelDepreciation[] | undefined, modelId: unknown): EvModelDepreciation | undefined {
-  if (!Array.isArray(models) || models.length === 0 || typeof modelId !== 'string') return undefined;
-  const searchId = modelId.toLowerCase().trim();
-  if (!searchId) return undefined;
-  const { exact, normalized } = getModelIndex(models);
-  const direct = exact.get(searchId);
-  if (direct) return direct;
-  const searchNorm = searchId.replace(/[-_\s]/g, '');
-  return searchNorm ? normalized.get(searchNorm) : undefined;
 }
 
 export function normalizeChemistry(chem?: string | null): BatteryChemistryType {

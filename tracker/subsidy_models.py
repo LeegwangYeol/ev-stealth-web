@@ -960,46 +960,73 @@ _REGION_LOOKUP_ALIAS_MAP: Dict[str, tuple[str, ...]] = {
     "kr-36": ("kr-50", "세종특별자치시", "sejong"),
     "kr-50": ("kr-36", "세종특별자치시", "sejong"),
     "경기": ("kr-41", "경기도", "gyeonggi"),
+    "gyeonggi-do": ("kr-41", "경기도", "gyeonggi"),
+    "gyeonggi province": ("kr-41", "경기도", "gyeonggi"),
     "강원": ("kr-42", "강원특별자치도", "gangwon"),
     "강원도": ("kr-42", "강원특별자치도", "gangwon"),
+    "강원자치도": ("kr-42", "강원특별자치도", "gangwon"),
+    "gangwon-do": ("kr-42", "강원특별자치도", "gangwon"),
+    "gangwon province": ("kr-42", "강원특별자치도", "gangwon"),
     "충북": ("kr-43", "충청북도", "chungbuk"),
     "충북도": ("kr-43", "충청북도", "chungbuk"),
     "충청북": ("kr-43", "충청북도", "chungbuk"),
     "충청북도": ("kr-43", "충청북도", "chungbuk"),
+    "chungbuk-do": ("kr-43", "충청북도", "chungbuk"),
+    "chungbuk province": ("kr-43", "충청북도", "chungbuk"),
     "chungcheongbuk": ("kr-43", "충청북도", "chungbuk"),
     "chungcheongbuk-do": ("kr-43", "충청북도", "chungbuk"),
+    "chungcheongbuk province": ("kr-43", "충청북도", "chungbuk"),
     "충남": ("kr-44", "충청남도", "chungnam"),
     "충남도": ("kr-44", "충청남도", "chungnam"),
     "충청남": ("kr-44", "충청남도", "chungnam"),
     "충청남도": ("kr-44", "충청남도", "chungnam"),
+    "chungnam-do": ("kr-44", "충청남도", "chungnam"),
+    "chungnam province": ("kr-44", "충청남도", "chungnam"),
     "chungcheongnam": ("kr-44", "충청남도", "chungnam"),
     "chungcheongnam-do": ("kr-44", "충청남도", "chungnam"),
+    "chungcheongnam province": ("kr-44", "충청남도", "chungnam"),
     "전북": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전북도": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "전북자치도": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전라북": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전라북도": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "jeonbuk-do": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "jeonbuk province": ("kr-45", "전북특별자치도", "jeonbuk"),
     "jeollabuk": ("kr-45", "전북특별자치도", "jeonbuk"),
     "jeollabuk-do": ("kr-45", "전북특별자치도", "jeonbuk"),
+    "jeollabuk province": ("kr-45", "전북특별자치도", "jeonbuk"),
     "전남": ("kr-46", "전라남도", "jeonnam"),
     "전남도": ("kr-46", "전라남도", "jeonnam"),
     "전라남": ("kr-46", "전라남도", "jeonnam"),
     "전라남도": ("kr-46", "전라남도", "jeonnam"),
+    "jeonnam-do": ("kr-46", "전라남도", "jeonnam"),
+    "jeonnam province": ("kr-46", "전라남도", "jeonnam"),
     "jeollanam": ("kr-46", "전라남도", "jeonnam"),
     "jeollanam-do": ("kr-46", "전라남도", "jeonnam"),
+    "jeollanam province": ("kr-46", "전라남도", "jeonnam"),
     "경북": ("kr-47", "경상북도", "gyeongbuk"),
     "경북도": ("kr-47", "경상북도", "gyeongbuk"),
     "경상북": ("kr-47", "경상북도", "gyeongbuk"),
     "경상북도": ("kr-47", "경상북도", "gyeongbuk"),
+    "gyeongbuk-do": ("kr-47", "경상북도", "gyeongbuk"),
+    "gyeongbuk province": ("kr-47", "경상북도", "gyeongbuk"),
     "gyeongsangbuk": ("kr-47", "경상북도", "gyeongbuk"),
     "gyeongsangbuk-do": ("kr-47", "경상북도", "gyeongbuk"),
+    "gyeongsangbuk province": ("kr-47", "경상북도", "gyeongbuk"),
     "경남": ("kr-48", "경상남도", "gyeongnam"),
     "경남도": ("kr-48", "경상남도", "gyeongnam"),
     "경상남": ("kr-48", "경상남도", "gyeongnam"),
     "경상남도": ("kr-48", "경상남도", "gyeongnam"),
+    "gyeongnam-do": ("kr-48", "경상남도", "gyeongnam"),
+    "gyeongnam province": ("kr-48", "경상남도", "gyeongnam"),
     "gyeongsangnam": ("kr-48", "경상남도", "gyeongnam"),
     "gyeongsangnam-do": ("kr-48", "경상남도", "gyeongnam"),
+    "gyeongsangnam province": ("kr-48", "경상남도", "gyeongnam"),
     "제주": ("kr-49", "제주특별자치도", "jeju"),
     "제주도": ("kr-49", "제주특별자치도", "jeju"),
+    "제주자치도": ("kr-49", "제주특별자치도", "jeju"),
+    "jeju-do": ("kr-49", "제주특별자치도", "jeju"),
+    "jeju province": ("kr-49", "제주특별자치도", "jeju"),
 }
 
 _EN_FULL_PROVINCE_ALIASES: Dict[str, str] = {
@@ -1023,10 +1050,15 @@ _GENERIC_REGION_QUERY_TERMS: frozenset[str] = frozenset({
     "특별자치도",
     "자치시",
     "자치도",
+    "특별",
+    "자치",
+    "광역",
     "북도",
     "남도",
     "city",
     "province",
+    "special",
+    "metropolitan",
     "special city",
     "metropolitan city",
     "do",
@@ -1570,8 +1602,18 @@ class SubsidyPayload:
                 if target in (r_id, r_iso, r_code, r_ko, r_en):
                     return r
 
-        # 2. Known statutory alias mapping
+        # 2. Known statutory alias mapping (normalize suffixes and romanized province prefixes)
         mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(target)
+        if not mapped_keys and target not in _GENERIC_REGION_QUERY_TERMS:
+            norm_target = target
+            for suffix in (" province", "-do"):
+                if norm_target.endswith(suffix):
+                    norm_target = norm_target[: -len(suffix)].strip()
+                    break
+            if norm_target.endswith("자치도") and not norm_target.endswith("특별자치도"):
+                norm_target = norm_target[:-3] + "특별자치도"
+            norm_target = _EN_FULL_PROVINCE_ALIASES.get(norm_target, norm_target)
+            mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(norm_target)
         if mapped_keys:
             for cand in mapped_keys:
                 for r in self.regions:
@@ -1619,14 +1661,14 @@ class SubsidyPayload:
                     return m
 
         # 2. Substring / prefix match on model_id or name_ko
-        clean_target = target.replace(" ", "").replace("-", "")
-        if not clean_target:
+        clean_target = target.replace(" ", "").replace("-", "").replace("_", "")
+        if len(clean_target) < 2:
             return None
         for m in self.popular_models_matrix:
             m_id = unicodedata.normalize("NFC", str((m.get("model_id") or m.get("id") if isinstance(m, dict) else getattr(m, "model_id", "")) or "")).strip().lower()
             m_ko = unicodedata.normalize("NFC", str(((m.get("name_ko") or m.get("name") or m.get("model_name")) if isinstance(m, dict) else getattr(m, "name_ko", "")) or "")).strip().lower()
-            clean_id = m_id.replace(" ", "").replace("-", "")
-            clean_ko = m_ko.replace(" ", "").replace("-", "")
+            clean_id = m_id.replace(" ", "").replace("-", "").replace("_", "")
+            clean_ko = m_ko.replace(" ", "").replace("-", "").replace("_", "")
             if (clean_id and clean_target in clean_id) or (clean_ko and clean_target in clean_ko):
                 return m if isinstance(m, PopularModelEntry) else PopularModelEntry.from_dict(m)
 

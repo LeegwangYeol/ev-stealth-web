@@ -587,17 +587,34 @@ class DCInsideScraper:
 
         # Title extraction (O(N))
         title = ""
-        title_html = extract_first_balanced_tag(
-            body_html_region,
-            "span",
-            lambda attrs: attrs_has_class(attrs, "title_subject"),
-        )
+        title_html = ""
+        for title_tag in ("span", "div", "h3", "h4"):
+            title_html = extract_first_balanced_tag(
+                body_html_region,
+                title_tag,
+                lambda attrs: attrs_has_class(attrs, "title_subject"),
+            )
+            if title_html:
+                break
         if not title_html:
             title_html = self._extract_headtext_sibling_span(body_html_region)
+        if not title_html:
+            for title_tag in ("h2", "h3", "h4", "span", "div"):
+                title_html = extract_first_balanced_tag(
+                    body_html_region,
+                    title_tag,
+                    lambda attrs: attrs_has_class(attrs, "gallview-tit", "tit"),
+                )
+                if title_html:
+                    break
         if title_html:
             title = clean_html_text(title_html)
         if not title:
             title = extract_meta_content(html_content, "og:title")
+        if not title:
+            raw_doc_title = clean_html_text(extract_first_balanced_tag(html_content, "title", lambda _a: True))
+            if raw_doc_title:
+                title = re.sub(r"\s*[-|:]\s*(?:디시인사이드|[^-]+갤러리)\s*$", "", raw_doc_title).strip()
 
         # Author / IP Badge extraction
         author_badge = ""
@@ -655,21 +672,63 @@ class DCInsideScraper:
                 author_badge = "ㅇㅇ"
 
         # Timestamp & View count extraction
+        def _parse_dc_full_date(fragment: str) -> str:
+            if not fragment:
+                return ""
+            m4 = re.search(
+                r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+                fragment,
+            )
+            if m4:
+                y, mo, da, tm = m4.groups()
+                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                    base = f"{y}-{int(mo):02d}-{int(da):02d}"
+                    return f"{base} {tm}" if tm else base
+            m2 = re.search(
+                r"(?<!\d)(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+                fragment,
+            )
+            if m2:
+                y2, mo, da, tm = m2.groups()
+                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                    base = f"20{y2}-{int(mo):02d}-{int(da):02d}"
+                    return f"{base} {tm}" if tm else base
+            return ""
+
         published_at = ""
-        date_attrs, date_inner = extract_first_balanced_tag(
-            body_html_region,
-            "span",
-            lambda attrs: attrs_has_class(attrs, "gall_date"),
-            include_attrs=True,
-        )
-        if date_attrs:
-            title_attr_val = extract_tag_attr(date_attrs, "title")
-            raw_date = title_attr_val if title_attr_val else date_inner
-            published_at = clean_html_text(raw_date).replace(".", "-").replace("/", "-")
+        partial_date = ""
+        for date_tag in ("span", "td", "div", "li", "p", "time"):
+            date_attrs, date_inner = extract_first_balanced_tag(
+                body_html_region,
+                date_tag,
+                lambda attrs: attrs_has_class(attrs, "gall_date"),
+                include_attrs=True,
+            )
+            if date_attrs or date_inner:
+                title_attr_val = extract_tag_attr(date_attrs, "title").strip() if date_attrs else ""
+                dt_attr_val = extract_tag_attr(date_attrs, "datetime").strip() if date_attrs else ""
+                raw_date = title_attr_val or dt_attr_val or date_inner
+                cleaned_date = clean_html_text(raw_date)
+                published_at = _parse_dc_full_date(cleaned_date)
+                if not published_at and cleaned_date:
+                    partial_date = cleaned_date.replace(".", "-").replace("/", "-")
+                break
         if not published_at:
-            date_match = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)', body_html_region)
-            if date_match:
-                published_at = clean_html_text(date_match.group(1)).replace(".", "-").replace("/", "-")
+            for info_tag in ("ul", "div", "span"):
+                ginfo2_html = extract_first_balanced_tag(
+                    body_html_region,
+                    info_tag,
+                    lambda attrs: attrs_has_class(attrs, "ginfo2", "ginfo"),
+                )
+                if ginfo2_html:
+                    published_at = _parse_dc_full_date(clean_html_text(ginfo2_html))
+                    if published_at:
+                        break
+        if not published_at:
+            header_region = body_html_region.split("writing_view_box", 1)[0]
+            published_at = _parse_dc_full_date(header_region)
+        if not published_at:
+            published_at = _parse_dc_full_date(body_html_region) or partial_date
 
         view_count = 0
         count_html = extract_first_balanced_tag(

@@ -125,7 +125,7 @@ REPO_ROOT = _find_repo_root()
 
 
 def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None) -> Path:
-    if custom_web_dir:
+    if custom_web_dir is not None:
         raw_web = str(custom_web_dir).strip()
         if "\x00" in raw_web:
             raise ValueError("web_dir path cannot contain null bytes")
@@ -134,19 +134,20 @@ def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None)
             if (w_cand / "src" / "data").is_dir():
                 return w_cand / "src" / "data" / "daily_reports.json"
             return w_cand / "daily_reports.json"
-    env_dir = (
-        os.getenv("EV_SCRAPER_WEB_DIR")
-        or os.getenv("EV_TRACKER_WEB_DIR")
-        or os.getenv("EV_WEB_DIR")
-        or ""
-    ).strip()
-    if "\x00" in env_dir:
-        raise ValueError("web_dir environment variable cannot contain null bytes")
-    if env_dir and env_dir != ".":
-        env_cand = Path(env_dir)
-        if (env_cand / "src" / "data").is_dir():
-            return env_cand / "src" / "data" / "daily_reports.json"
-        return env_cand / "daily_reports.json"
+    else:
+        env_dir = (
+            os.getenv("EV_SCRAPER_WEB_DIR")
+            or os.getenv("EV_TRACKER_WEB_DIR")
+            or os.getenv("EV_WEB_DIR")
+            or ""
+        ).strip()
+        if "\x00" in env_dir:
+            raise ValueError("web_dir environment variable cannot contain null bytes")
+        if env_dir and env_dir != ".":
+            env_cand = Path(env_dir)
+            if (env_cand / "src" / "data").is_dir():
+                return env_cand / "src" / "data" / "daily_reports.json"
+            return env_cand / "daily_reports.json"
     candidates = [
         REPO_ROOT / "ev-stealth-web" / "src" / "data" / "daily_reports.json",
         REPO_ROOT / "src" / "data" / "daily_reports.json",
@@ -907,7 +908,7 @@ class ScraperPipeline:
             effective_web_dir: Optional[Union[str, Path]] = web_dir
             if effective_web_dir is not None and "\x00" in str(effective_web_dir):
                 raise ValueError("web_dir cannot contain null bytes")
-            if effective_web_dir is None or str(effective_web_dir).strip() in ("", "."):
+            if effective_web_dir is None:
                 env_web = (
                     os.getenv("EV_SCRAPER_WEB_DIR")
                     or os.getenv("EV_TRACKER_WEB_DIR")
@@ -916,6 +917,8 @@ class ScraperPipeline:
                 ).strip()
                 if env_web and env_web != ".":
                     effective_web_dir = env_web
+            elif str(effective_web_dir).strip() in ("", "."):
+                effective_web_dir = ""
 
             resolved_web_path = _resolve_web_reports_path(effective_web_dir)
             target_paths.append(os.path.abspath(str(resolved_web_path)))
@@ -994,220 +997,246 @@ class ScraperPipeline:
         merged_complaints: Optional[List[Union[ComplaintRecord, Dict[str, Any]]]] = None
         merged_total_scraped = total_scraped
 
-        if len(defect_complaints) > 0:
-            mirror_inspect_paths: List[str] = list(unique_paths)
-            seen_inspect_keys: Set[str] = set()
-            for mp in mirror_inspect_paths:
-                try:
-                    seen_inspect_keys.add(str(Path(mp).resolve()))
-                except (OSError, RuntimeError):
-                    seen_inspect_keys.add(mp)
+        from tracker.atomic_writer import FileLock, get_lock_path
 
-            if not custom_out and (not sync_web or not is_custom_web_dir):
-                repo_mirror_candidates = [
-                    _resolve_web_reports_path(web_dir),
-                    _resolve_root_reports_path(),
-                    _resolve_public_reports_path(web_dir),
-                    REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
-                    REPO_ROOT / "public" / "data" / "daily_reports.json",
-                    Path(DEFAULT_OUTPUT_PATH),
-                ]
-                for bc in repo_mirror_candidates:
+        pipeline_lock_path = get_lock_path(unique_paths[0])
+        with FileLock(pipeline_lock_path) as pipeline_lock:
+            if not getattr(pipeline_lock, "acquired", True):
+                raise TimeoutError(f"Failed to acquire pipeline publish lock: {pipeline_lock_path}")
+
+            if len(defect_complaints) > 0:
+                mirror_inspect_paths: List[str] = list(unique_paths)
+                seen_inspect_keys: Set[str] = set()
+                for mp in mirror_inspect_paths:
                     try:
-                        bp_res = str(bc.resolve()) if hasattr(bc, "resolve") else os.path.abspath(str(bc))
-                        if bp_res not in seen_inspect_keys:
-                            seen_inspect_keys.add(bp_res)
-                            mirror_inspect_paths.append(bp_res)
+                        seen_inspect_keys.add(str(Path(mp).resolve()))
                     except (OSError, RuntimeError):
-                        pass
+                        seen_inspect_keys.add(mp)
 
-            valid_mirror_snapshots: List[Tuple[int, float, List[Dict[str, Any]], int]] = []
-            for idx, cand_p in enumerate(mirror_inspect_paths):
-                cand_path = Path(cand_p)
-                if not cand_path.exists() or cand_path.is_dir():
-                    continue
-                if not _is_valid_daily_report(cand_p):
-                    if idx == 0:
-                        read_daily_reports(cand_p, quarantine_corrupted=True)
-                    continue
-                existing_data = read_daily_reports(cand_p, quarantine_corrupted=False)
-                if not isinstance(existing_data, dict):
-                    continue
-                raw_reps = existing_data.get("reports")
-                if not isinstance(raw_reps, list):
-                    continue
-                reps = [r for r in raw_reps if isinstance(r, dict)]
-                try:
-                    mtime = cand_path.stat().st_mtime
-                except OSError:
-                    mtime = 0.0
-                stats_d = existing_data.get("statistics")
-                if isinstance(stats_d, dict) and stats_d.get("total_scraped") is not None:
-                    ex_ts = int(max(0, _safe_float(stats_d.get("total_scraped"), len(reps))))
-                else:
-                    ex_ts = len(reps)
-                valid_mirror_snapshots.append((len(reps), mtime, reps, ex_ts))
+                if not custom_out and (not sync_web or not is_custom_web_dir):
+                    repo_mirror_candidates = [
+                        _resolve_web_reports_path(web_dir),
+                        _resolve_root_reports_path(),
+                        _resolve_public_reports_path(web_dir),
+                        REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
+                        REPO_ROOT / "public" / "data" / "daily_reports.json",
+                        Path(DEFAULT_OUTPUT_PATH),
+                    ]
+                    for bc in repo_mirror_candidates:
+                        try:
+                            bp_res = str(bc.resolve()) if hasattr(bc, "resolve") else os.path.abspath(str(bc))
+                            if bp_res not in seen_inspect_keys:
+                                seen_inspect_keys.add(bp_res)
+                                mirror_inspect_paths.append(bp_res)
+                        except (OSError, RuntimeError):
+                            pass
 
-            valid_mirror_snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
-            unioned_existing_reports: List[Dict[str, Any]] = []
-            seen_hist_ids: Set[str] = set()
-            seen_hist_urls: Set[str] = set()
-            max_existing_total = 0
-
-            def _hist_dedup_key(raw_key: Any) -> Optional[str]:
-                if raw_key is None or isinstance(raw_key, bool):
-                    return None
-                if isinstance(raw_key, str):
-                    s_key = raw_key.strip()
-                    return s_key if s_key else None
-                if isinstance(raw_key, float):
-                    return str(raw_key) if math.isfinite(raw_key) else None
-                if isinstance(raw_key, int):
-                    return str(raw_key)
-                try:
-                    hash(raw_key)
-                    return str(raw_key)
-                except TypeError:
-                    return None
-
-            for _, _, reps, ex_ts in valid_mirror_snapshots:
-                if ex_ts > max_existing_total:
-                    max_existing_total = ex_ts
-                for er in reps:
-                    eid = _hist_dedup_key(er.get("id"))
-                    eurl = _hist_dedup_key(er.get("url"))
-                    if (eid and eid in seen_hist_ids) or (eurl and eurl in seen_hist_urls):
+                valid_mirror_snapshots: List[Tuple[int, float, List[Dict[str, Any]], int]] = []
+                for idx, cand_p in enumerate(mirror_inspect_paths):
+                    cand_path = Path(cand_p)
+                    if not cand_path.exists() or cand_path.is_dir():
                         continue
-                    if eid:
-                        seen_hist_ids.add(eid)
-                    if eurl:
-                        seen_hist_urls.add(eurl)
-                    unioned_existing_reports.append(er)
-
-            merged_complaints = list(defect_complaints) + unioned_existing_reports
-            merged_total_scraped = max(max_existing_total, len(unioned_existing_reports)) + total_scraped
-
-        # If scrape produced 0 defects, check if an existing authentic mirror file already exists
-        existing_mirror: Optional[str] = None
-        existing_mirror_nonempty: bool = False
-        existing_mirror_hash: Optional[str] = None
-        if len(defect_complaints) == 0:
-            def _inspect_daily_report(path_cand: str) -> Tuple[bool, int, float, Optional[str]]:
-                try:
-                    pc = Path(path_cand)
-                    if not pc.is_file() or pc.stat().st_size == 0:
-                        return (False, 0, 0.0, None)
-                    raw_bytes = pc.read_bytes()
-                    d = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
-                    if (
-                        isinstance(d, dict)
-                        and "reports" in d
-                        and isinstance(d["reports"], list)
-                        and all(isinstance(r, dict) for r in d["reports"])
-                    ):
-                        return (True, len(d["reports"]), pc.stat().st_mtime, hashlib.sha256(raw_bytes).hexdigest())
-                except Exception:
-                    pass
-                return (False, 0, 0.0, None)
-
-            candidate_mirror_paths: List[str] = list(unique_paths)
-            baseline_candidates = [
-                _resolve_web_reports_path(web_dir),
-                _resolve_root_reports_path(),
-                _resolve_public_reports_path(web_dir),
-                REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
-                REPO_ROOT / "public" / "data" / "daily_reports.json",
-                Path(DEFAULT_OUTPUT_PATH),
-            ]
-            for bc in baseline_candidates:
-                try:
-                    bp = str(bc.resolve()) if hasattr(bc, "resolve") else str(bc)
-                    if bp not in candidate_mirror_paths:
-                        candidate_mirror_paths.append(bp)
-                except Exception:
-                    pass
-            first_empty_valid: Optional[str] = None
-            first_empty_hash: Optional[str] = None
-            for cand_p in candidate_mirror_paths:
-                is_valid, rep_count, _mtime, cand_hash = _inspect_daily_report(cand_p)
-                if is_valid:
-                    if rep_count > 0:
-                        existing_mirror = cand_p
-                        existing_mirror_nonempty = True
-                        existing_mirror_hash = cand_hash
-                        break
-                    elif first_empty_valid is None:
-                        first_empty_valid = cand_p
-                        first_empty_hash = cand_hash
-            if existing_mirror is None:
-                existing_mirror = first_empty_valid
-                existing_mirror_hash = first_empty_hash
-
-        for out_path in unique_paths:
-            try:
-                if len(defect_complaints) > 0:
-                    if primary_written is None:
-                        written_path = write_daily_reports(
-                            complaints=merged_complaints if merged_complaints is not None else defect_complaints,
-                            output_path=out_path,
-                            total_scraped=merged_total_scraped,
-                            generated_at=now_iso,
-                            merge_existing=False,
-                        )
-                        primary_written = written_path
+                    if not _is_valid_daily_report(cand_p):
+                        if idx == 0:
+                            read_daily_reports(cand_p, quarantine_corrupted=True)
+                        continue
+                    existing_data = read_daily_reports(cand_p, quarantine_corrupted=False)
+                    if not isinstance(existing_data, dict):
+                        continue
+                    raw_reps = existing_data.get("reports")
+                    if not isinstance(raw_reps, list):
+                        continue
+                    reps = [r for r in raw_reps if isinstance(r, dict)]
+                    try:
+                        mtime = cand_path.stat().st_mtime
+                    except OSError:
+                        mtime = 0.0
+                    stats_d = existing_data.get("statistics")
+                    if isinstance(stats_d, dict) and stats_d.get("total_scraped") is not None:
+                        ex_ts = int(max(0, _safe_float(stats_d.get("total_scraped"), len(reps))))
                     else:
-                        _atomic_copy_file(primary_written, out_path)
-                        written_path = out_path
-                    results_summary["written_paths"].append(written_path)
-                    logger.info(f"Successfully published daily reports to: {written_path}")
-                else:
-                    # Graceful degradation: maintain parity with existing non-empty mirror if available
-                    if existing_mirror is not None and existing_mirror_nonempty:
-                        out_valid, out_count, _, out_hash = _inspect_daily_report(out_path)
-                        if out_valid and out_count > 0 and out_hash == existing_mirror_hash:
-                            logger.warning(
-                                f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
-                            )
-                            results_summary["preserved_paths"].append(out_path)
+                        ex_ts = len(reps)
+                    valid_mirror_snapshots.append((len(reps), mtime, reps, ex_ts))
+
+                valid_mirror_snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                unioned_existing_reports: List[Dict[str, Any]] = []
+                seen_hist_ids: Set[str] = set()
+                seen_hist_urls: Set[str] = set()
+                max_existing_total = 0
+
+                def _hist_dedup_key(raw_key: Any) -> Optional[str]:
+                    if raw_key is None or isinstance(raw_key, bool):
+                        return None
+                    if isinstance(raw_key, str):
+                        s_key = raw_key.strip()
+                        return s_key if s_key else None
+                    if isinstance(raw_key, float):
+                        return str(raw_key) if math.isfinite(raw_key) else None
+                    if isinstance(raw_key, int):
+                        return str(raw_key)
+                    try:
+                        hash(raw_key)
+                        return str(raw_key)
+                    except TypeError:
+                        return None
+
+                for _, _, reps, ex_ts in valid_mirror_snapshots:
+                    if ex_ts > max_existing_total:
+                        max_existing_total = ex_ts
+                    for er in reps:
+                        eid = _hist_dedup_key(er.get("id"))
+                        eurl = _hist_dedup_key(er.get("url"))
+                        if (eid and eid in seen_hist_ids) or (eurl and eurl in seen_hist_urls):
+                            continue
+                        if eid:
+                            seen_hist_ids.add(eid)
+                        if eurl:
+                            seen_hist_urls.add(eurl)
+                        unioned_existing_reports.append(er)
+
+                merged_complaints = list(defect_complaints) + unioned_existing_reports
+                merged_total_scraped = max(max_existing_total, len(unioned_existing_reports)) + total_scraped
+
+            # If scrape produced 0 defects, check if an existing authentic mirror file already exists
+            existing_mirror: Optional[str] = None
+            existing_mirror_nonempty: bool = False
+            existing_mirror_hash: Optional[str] = None
+            if len(defect_complaints) == 0:
+                def _inspect_daily_report(path_cand: str) -> Tuple[bool, int, float, Optional[str]]:
+                    try:
+                        pc = Path(path_cand)
+                        if not pc.is_file() or pc.stat().st_size == 0:
+                            return (False, 0, 0.0, None)
+                        raw_bytes = pc.read_bytes()
+                        d = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
+                        if (
+                            isinstance(d, dict)
+                            and "reports" in d
+                            and isinstance(d["reports"], list)
+                            and all(isinstance(r, dict) for r in d["reports"])
+                        ):
+                            return (True, len(d["reports"]), pc.stat().st_mtime, hashlib.sha256(raw_bytes).hexdigest())
+                    except Exception:
+                        pass
+                    return (False, 0, 0.0, None)
+
+                candidate_mirror_paths: List[str] = list(unique_paths)
+                def _is_under_repo(cand_p: Path, repo_root_p: Path) -> bool:
+                    try:
+                        c_res = cand_p.resolve()
+                        r_res = repo_root_p.resolve()
+                        return c_res == r_res or r_res in c_res.parents
+                    except (OSError, RuntimeError):
+                        return False
+
+                is_isolated_custom_out = bool(custom_out) and not _is_under_repo(Path(custom_out), REPO_ROOT)
+                if not is_custom_web_dir:
+                    baseline_candidates = [
+                        _resolve_web_reports_path(web_dir),
+                        _resolve_root_reports_path(),
+                        _resolve_public_reports_path(web_dir),
+                        REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
+                        REPO_ROOT / "public" / "data" / "daily_reports.json",
+                        Path(DEFAULT_OUTPUT_PATH),
+                    ]
+                    for bc in baseline_candidates:
+                        try:
+                            bc_path = bc if isinstance(bc, Path) else Path(bc)
+                            if is_isolated_custom_out and _is_under_repo(bc_path, REPO_ROOT):
+                                continue
+                            bp = str(bc_path.resolve())
+                            if bp not in candidate_mirror_paths:
+                                candidate_mirror_paths.append(bp)
+                        except Exception:
+                            pass
+                best_nonempty_score: Optional[Tuple[int, float]] = None
+                best_empty_mtime: Optional[float] = None
+                first_empty_valid: Optional[str] = None
+                first_empty_hash: Optional[str] = None
+                for cand_p in candidate_mirror_paths:
+                    is_valid, rep_count, cand_mtime, cand_hash = _inspect_daily_report(cand_p)
+                    if is_valid:
+                        if rep_count > 0:
+                            score = (rep_count, cand_mtime)
+                            if best_nonempty_score is None or score > best_nonempty_score:
+                                best_nonempty_score = score
+                                existing_mirror = cand_p
+                                existing_mirror_nonempty = True
+                                existing_mirror_hash = cand_hash
                         else:
-                            logger.warning(
-                                f"Scrape produced 0 authentic defects and {out_path} is missing, empty, or stale. "
-                                f"Replicating authentic contents from existing mirror at {existing_mirror}."
-                            )
-                            _atomic_copy_file(existing_mirror, out_path)
-                            results_summary["written_paths"].append(out_path)
-                    elif _is_valid_daily_report(out_path):
-                        logger.warning(
-                            f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
-                        )
-                        results_summary["preserved_paths"].append(out_path)
-                    elif existing_mirror is not None:
-                        logger.warning(
-                            f"Scrape produced 0 authentic defects and {out_path} is missing or invalid. "
-                            f"Replicating contents from existing mirror at {existing_mirror}."
-                        )
-                        _atomic_copy_file(existing_mirror, out_path)
-                        results_summary["written_paths"].append(out_path)
-                    else:
-                        logger.warning(
-                            f"Scrape produced 0 authentic defects and {out_path} does not exist. "
-                            f"Initializing empty daily reports payload."
-                        )
+                            if best_empty_mtime is None or cand_mtime > best_empty_mtime:
+                                best_empty_mtime = cand_mtime
+                                first_empty_valid = cand_p
+                                first_empty_hash = cand_hash
+                if existing_mirror is None:
+                    existing_mirror = first_empty_valid
+                    existing_mirror_hash = first_empty_hash
+
+            for out_path in unique_paths:
+                try:
+                    if len(defect_complaints) > 0:
                         if primary_written is None:
                             written_path = write_daily_reports(
-                                complaints=[],
+                                complaints=merged_complaints if merged_complaints is not None else defect_complaints,
                                 output_path=out_path,
-                                total_scraped=total_scraped,
+                                total_scraped=merged_total_scraped,
                                 generated_at=now_iso,
+                                merge_existing=False,
                             )
                             primary_written = written_path
                         else:
                             _atomic_copy_file(primary_written, out_path)
                             written_path = out_path
                         results_summary["written_paths"].append(written_path)
-            except Exception as e:
-                logger.error(f"Failed to write daily reports to {out_path}: {e}")
-                raise
+                        logger.info(f"Successfully published daily reports to: {written_path}")
+                    else:
+                        # Graceful degradation: maintain parity with existing non-empty mirror if available
+                        if existing_mirror is not None and existing_mirror_nonempty:
+                            out_valid, out_count, _, out_hash = _inspect_daily_report(out_path)
+                            if out_valid and out_count > 0 and out_hash == existing_mirror_hash:
+                                logger.warning(
+                                    f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
+                                )
+                                results_summary["preserved_paths"].append(out_path)
+                            else:
+                                logger.warning(
+                                    f"Scrape produced 0 authentic defects and {out_path} is missing, empty, or stale. "
+                                    f"Replicating authentic contents from existing mirror at {existing_mirror}."
+                                )
+                                _atomic_copy_file(existing_mirror, out_path)
+                                results_summary["written_paths"].append(out_path)
+                        elif _is_valid_daily_report(out_path):
+                            logger.warning(
+                                f"Scrape produced 0 authentic defects. Preserving existing reports at {out_path}."
+                            )
+                            results_summary["preserved_paths"].append(out_path)
+                        elif existing_mirror is not None:
+                            logger.warning(
+                                f"Scrape produced 0 authentic defects and {out_path} is missing or invalid. "
+                                f"Replicating contents from existing mirror at {existing_mirror}."
+                            )
+                            _atomic_copy_file(existing_mirror, out_path)
+                            results_summary["written_paths"].append(out_path)
+                        else:
+                            logger.warning(
+                                f"Scrape produced 0 authentic defects and {out_path} does not exist. "
+                                f"Initializing empty daily reports payload."
+                            )
+                            if primary_written is None:
+                                written_path = write_daily_reports(
+                                    complaints=[],
+                                    output_path=out_path,
+                                    total_scraped=total_scraped,
+                                    generated_at=now_iso,
+                                )
+                                primary_written = written_path
+                            else:
+                                _atomic_copy_file(primary_written, out_path)
+                                written_path = out_path
+                            results_summary["written_paths"].append(written_path)
+                except Exception as e:
+                    logger.error(f"Failed to write daily reports to {out_path}: {e}")
+                    raise
 
         return results_summary
 
@@ -1226,14 +1255,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             raw_web = str(args.web_dir).strip()
             if "\x00" in raw_web:
                 parser.error("--web-dir path cannot contain null bytes")
-            args.web_dir = Path(raw_web) if raw_web and raw_web != "." else None
+            args.web_dir = Path(raw_web) if raw_web and raw_web != "." else ""
 
         # Determine desired output path and sanitize directory inputs
         for out_flag in (args.output, args.output_path):
             if isinstance(out_flag, str) and "\x00" in out_flag:
                 parser.error("--output path cannot contain null bytes")
-        raw_out = (args.output or args.output_path or "")
-        output_dest = raw_out.strip() if isinstance(raw_out, str) and raw_out.strip() and raw_out.strip() != "." else None
+        raw_out = next(
+            (val.strip() for val in (args.output, args.output_path) if isinstance(val, str) and val.strip()),
+            "",
+        )
+        output_dest = raw_out if raw_out and raw_out != "." else None
         if output_dest:
             dest_p = Path(output_dest)
             if dest_p.is_dir() or output_dest.endswith(("/", "\\")):

@@ -18,6 +18,7 @@ Authoritative reference:
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import math
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
@@ -205,6 +206,57 @@ _BOUNDED_COMPOUND_REGEXES: Dict[str, re.Pattern[str]] = {
 }
 
 
+def _find_compound_match_spans(phrase: str, text_lower: str) -> List[Tuple[int, int]]:
+    """Return all (start, end) match spans for a compound defect phrase in lowercased text."""
+    if phrase == "티캠":
+        return [m.span() for m in _RE_TCAM_KO.finditer(text_lower)]
+    if phrase == "전손":
+        return [m.span() for m in _RE_JEONSON.finditer(text_lower)]
+    bounded = _BOUNDED_COMPOUND_REGEXES.get(phrase)
+    if bounded is not None:
+        return [m.span() for m in bounded.finditer(text_lower)]
+    spans: List[Tuple[int, int]] = []
+    plen = len(phrase)
+    if plen == 0:
+        return spans
+    start = 0
+    while True:
+        idx = text_lower.find(phrase, start)
+        if idx == -1:
+            break
+        spans.append((idx, idx + plen))
+        start = idx + plen
+    return spans
+
+
+def _record_fresh_compound_spans(
+    spans: List[Tuple[int, int]],
+    covered_starts: List[int],
+    covered_ends: List[int],
+) -> bool:
+    """Record non-subsumed spans in a sorted Pareto frontier and return True if any are fresh."""
+    has_fresh = False
+    for s, e in spans:
+        idx = bisect_right(covered_starts, s) - 1
+        if idx >= 0 and covered_ends[idx] >= e:
+            continue
+        has_fresh = True
+        if idx >= 0 and covered_starts[idx] == s:
+            del_end = bisect_right(covered_ends, e, lo=idx)
+            covered_starts[idx:del_end] = [s]
+            covered_ends[idx:del_end] = [e]
+        else:
+            ins = idx + 1
+            if ins == len(covered_starts):
+                covered_starts.append(s)
+                covered_ends.append(e)
+            else:
+                del_end = bisect_right(covered_ends, e, lo=ins)
+                covered_starts[ins:del_end] = [s]
+                covered_ends[ins:del_end] = [e]
+    return has_fresh
+
+
 def _matches_compound_phrase(phrase: str, text_lower: str) -> bool:
     """Match a compound defect phrase against lowercased text with boundary safety."""
     if phrase == "티캠":
@@ -274,7 +326,11 @@ _EXCLUDED_NEGATOR_PATTERNS: Tuple[str, ...] = (
     "이유없", "원인없", "전조없", "예고없",
     "경고없", "양심없", "개념없", "상식없", "기약없", "변명없",
 )
-_RE_SAGO_SIP: re.Pattern[str] = re.compile(r"사고\s*싶")
+_RE_SAGO_SIP: re.Pattern[str] = re.compile(
+    r"사고\s*(?:싶|보니|봐서|서)"
+    r"|(?:^|(?<=\s))(?:차|신차|전기차|이거|그거|모델\w*|아이오닉\w*|이브이\w*|이븨\w*|아토\w*|테슬라)\s+사고\s*나(?:서|니|니까)"
+)
+_RE_ATTACHED_CONCESSIVE: re.Pattern[str] = re.compile(r"[가-힣]+(?:지만|으나)(?=\s|$)")
 _SYMPTOM_EMISSION_DEFECTS: Tuple[str, ...] = (
     "잡소리", "소음", "풍절음", "누수", "에러", "이음", "고주파음", "귀신소리",
     "고래소리", "밥솥", "밥솥소리", "경고등", "결함", "고장", "하자", "단차",
@@ -292,9 +348,31 @@ _HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
     "난대서", "들린대서", "보인대서", "나온대서",
     "난다는데", "들린다는데", "보인다는데", "나온다는데",
     "난다지만", "들린다지만", "보인다지만", "나온다지만",
+    "난다고", "들린다고", "보인다고", "나온다고",
+    "난다며", "들린다며", "보인다며", "나온다며",
+    "난다면서", "들린다면서", "보인다면서", "나온다면서",
+    "난대", "들린대", "보인대", "나온대",
 )
+_HEARSAY_QUOTATIVE_ENDINGS: Tuple[str, ...] = (
+    "다더니", "다던데", "다길래", "다는데", "다고", "다며", "다면서",
+    "다지만", "다니", "대서", "대",
+    "라더니", "라던데", "라길래", "라는데", "라고", "라며", "라면서",
+    "던데", "더니", "길래",
+)
+
+
+def _is_hearsay_token(tok: str) -> bool:
+    """Return True if token ends with Korean hearsay/quotative inflections (with optional polite '-요')."""
+    t = str(tok or "").strip()
+    if not t:
+        return False
+    stem = t[:-1] if len(t) > 1 and t.endswith("요") else t
+    return stem.endswith(_HEARSAY_QUOTATIVE_ENDINGS)
+
+
 _UNSPACED_AN_NA_PERCEPTION: Tuple[str, ...] = (
     "안남", "안나옴", "안나와", "안나요", "안납니다", "안나네", "안나고", "안나서", "안나는", "안나면", "안나오",
+    "안난다", "안났",
 )
 _WATER_SYMPTOM_KEYS: Tuple[str, ...] = ("물 새", "물 샜", "물 차", "물 고이")
 _RE_CONCESSIVE_HANDE: re.Pattern[str] = re.compile(r"(?<![가-힣])한데")
@@ -381,6 +459,13 @@ _MALFUNCTION_VERBS: Tuple[str, ...] = (
     "닫히고", "닫혀", "닫힘", "닫힌다", "닫히", "닫혔",
     "잠기고", "잠겨", "잠김", "잠긴다", "잠기", "잠겼",
     "맞아", "맞고", "맞지", "맞는", "맞음", "맞다", "맞네", "맞습", "맞으", "맞췄", "맞춰", "맞추",
+    "내려가", "내려감", "내려간", "내려갔",
+    "올라가", "올라감", "올라간", "올라갔",
+    "접히", "접혀", "접힘", "접힌", "접혔",
+    "펴지", "펴져", "펴짐", "펴진", "펴졌",
+    "꽂히", "꽂혀", "꽂힘", "꽂힌", "꽂혔",
+    "물리", "물려", "물림", "물린", "물렸",
+    "마르", "마름", "마른", "말라",
 )
 _MULTI_CHAR_NEGATORS: Tuple[str, ...] = tuple(
     neg
@@ -418,6 +503,16 @@ _OPERATIONAL_OR_REMEDIATION_NOUNS: Tuple[str, ...] = (
     "도어캐치", "캐치", "창문", "트렁크", "히터", "에어컨", "와이퍼",
     "깜빡이", "v2l", "터치", "수리", "해결", "조치", "처리", "개선", "교체",
     "입고", "대차", "a/s",
+    "대화", "통화", "수면", "잠", "집중", "청취", "통행", "주차",
+)
+_POSITIVE_PREDICATE_PREFIXES: Tuple[str, ...] = (
+    "좋", "편하", "편리", "괜찮", "만족", "쾌적", "부드럽", "부드러",
+    "조용", "깔끔", "예쁘", "이쁘", "훌륭", "완벽", "안전",
+)
+_CAUSAL_CONSEQUENCE_MARKERS: Tuple[str, ...] = ("때문에", "탓에")
+_NPI_ADVERB_TOKENS: Tuple[str, ...] = (
+    "전혀", "절대", "결코", "하나도", "1도", "아예", "그다지", "별로",
+    "거의", "좀처럼", "전반적으로", "크게", "아주", "매우", "너무",
 )
 _DEFECT_NEGATABLE_JI_EXACT_STEMS: Tuple[str, ...] = ("있", "들리", "보이", "느껴지", "새")
 _DEFECT_NEGATABLE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("심하", "심각하", "발생하", "나타나", "고장나", "문제되")
@@ -745,7 +840,7 @@ class DefectClassifier:
             }
 
         # Split into sentences or clauses using pre-compiled regex and mid-clause concessives
-        clauses = RE_CLAUSE_SPLIT.split(text_str, maxsplit=100)[:100]
+        clauses = RE_CLAUSE_SPLIT.split(text_str, maxsplit=500)[:500]
         expanded_clauses = self._expand_clauses(clauses)
 
         is_sarcastic = self._detect_sarcasm(text_str, _pre_sanitized=True)
@@ -756,16 +851,25 @@ class DefectClassifier:
         all_negated: List[str] = []
         seen_negated: Set[str] = set()
         all_affirmed: Set[str] = set()
-        token_budget = 500
+        unique_token_budget = 5000
+        clause_cache: Dict[str, Tuple[Set[str], Set[str]]] = {}
+        evaluated_clauses: List[str] = []
+        truncated = len(RE_CLAUSE_SPLIT.split(text_str, maxsplit=501)) > 500
         for clause in expanded_clauses:
-            clause_tokens = RE_TOKENS.findall(clause)
-            if token_budget <= 0:
-                clause_negated_list.append(set())
-                continue
-            if len(clause_tokens) > token_budget:
-                clause_tokens = clause_tokens[:token_budget]
-            token_budget -= len(clause_tokens)
-            c_neg, c_aff = self._detect_negated_defects_in_clause(clause_tokens, text_str=clause)
+            cached_res = clause_cache.get(clause)
+            if cached_res is not None:
+                c_neg, c_aff = cached_res
+            else:
+                clause_tokens = RE_TOKENS.findall(clause)
+                if unique_token_budget <= 0:
+                    truncated = True
+                    break
+                if len(clause_tokens) > unique_token_budget:
+                    clause_tokens = clause_tokens[:unique_token_budget]
+                unique_token_budget -= len(clause_tokens)
+                c_neg, c_aff = self._detect_negated_defects_in_clause(clause_tokens, text_str=clause)
+                clause_cache[clause] = (c_neg, c_aff)
+            evaluated_clauses.append(clause)
             clause_negated_list.append(c_neg)
             for dw in c_neg:
                 if dw not in seen_negated:
@@ -773,13 +877,18 @@ class DefectClassifier:
                     all_negated.append(dw)
             all_affirmed.update(c_aff)
 
+        if len(evaluated_clauses) < len(expanded_clauses):
+            truncated = True
+        expanded_clauses = evaluated_clauses
+        evaluated_text = " ".join(evaluated_clauses) if truncated else text_str
+
         negated_defects = [dw for dw in all_negated if dw not in all_affirmed]
 
         # If every sarcasm-triggering defect noun in the text was explicitly negated,
         # treat it as genuine owner praise rather than sarcastic inversion.
         if is_sarcastic and negated_defects:
             negated_set = set(negated_defects)
-            present_defect_words = [w for w in _SARCASM_DEFECT_WORDS if w in text_str]
+            present_defect_words = [w for w in _SARCASM_DEFECT_WORDS if w in evaluated_text]
             if present_defect_words and all(
                 any(w in neg or neg in w for neg in negated_set)
                 for w in present_defect_words
@@ -791,8 +900,8 @@ class DefectClassifier:
             clauses,
             is_sarcastic,
             negated_defects,
-            text_str=text_str,
-            slang_matches=slang_matches,
+            text_str=evaluated_text,
+            slang_matches=slang_matches if not truncated else None,
             clause_negated_list=clause_negated_list,
             expanded_clauses=expanded_clauses,
         )
@@ -802,6 +911,8 @@ class DefectClassifier:
             "is_sarcastic": is_sarcastic,
             "negated_defects": negated_defects,
             "matched_terms": matches,
+            "truncated": truncated,
+            "evaluated_text": evaluated_text,
         }
 
     def _detect_sarcasm(self, text: Any, _pre_sanitized: bool = False) -> bool:
@@ -838,13 +949,27 @@ class DefectClassifier:
             if w_strip == "안":
                 if j > 0 and window[j - 1] in ("말도", "말이", "납득이", "납득", "이해가", "이해"):
                     continue
-                # Hearsay contrastive: '안 난다더니', '안 들린다더니', '안 보인다더니', '안 나온다더니'
-                if j + 1 < len(window) and any(
-                    window[j + 1].startswith(p) for p in _HEARSAY_CONTRASTIVE_PREFIXES
+                # Hearsay contrastive: '안 난다더니', '안 들린다더니', '안 보인다더니', '안 나온다더니', etc.
+                if j + 1 < len(window) and (
+                    any(window[j + 1].startswith(p) for p in _HEARSAY_CONTRASTIVE_PREFIXES)
+                    or _is_hearsay_token(window[j + 1])
                 ):
                     continue
                 if j + 1 < len(window):
                     nxt = window[j + 1]
+                    if any(nxt.startswith(pp) for pp in _POSITIVE_PREDICATE_PREFIXES):
+                        continue
+                    has_causal_or_other_subject = any(
+                        any(cm in prev for cm in _CAUSAL_CONSEQUENCE_MARKERS)
+                        or (
+                            prev.endswith(("이", "가"))
+                            and prev not in ("많이", "같이", "없이")
+                            and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
+                        )
+                        for prev in window[1:j]
+                    )
+                    if has_causal_or_other_subject:
+                        continue
                     if (
                         allow_emission_negation
                         and nxt.startswith(("나오", "나와", "나옴", "나왔"))
@@ -853,8 +978,14 @@ class DefectClassifier:
                         return True
                     if nxt.startswith(_BECOME_VERBS):
                         prefix_tokens = [tok.lower() for tok in window[:j]]
-                        has_pure_defect = any(
-                            dn in tok for tok in prefix_tokens for dn in _PURE_DEFECT_NOUNS
+                        prev_non_adv = ""
+                        for tok in reversed(prefix_tokens):
+                            if tok not in _NPI_ADVERB_TOKENS:
+                                prev_non_adv = tok
+                                break
+                        has_pure_defect = bool(
+                            prev_non_adv
+                            and any(dn in prev_non_adv for dn in _PURE_DEFECT_NOUNS)
                         )
                         has_operational = any(
                             (
@@ -871,8 +1002,12 @@ class DefectClassifier:
                     return True
                 continue
 
-            # Rhetorical and hearsay contrastive exclusions: '없기는 개뿔', '없기는커녕', '없다더니', '없다는데', '없다길래', '없다던데'
-            if w_strip.startswith(("없기는", "없다더니", "없다는데", "없다지만", "없다길래", "없다던데", "없다니", "없대서", "없긴")):
+            # Rhetorical and hearsay contrastive exclusions: '없기는 개뿔', '없기는커녕', '없다더니', '없다는데', ...
+            if w_strip.startswith((
+                "없기는", "없다더니", "없다는데", "없다지만", "없다길래",
+                "없다던데", "없다니", "없대서", "없긴",
+                "없다고", "없다며", "없다면서", "없대",
+            )):
                 continue
             if w_strip == "없을" and j + 1 < len(window) and window[j + 1].startswith("줄"):
                 continue
@@ -924,9 +1059,12 @@ class DefectClassifier:
             if (
                 w_strip.startswith("안")
                 and not w_strip.startswith(("안나가", "안나감", "안나간", "안나갔"))
-                and not w_strip.endswith(("다더니", "다는데", "다지만", "다니", "대서", "다던데", "다길래"))
+                and not _is_hearsay_token(w_strip)
                 and (
-                    w_strip.startswith(("안들려", "안들림", "안들리", "안들렸", "안들음", "안보", "안느껴"))
+                    w_strip.startswith((
+                        "안들려", "안들림", "안들리", "안들렸", "안들음",
+                        "안들린", "안들립", "안보", "안느껴", "안느낀", "안느낍",
+                    ))
                     or w_strip.startswith(_UNSPACED_AN_NA_PERCEPTION)
                 )
             ):
@@ -1026,6 +1164,7 @@ class DefectClassifier:
                 suffix = tok_lower[dw_idx + len(dw_lower):]
                 if (
                     suffix.startswith(_ATTACHED_AFFIRMATIVE_SUFFIXES)
+                    and not _is_hearsay_token(suffix)
                     and not any(p in suffix for p in ("지않", "지못", "지안", "없"))
                 ):
                     next_tok = tokens[after_start] if after_start < len(tokens) else ""
@@ -1047,11 +1186,16 @@ class DefectClassifier:
                     and prev_tok not in _SPACED_EOPDA_SUBJECTS
                 )
                 or t.startswith(_UNSPACED_AN_NA_PERCEPTION)
-                or t.startswith(("안들려", "안들림", "안들리", "안들렸", "안들음", "안보", "안느껴"))
+                or t.startswith((
+                    "안들려", "안들림", "안들리", "안들렸", "안들음",
+                    "안들린", "안들립", "안보", "안느껴", "안느낀", "안느낍",
+                ))
                 or t in ("아니", "아님", "아니다", "아닙니다", "아니고", "아니며")
             ):
                 break
             if not any(t.startswith(aff) for aff in affirmative_occurrences):
+                continue
+            if _is_hearsay_token(t):
                 continue
             if prev_tok in ("안", "못"):
                 continue
@@ -1176,17 +1320,34 @@ class DefectClassifier:
 
     @staticmethod
     def _is_negative_word_negated_in_clause(neg_word: str, clause_tokens: List[str]) -> bool:
-        """Return True if a severity negative lexicon word (e.g. '심각', '심함') is locally negated."""
+        """Return True if a negative lexicon word (e.g. '심각', '후회', '사고') is locally negated."""
         if not clause_tokens:
             return False
+        n_toks = len(clause_tokens)
         for idx, tok in enumerate(clause_tokens):
             if neg_word not in tok:
                 continue
+            if _is_hearsay_token(tok):
+                continue
             if "지않" in tok or "지안" in tok or tok.endswith(("안함", "아님")):
                 return True
+            nw_pos = tok.find(neg_word)
+            if nw_pos >= 0:
+                suf = tok[nw_pos + len(neg_word):]
+                if (
+                    (suf.startswith("없") or _RE_ATTACHED_EOPDA.search(suf))
+                    and not suf.startswith(("없어지", "없어져", "없어졌", "없어진"))
+                    and not any(p in suf for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
+                ):
+                    nxt_after = clause_tokens[idx + 1] if idx + 1 < n_toks else ""
+                    if not (
+                        suf.endswith(("없지", "없지는", "없진", "없지도", "없질"))
+                        and nxt_after.startswith(("않", "못"))
+                    ):
+                        return True
             if idx > 0 and clause_tokens[idx - 1] == "안":
                 return True
-            if idx + 1 < len(clause_tokens):
+            if idx + 1 < n_toks:
                 nxt = clause_tokens[idx + 1]
                 if nxt == "아님" or nxt.startswith("아니"):
                     return True
@@ -1195,9 +1356,38 @@ class DefectClassifier:
                 ):
                     return True
                 if (
-                    idx + 2 < len(clause_tokens)
+                    idx + 2 < n_toks
                     and nxt in _DOUBLE_NEGATION_NOUNS
                     and (clause_tokens[idx + 2] == "아님" or clause_tokens[idx + 2].startswith("아니"))
+                ):
+                    return True
+                if (
+                    idx + 2 < n_toks
+                    and nxt == "안"
+                    and not tok.endswith(("해서", "하고", "하니", "니까", "는데", "은데", "지만", "이라"))
+                    and clause_tokens[idx + 2].startswith(("하", "해", "함", "했", "합", "되", "됨", "돼", "됐"))
+                ):
+                    return True
+                check_pos = idx + 1
+                if nxt in _NPI_ADVERB_TOKENS and idx + 2 < n_toks:
+                    check_pos = idx + 2
+                cand = clause_tokens[check_pos]
+                cand_after = clause_tokens[check_pos + 1] if check_pos + 1 < n_toks else ""
+                if (
+                    cand.startswith("없")
+                    and not _is_hearsay_token(cand)
+                    and not cand.startswith((
+                        "없기는", "없다더니", "없다는데", "없다지만", "없다길래",
+                        "없다던데", "없다니", "없대서", "없긴", "없다고", "없다며", "없다면서", "없대",
+                        "없어지", "없어져", "없어졌", "없어진",
+                    ))
+                    and not (cand == "없을" and cand_after.startswith("줄"))
+                    and not (cand_after in ("개뿔", "커녕", "무슨", "개뿔이"))
+                    and not any(p in cand for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
+                    and not (
+                        cand.endswith(("없지", "없지는", "없진", "없지도", "없질"))
+                        and cand_after.startswith(("않", "못"))
+                    )
                 ):
                     return True
         return False
@@ -1253,9 +1443,10 @@ class DefectClassifier:
             if not c:
                 continue
             while c:
-                if len(expanded_clauses) >= 200:
+                if len(expanded_clauses) >= 1000:
                     break
-                split_done = False
+                best_end_idx = -1
+                best_pos = len(c) + 1
                 for conc in sorted_concs:
                     if conc == "한데":
                         m_conc = _RE_CONCESSIVE_HANDE.search(c)
@@ -1264,16 +1455,27 @@ class DefectClassifier:
                         idx = c.find(conc)
                     if idx > 0:
                         end_idx = idx + len(conc)
-                        tail = c[end_idx:].strip()
-                        if tail:
-                            expanded_clauses.append(c[:end_idx].strip())
-                            c = tail
-                            split_done = True
-                            break
-                if not split_done:
+                        if c[end_idx:].strip() and (idx < best_pos or (idx == best_pos and end_idx > best_end_idx)):
+                            best_pos = idx
+                            best_end_idx = end_idx
+                m_att = _RE_ATTACHED_CONCESSIVE.search(c)
+                if m_att is not None:
+                    matched_tok = m_att.group(0)
+                    att_idx = m_att.start()
+                    att_end = m_att.end()
+                    allow_here = att_idx > 0 or matched_tok not in self.concessives
+                    if allow_here and c[att_end:].strip() and (
+                        att_idx < best_pos or (att_idx == best_pos and att_end > best_end_idx)
+                    ):
+                        best_pos = att_idx
+                        best_end_idx = att_end
+                if best_end_idx != -1:
+                    expanded_clauses.append(c[:best_end_idx].strip())
+                    c = c[best_end_idx:].strip()
+                else:
                     expanded_clauses.append(c)
                     break
-            if len(expanded_clauses) >= 200:
+            if len(expanded_clauses) >= 1000:
                 break
         return expanded_clauses
 
@@ -1294,6 +1496,9 @@ class DefectClassifier:
         total_score = 0.0
         total_weight = 0.0
         matched_terms: List[str] = []
+        scored_items: List[Tuple[bool, float, float]] = []  # (is_negated_defect_item, polarity, weight)
+        has_unnegated_defect = False
+        has_unnegated_positive = False
 
         # Pre-filter lexicon entries once at document level so per-clause scans only check relevant terms
         if slang_matches is not None:
@@ -1326,6 +1531,7 @@ class DefectClassifier:
             clause_negated_list is not None and len(clause_negated_list) == len(expanded_clauses)
         )
         is_post_concessive = False
+        non_negatable_lexicon = frozenset({"개뿔", "최악", "식겁", "죽는 줄", "죽을 뻔"})
 
         for clause_idx, clause in enumerate(expanded_clauses):
             clause = clause.strip()
@@ -1339,9 +1545,13 @@ class DefectClassifier:
             )
 
             starts_with_conc = any(clause.startswith(conc) for conc in self.concessives)
-            has_conc = starts_with_conc or any(
-                (_RE_CONCESSIVE_HANDE.search(clause) is not None) if conc == "한데" else (conc in clause)
-                for conc in self.concessives
+            has_conc = (
+                starts_with_conc
+                or any(
+                    (_RE_CONCESSIVE_HANDE.search(clause) is not None) if conc == "한데" else (conc in clause)
+                    for conc in self.concessives
+                )
+                or (_RE_ATTACHED_CONCESSIVE.search(clause) is not None)
             )
             if starts_with_conc:
                 is_post_concessive = True
@@ -1367,12 +1577,13 @@ class DefectClassifier:
                     term_polarity = -slang_entry.default_polarity * 0.85
                 else:
                     term_polarity = slang_entry.default_polarity
+                    if slang_entry.defect_category is not None:
+                        has_unnegated_defect = True
 
                 if clause_intensifier is None:
                     clause_intensifier = self._get_intensifier_multiplier(clause)
                 weight = slang_entry.severity_weight * clause_multiplier * clause_intensifier
-                total_score += term_polarity * weight
-                total_weight += weight
+                scored_items.append((is_term_negated, term_polarity, weight))
                 matched_terms.append(term)
 
             if doc_neg_words:
@@ -1390,7 +1601,7 @@ class DefectClassifier:
                         is_negated_word = any(
                             _matches_negated_defect_term(dw, neg_word) for dw in active_negated
                         )
-                        if not is_negated_word and neg_word in ("심각", "심함"):
+                        if not is_negated_word and neg_word not in non_negatable_lexicon:
                             if clause_tokens is None:
                                 clause_tokens = RE_TOKENS.findall(clause)
                             is_negated_word = self._is_negative_word_negated_in_clause(neg_word, clause_tokens)
@@ -1398,11 +1609,11 @@ class DefectClassifier:
                             term_polarity = 0.70
                         else:
                             term_polarity = base_val
+                            has_unnegated_defect = True
                         if clause_intensifier is None:
                             clause_intensifier = self._get_intensifier_multiplier(clause)
                         weight = 2.5 * clause_multiplier * clause_intensifier
-                        total_score += term_polarity * weight
-                        total_weight += weight
+                        scored_items.append((is_negated_word, term_polarity, weight))
                         matched_terms.append(neg_word)
 
             if doc_pos_words:
@@ -1415,15 +1626,23 @@ class DefectClassifier:
                             clause_tokens = RE_TOKENS.findall(clause)
                         if self._is_positive_negated_in_clause(pos_word, clause_tokens):
                             term_polarity = -base_val * 0.85
+                            has_unnegated_defect = True
                         else:
                             term_polarity = base_val
+                            has_unnegated_positive = True
                         weight = 1.5 * clause_multiplier
-                        total_score += term_polarity * weight
-                        total_weight += weight
+                        scored_items.append((False, term_polarity, weight))
                         matched_terms.append(pos_word)
 
             if has_conc and not is_post_concessive:
                 is_post_concessive = True
+
+        exclude_negated_dilution = has_unnegated_defect and not has_unnegated_positive
+        for is_neg_item, item_pol, item_w in scored_items:
+            if exclude_negated_dilution and is_neg_item:
+                continue
+            total_score += item_pol * item_w
+            total_weight += item_w
 
         if total_weight == 0.0:
             if negated_defects:
@@ -1483,6 +1702,44 @@ class DefectClassifier:
             filtered.append(entry)
         return filtered
 
+    @staticmethod
+    def _is_phrase_negated(phrase: str, neg_list: List[str]) -> bool:
+        """Return True if a compound phrase or category keyword is covered by negated_defects."""
+        if not neg_list:
+            return False
+        p_low = phrase.lower()
+        for dw in neg_list:
+            dw_low = dw.lower()
+            if _matches_negated_defect_term(dw, phrase):
+                return True
+            if dw_low not in ("문제", "이상") and len(dw_low) >= 2 and dw_low in p_low:
+                return True
+        return False
+
+    def _category_has_unnegated_defect(
+        self,
+        text_str: str,
+        category: str,
+        slang_matches: List[SlangEntry],
+        negated_defects: Optional[List[str]],
+    ) -> bool:
+        """Return True if category has at least one un-negated slang, compound, or keyword signal."""
+        neg_list = negated_defects or []
+        text_lower = text_str.lower()
+        actionable_slang = self._filter_actionable_slang(slang_matches, text_lower)
+        for e in actionable_slang:
+            if e.defect_category == category and not any(
+                _matches_negated_defect_term(dw, e.term) for dw in neg_list
+            ):
+                return True
+        for phrase in _SORTED_COMPOUND_RULES.get(category, ()):
+            if _matches_compound_phrase(phrase, text_lower) and not self._is_phrase_negated(phrase, neg_list):
+                return True
+        for kw in CATEGORY_KEYWORD_MAP.get(category, ()):
+            if matches_category_keyword(category, kw, text_lower) and not self._is_phrase_negated(kw, neg_list):
+                return True
+        return False
+
     # -----------------------------------------------------------------
     # STAGE 4: Defect Actionability Gate & 5-Pillar Classification
     # -----------------------------------------------------------------
@@ -1491,6 +1748,7 @@ class DefectClassifier:
         text: Any,
         slang_matches: Optional[List[SlangEntry]] = None,
         _pre_sanitized: bool = False,
+        negated_defects: Optional[List[str]] = None,
     ) -> str:
         """Assign one of the 5 canonical categories with high-precision compound rules and priority resolution."""
         text_str = text if (_pre_sanitized and isinstance(text, str)) else sanitize_text(text)
@@ -1498,17 +1756,27 @@ class DefectClassifier:
             return "BUILD_QUALITY"
 
         slang_matches = slang_matches if slang_matches is not None else find_matching_slang(text_str)
-        category_scores: Dict[str, float] = {cat: 0.0 for cat in CANONICAL_CATEGORIES}
-
+        neg_list = negated_defects or []
         text_lower = text_str.lower()
         actionable_slang = self._filter_actionable_slang(slang_matches, text_lower)
-        suppress_software_meoktong = False
-        suppress_build_noise = False
 
-        # 1. High-precision compound defect rules using pre-sorted phrases
-        for cat, phrases in _SORTED_COMPOUND_RULES.items():
-            for phrase in phrases:
-                if _matches_compound_phrase(phrase, text_lower):
+        def _score_categories(exclude_negated: bool) -> Dict[str, float]:
+            category_scores: Dict[str, float] = {cat: 0.0 for cat in CANONICAL_CATEGORIES}
+            suppress_software_meoktong = False
+            suppress_build_noise = False
+
+            # 1. High-precision compound defect rules using pre-sorted phrases with span subsumption
+            for cat, phrases in _SORTED_COMPOUND_RULES.items():
+                covered_starts: List[int] = []
+                covered_ends: List[int] = []
+                for phrase in phrases:
+                    spans = _find_compound_match_spans(phrase, text_lower)
+                    if not spans:
+                        continue
+                    if not _record_fresh_compound_spans(spans, covered_starts, covered_ends):
+                        continue
+                    if exclude_negated and self._is_phrase_negated(phrase, neg_list):
+                        continue
                     category_scores[cat] += 12.0
                     if cat == "DRIVING_POWERTRAIN":
                         if any(term in phrase for term in ("브레이크", "페달", "제동", "조향", "오토홀드", "가속", "동력", "구동")):
@@ -1519,33 +1787,37 @@ class DefectClassifier:
                         if any(term in phrase for term in ("도어", "캐치", "손잡이", "외캐치", "플러시")):
                             suppress_software_meoktong = True
 
-        # 2. Slang matches with suppression awareness
-        for entry in actionable_slang:
-            if not entry.defect_category or entry.defect_category not in category_scores:
-                continue
-            if entry.term == "먹통" and suppress_software_meoktong:
-                continue
-            if entry.term in ("잡소리", "소음", "찌걱") and suppress_build_noise:
-                continue
-            category_scores[entry.defect_category] += entry.severity_weight * 2.5
+            # 2. Slang matches with suppression awareness
+            for entry in actionable_slang:
+                if not entry.defect_category or entry.defect_category not in category_scores:
+                    continue
+                if exclude_negated and any(_matches_negated_defect_term(dw, entry.term) for dw in neg_list):
+                    continue
+                if entry.term == "먹통" and suppress_software_meoktong:
+                    continue
+                if entry.term in ("잡소리", "소음", "찌걱") and suppress_build_noise:
+                    continue
+                category_scores[entry.defect_category] += entry.severity_weight * 2.5
 
-        # 3. Category keyword map with word boundary and suppression awareness
-        for cat, kw_list in CATEGORY_KEYWORD_MAP.items():
-            for kw in kw_list:
-                if kw == "먹통" and suppress_software_meoktong:
-                    continue
-                if kw in ("소음", "잡소리") and suppress_build_noise:
-                    continue
-                if matches_category_keyword(cat, kw, text_lower):
-                    category_scores[cat] += 1.0
+            # 3. Category keyword map with word boundary and suppression awareness
+            for cat, kw_list in CATEGORY_KEYWORD_MAP.items():
+                for kw in kw_list:
+                    if kw == "먹통" and suppress_software_meoktong:
+                        continue
+                    if kw in ("소음", "잡소리") and suppress_build_noise:
+                        continue
+                    if exclude_negated and self._is_phrase_negated(kw, neg_list):
+                        continue
+                    if matches_category_keyword(cat, kw, text_lower):
+                        category_scores[cat] += 1.0
+
+            return category_scores
+
+        category_scores = _score_categories(exclude_negated=bool(neg_list))
+        if neg_list and max(category_scores.values()) <= 0.0:
+            category_scores = _score_categories(exclude_negated=False)
 
         # 4. Root Cause Priority Resolution:
-        # In EV defect posts, owners frequently describe the secondary repair / dealership experience
-        # (e.g. 'ICCU 터져서 사업소 입고하고 수리비 견적 나옴'). When a primary physical failure (score >= 12.0)
-        # occurred, the root cause physical defect takes precedence over secondary service complaints.
-        # However, if SERVICE_REPAIR_COST has a stronger or compound match while the physical category
-        # only has a generic noun mention (e.g. '배터리 팩 하부 긁힘 견적 2500만원 통교체 전손'),
-        # SERVICE_REPAIR_COST is legitimately preserved.
         physical_cats = ["BATTERY_CHARGING", "DRIVING_POWERTRAIN", "BUILD_QUALITY", "SOFTWARE_ELECTRONICS"]
         max_physical_score = max(category_scores[c] for c in physical_cats)
         service_score = category_scores["SERVICE_REPAIR_COST"]
@@ -1663,11 +1935,18 @@ class DefectClassifier:
         category: str,
         slang_matches: Optional[List[SlangEntry]] = None,
         _pre_sanitized: bool = False,
+        negated_defects: Optional[List[str]] = None,
     ) -> Tuple[float, DSIBreakdown]:
         """Calculate 5-Dimensional Defect Severity Index (DSI 0.0 ~ 10.0)."""
         text_str = text if (_pre_sanitized and isinstance(text, str)) else sanitize_text(text)
         slang_matches = slang_matches if slang_matches is not None else find_matching_slang(text_str)
+        neg_list = negated_defects or []
         actionable_slang = self._filter_actionable_slang(slang_matches, text_str.lower())
+        if neg_list:
+            actionable_slang = [
+                e for e in actionable_slang
+                if not any(_matches_negated_defect_term(dw, e.term) for dw in neg_list)
+            ]
 
         s_safety = max([e.safety_impact for e in actionable_slang] + [0.0])
         s_functional = max([e.functional_impact for e in actionable_slang] + [0.0])
@@ -1675,26 +1954,34 @@ class DefectClassifier:
         s_social = max([e.social_impact for e in actionable_slang] + [0.0])
         s_convenience = max([e.convenience_impact for e in actionable_slang] + [0.0])
 
-        if category == "BATTERY_CHARGING":
-            s_safety = max(s_safety, 7.5)
-            s_functional = max(s_functional, 8.0)
-            s_convenience = max(s_convenience, 6.0)
-        elif category == "DRIVING_POWERTRAIN":
-            s_safety = max(s_safety, 8.5)
-            s_functional = max(s_functional, 7.5)
-            s_convenience = max(s_convenience, 6.0)
-        elif category == "BUILD_QUALITY":
-            s_convenience = max(s_convenience, 7.5)
-            s_functional = max(s_functional, 4.0)
-        elif category == "SOFTWARE_ELECTRONICS":
-            s_functional = max(s_functional, 7.0)
-            s_convenience = max(s_convenience, 6.5)
-        elif category == "SERVICE_REPAIR_COST":
-            s_economic = max(s_economic, 8.5)
-            s_social = max(s_social, 7.0)
-            s_convenience = max(s_convenience, 6.5)
+        apply_cat_floor = (
+            not neg_list
+            or self._category_has_unnegated_defect(text_str, category, slang_matches, neg_list)
+        )
+        if apply_cat_floor:
+            if category == "BATTERY_CHARGING":
+                s_safety = max(s_safety, 7.5)
+                s_functional = max(s_functional, 8.0)
+                s_convenience = max(s_convenience, 6.0)
+            elif category == "DRIVING_POWERTRAIN":
+                s_safety = max(s_safety, 8.5)
+                s_functional = max(s_functional, 7.5)
+                s_convenience = max(s_convenience, 6.0)
+            elif category == "BUILD_QUALITY":
+                s_convenience = max(s_convenience, 7.5)
+                s_functional = max(s_functional, 4.0)
+            elif category == "SOFTWARE_ELECTRONICS":
+                s_functional = max(s_functional, 7.0)
+                s_convenience = max(s_convenience, 6.5)
+            elif category == "SERVICE_REPAIR_COST":
+                s_economic = max(s_economic, 8.5)
+                s_social = max(s_social, 7.0)
+                s_convenience = max(s_convenience, 6.5)
 
-        if any(w in text_str for w in ["황천길", "죽을 뻔", "죽는 줄", "식겁", "급발진", "화재", "스펀지 브레이크"]):
+        if any(
+            w in text_str and not any(_matches_negated_defect_term(dw, w) for dw in neg_list)
+            for w in ["황천길", "죽을 뻔", "죽는 줄", "식겁", "급발진", "화재", "스펀지 브레이크"]
+        ):
             s_safety = max(s_safety, 9.8)
             s_functional = max(s_functional, 9.2)
 
@@ -1848,23 +2135,38 @@ class DefectClassifier:
         )
         polarity = stage3_res["polarity"]
         negativity_score = max(0.0, min(1.0, (1.0 - polarity) / 2.0))
+        negated_defects = stage3_res.get("negated_defects", [])
+        if stage3_res.get("truncated"):
+            stage4_text = stage3_res.get("evaluated_text") or full_text
+            stage4_slang = find_matching_slang(stage4_text)
+        else:
+            stage4_text = full_text
+            stage4_slang = slang_matches
 
         # STAGE 4: Defect Actionability Gate & 5-Pillar Classification
-        category = self.classify_defect_category(full_text, slang_matches, _pre_sanitized=True)
-        dsi_score, dsi_breakdown = self.compute_dsi(full_text, category, slang_matches, _pre_sanitized=True)
+        category = self.classify_defect_category(
+            stage4_text, stage4_slang, _pre_sanitized=True, negated_defects=negated_defects
+        )
+        dsi_score, dsi_breakdown = self.compute_dsi(
+            stage4_text, category, stage4_slang, _pre_sanitized=True, negated_defects=negated_defects
+        )
         confidence_score = self.calculate_confidence(
-            full_text,
+            stage4_text,
             category,
-            slang_matches,
+            stage4_slang,
             polarity,
-            stage3_res.get("negated_defects", []),
+            negated_defects,
             _pre_sanitized=True,
         )
 
         verbatim_quote = _get_verbatim_quote()
         qualifies = (polarity <= -0.30 or dsi_score >= 3.5) and len(verbatim_quote) >= 15 and confidence_score >= 0.35
 
-        if polarity >= 0.30:
+        if polarity >= 0.30 or (
+            polarity >= 0.0
+            and negated_defects
+            and not self._category_has_unnegated_defect(stage4_text, category, stage4_slang, negated_defects)
+        ):
             qualifies = False
             filter_reason = "Praise or negated defects; positive polarity"
         elif confidence_score < 0.35:

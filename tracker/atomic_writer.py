@@ -677,9 +677,17 @@ class FileLock:
         self.__exit__(None, None, None)
 
 
+def _resolve_leaf_target(target_path: Union[str, Path]) -> Path:
+    """Resolve parent directory symlinks without dereferencing a leaf file symlink."""
+    p = Path(target_path)
+    if not p.name or p.name in (".", ".."):
+        return p.resolve()
+    return p.parent.resolve() / p.name
+
+
 def get_lock_path(target_path: Union[str, Path]) -> Path:
     """Return a deterministic temporary lock file path for a target file path."""
-    dest = Path(target_path).resolve()
+    dest = _resolve_leaf_target(target_path)
     digest = hashlib.sha256(str(dest).encode("utf-8")).hexdigest()[:16]
     return Path(tempfile.gettempdir()) / f".ev_atomic_{digest}.lock"
 
@@ -891,8 +899,15 @@ def quarantine_corrupted_file(
     if not file_path or not str(file_path).strip() or "\x00" in str(file_path):
         return None
     try:
-        p = Path(file_path).resolve()
+        raw_p = Path(file_path)
+        if os.path.islink(raw_p):
+            logger.warning("Refusing to quarantine symlink path without dereferencing: %s", raw_p)
+            return None
+        p = _resolve_leaf_target(raw_p)
     except (OSError, ValueError):
+        return None
+    if os.path.islink(p):
+        logger.warning("Refusing to quarantine leaf symlink path: %s", p)
         return None
     if not p.exists() or p.is_dir():
         return None
@@ -924,12 +939,12 @@ def quarantine_corrupted_file(
         quarantine_path = p.with_name(target_name)
 
         # Avoid accidental overwrite of valid existing files, dangling symlinks, or destination collision
-        if os.path.lexists(quarantine_path) or quarantine_path.resolve() == p.resolve():
+        if os.path.lexists(quarantine_path) or quarantine_path == p:
             counter = 1
             base_stem = quarantine_path.stem
             base_suffix = quarantine_path.suffix
             candidate = quarantine_path
-            while os.path.lexists(candidate) or candidate.resolve() == p.resolve():
+            while os.path.lexists(candidate) or candidate == p:
                 candidate = p.with_name(f"{base_stem}_{counter}{base_suffix}")
                 counter += 1
             quarantine_path = candidate
@@ -1223,7 +1238,12 @@ def atomic_write_json(
     """
     if not target_path or not str(target_path).strip():
         raise ValueError("target_path cannot be empty")
-    dest = Path(target_path).resolve()
+    raw_dest = Path(target_path)
+    if os.path.islink(raw_dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
+    dest = _resolve_leaf_target(raw_dest)
+    if os.path.islink(dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
     if dest.is_dir():
         raise IsADirectoryError(f"Target path is an existing directory: {dest}")
     dest_dir = dest.parent
@@ -1267,6 +1287,8 @@ def atomic_write_json(
 
     with FileLock(lock_file):
         try:
+            if os.path.islink(dest):
+                raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
             if mode is None and preserve_permissions and dest.exists():
                 try:
                     target_mode = dest.stat().st_mode & 0o777
@@ -1434,7 +1456,12 @@ def atomic_write_json_multiple(
     for p in paths:
         if not p or not str(p).strip():
             raise ValueError("target_path cannot be empty")
-        resolved = Path(p).resolve()
+        raw_p = Path(p)
+        if os.path.islink(raw_p):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_p}")
+        resolved = _resolve_leaf_target(raw_p)
+        if os.path.islink(resolved):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {resolved}")
         if resolved.is_dir():
             raise IsADirectoryError(f"Target path is an existing directory: {resolved}")
 
@@ -1514,7 +1541,12 @@ def atomic_write_text(
     """
     if not target_path or not str(target_path).strip():
         raise ValueError("target_path cannot be empty")
-    dest = Path(target_path).resolve()
+    raw_dest = Path(target_path)
+    if os.path.islink(raw_dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
+    dest = _resolve_leaf_target(raw_dest)
+    if os.path.islink(dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
     if dest.is_dir():
         raise IsADirectoryError(f"Target path is an existing directory: {dest}")
     dest_dir = dest.parent
@@ -1542,6 +1574,8 @@ def atomic_write_text(
 
     with FileLock(lock_file):
         try:
+            if os.path.islink(dest):
+                raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
             if mode is None and preserve_permissions and dest.exists():
                 try:
                     target_mode = dest.stat().st_mode & 0o777

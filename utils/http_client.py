@@ -102,6 +102,54 @@ _RE_URL_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _RE_LONE_SURROGATES = re.compile(r"[\ud800-\udfff]")
 
 
+def _strip_lone_surrogates(text: str) -> str:
+    """Replace lone UTF-16 surrogates so strings serialize cleanly to UTF-8/Latin-1."""
+    if not text:
+        return text
+    if not _RE_LONE_SURROGATES.search(text):
+        return text
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def _ascii_encode_url(url: str) -> str:
+    """IDNA-encode non-ASCII hosts and UTF-8 percent-encode non-ASCII path/query/fragment."""
+    if not url:
+        return url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except Exception:
+        return urllib.parse.quote(url, safe="%/:@!$&'()*+,;=~-._[]?#", errors="replace")
+    host = parsed.hostname or ""
+    if host and not host.isascii():
+        try:
+            ascii_host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            ascii_host = host
+        if ":" in ascii_host and not ascii_host.startswith("["):
+            ascii_host = f"[{ascii_host}]"
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
+        netloc = f"{ascii_host}:{port}" if port is not None else ascii_host
+    else:
+        netloc = parsed.netloc
+    path = urllib.parse.quote(parsed.path, safe="%/:@!$&'()*+,;=~-._", errors="replace")
+    query = urllib.parse.quote(parsed.query, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
+    fragment = urllib.parse.quote(parsed.fragment, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, fragment))
+
+
+def _sanitize_header_latin1(value: str) -> str:
+    """Ensure HTTP header value is latin-1 encodable by percent-encoding non-latin-1 characters."""
+    clean_val = _strip_lone_surrogates(str(value))
+    try:
+        clean_val.encode("latin-1")
+        return clean_val
+    except UnicodeEncodeError:
+        return urllib.parse.quote(clean_val, safe="%/:@!$&'()*+,;=~-._[]?# ", errors="replace")
+
+
 def is_safe_ip(ip: Union[ipaddress.IPv4Address, ipaddress.IPv6Address]) -> bool:
     """Check if an IP address is publicly routable and safe from SSRF."""
     if getattr(ip, "scope_id", None):
@@ -332,8 +380,16 @@ def encode_euc_kr_query(param: Union[str, Dict[str, Any], None]) -> str:
 
 
 _RE_HTML_COMMENT = re.compile(r"<!--.*?-->", flags=re.DOTALL)
-_RE_HTML_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>(?:.*?(</\1>)|.*$)", flags=re.DOTALL | re.IGNORECASE)
-_RE_HTML_BLOCK_TAGS = re.compile(r"<(br|p|/p|div|/div|li|/li|h\d|/h\d|tr|/tr|dt|/dt|dd|/dd)[^>]*>", flags=re.IGNORECASE)
+_RE_HTML_SCRIPT_STYLE = re.compile(
+    r"<(script|style)(?=[\s>/])[^>]*>(?:.*?(</\1\s*>)|.*$)", flags=re.DOTALL | re.IGNORECASE
+)
+_RE_OPEN_SCRIPT_STYLE = re.compile(r"<(script|style)(?=[\s>/])", flags=re.IGNORECASE)
+_RE_CLOSE_SCRIPT_TAG = re.compile(r"</script\s*>", flags=re.IGNORECASE)
+_RE_CLOSE_STYLE_TAG = re.compile(r"</style\s*>", flags=re.IGNORECASE)
+_RE_HTML_BLOCK_TAGS = re.compile(
+    r"<(br|p|/p|div|/div|li|/li|h\d|/h\d|tr|/tr|dt|/dt|dd|/dd)(?=[\s>/])[^>]*>",
+    flags=re.IGNORECASE,
+)
 _RE_HTML_TAGS = re.compile(r"<[^>]+>")
 _RE_HTML_TRAILING = re.compile(r"<[a-zA-Z/][^<]*$")
 _RE_SPACES = re.compile(r"[ \t]+")
@@ -346,6 +402,132 @@ _RE_META_HTTP = re.compile(
 _RE_HTTP_METHOD = re.compile(r"^[A-Z][A-Z0-9_-]*$")
 _RE_HTTP_HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _RE_HEADER_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\r]")
+
+
+def _find_tag_end_linear(html_str: str, start: int) -> int:
+    """Find closing '>' of an HTML tag starting after tag name, respecting quoted attributes in O(N) time."""
+    gt_idx = html_str.find(">", start)
+    if gt_idx == -1:
+        return -1
+    dq = html_str.find('"', start, gt_idx)
+    sq = html_str.find("'", start, gt_idx)
+    if dq == -1 and sq == -1:
+        return gt_idx
+    last_gt = gt_idx
+    i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    quote = html_str[i]
+    n = len(html_str)
+    i += 1
+    cached_gt = gt_idx
+    dq_until = gt_idx
+    sq_until = gt_idx
+    while i < n:
+        close_q = html_str.find(quote, i)
+        if close_q == -1:
+            return last_gt
+        i = close_q + 1
+        if cached_gt < i:
+            cached_gt = html_str.find(">", i)
+            if cached_gt == -1:
+                return last_gt
+        next_gt = cached_gt
+        last_gt = next_gt
+        if dq != -1 and dq >= i:
+            ndq = dq if dq < next_gt else -1
+        elif dq == -1 and dq_until >= next_gt:
+            ndq = -1
+        else:
+            dq_start = max(i, dq_until) if dq == -1 else i
+            ndq = html_str.find('"', dq_start, next_gt)
+            dq = ndq
+            dq_until = next_gt
+        if sq != -1 and sq >= i:
+            nsq = sq if sq < next_gt else -1
+        elif sq == -1 and sq_until >= next_gt:
+            nsq = -1
+        else:
+            sq_start = max(i, sq_until) if sq == -1 else i
+            nsq = html_str.find("'", sq_start, next_gt)
+            sq = nsq
+            sq_until = next_gt
+        if ndq == -1 and nsq == -1:
+            return next_gt
+        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        quote = html_str[i]
+        i += 1
+    return last_gt
+
+
+def _is_self_closing_tag_attrs(attrs: str) -> bool:
+    """Return True if tag attributes end with a self-closing '/' outside quoted/unquoted values."""
+    if not attrs or not attrs.rstrip().endswith("/"):
+        return False
+    n = len(attrs)
+    i = 0
+    trailing_slash = False
+    while i < n:
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if attrs[i] == "/":
+            trailing_slash = True
+            i += 1
+            continue
+        trailing_slash = False
+        name_start = i
+        while i < n and not attrs[i].isspace() and attrs[i] not in ("=", ">", "/"):
+            i += 1
+        while i < n and attrs[i].isspace():
+            i += 1
+        if i < n and attrs[i] == "=":
+            i += 1
+            while i < n and attrs[i].isspace():
+                i += 1
+            if i < n and attrs[i] in ('"', "'"):
+                q = attrs[i]
+                end_q = attrs.find(q, i + 1)
+                if end_q == -1:
+                    return False
+                i = end_q + 1
+            else:
+                while i < n and not attrs[i].isspace() and attrs[i] != ">":
+                    i += 1
+        elif i == name_start:
+            i += 1
+    return trailing_slash
+
+
+def _strip_script_and_style_blocks(html_str: str) -> str:
+    """Remove <script> and <style> elements in O(N) time with boundary and self-closing safety."""
+    lower = html_str.lower()
+    if "<script" not in lower and "<style" not in lower:
+        return html_str
+    parts: List[str] = []
+    pos = 0
+    n = len(html_str)
+    while pos < n:
+        m = _RE_OPEN_SCRIPT_STYLE.search(html_str, pos)
+        if not m:
+            parts.append(html_str[pos:])
+            break
+        gt_idx = _find_tag_end_linear(html_str, m.end())
+        if gt_idx == -1:
+            parts.append(html_str[pos:m.start()])
+            parts.append(" ")
+            break
+        parts.append(html_str[pos:m.start()])
+        parts.append(" ")
+        attrs = html_str[m.end() : gt_idx]
+        if _is_self_closing_tag_attrs(attrs):
+            pos = gt_idx + 1
+            continue
+        close_re = _RE_CLOSE_SCRIPT_TAG if m.group(1).lower() == "script" else _RE_CLOSE_STYLE_TAG
+        close_m = close_re.search(html_str, gt_idx + 1)
+        if close_m is None:
+            break
+        pos = close_m.end()
+    return "".join(parts)
 
 
 def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
@@ -363,26 +545,14 @@ def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
         return ""
 
     # Remove null bytes and carriage controls
-    cleaned = raw_html.replace("\x00", " ")
+    cleaned = _strip_lone_surrogates(raw_html.replace("\x00", " "))
     # Remove HTML comments (bound scan to last '-->' to prevent O(N^2) ReDoS on unclosed '<!--')
     last_comment_end = cleaned.rfind("-->")
     if last_comment_end != -1:
         end_idx = last_comment_end + 3
         cleaned = _RE_HTML_COMMENT.sub(" ", cleaned[:end_idx]) + cleaned[end_idx:]
-    # Remove script and style elements (bound scan to last '>' to prevent O(N^2) backtracking on unclosed '<script'/'<style')
-    last_gt = cleaned.rfind(">")
-    if last_gt != -1:
-        end_idx = last_gt + 1
-        unclosed_tail = False
-
-        def _replace_script_style(m: re.Match[str]) -> str:
-            nonlocal unclosed_tail
-            if m.group(2) is None:
-                unclosed_tail = True
-            return " "
-
-        cleaned_prefix = _RE_HTML_SCRIPT_STYLE.sub(_replace_script_style, cleaned[:end_idx])
-        cleaned = cleaned_prefix if unclosed_tail else (cleaned_prefix + cleaned[end_idx:])
+    # Remove script and style elements safely (boundary-aware, self-closing-aware, O(N))
+    cleaned = _strip_script_and_style_blocks(cleaned)
     # Replace block level tags with newlines (bound scan to last '>' to prevent O(N^2) backtracking)
     last_gt = cleaned.rfind(">")
     if last_gt != -1:
@@ -408,7 +578,7 @@ def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
     )
     # Collapse multiple whitespace characters on each line and drop blank lines
     lines = [_RE_SPACES.sub(" ", line).strip() for line in cleaned.splitlines()]
-    return "\n".join([line for line in lines if line])
+    return _strip_lone_surrogates("\n".join([line for line in lines if line]))
 
 
 def _normalize_timeout(val: Any, default: float) -> float:
@@ -604,7 +774,7 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.HTTPError(
                 newurl, 403, f"SSRF Blocked: Unsafe redirect target ({reason})", headers, fp
             )
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, _ascii_encode_url(newurl))
         if new_req is not None:
             # Strip sensitive credentials on cross-origin redirects (fail-safe on parse errors)
             strip_credentials = True
@@ -1079,6 +1249,7 @@ class SafeHttpClient:
         self._reserved_mono = 0.0
         self._rate_limited_until = 0.0
         self.last_response_from_cache = False
+        self.last_response_truncated = False
         self._rate_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._cookie_lock = threading.Lock()
@@ -1479,6 +1650,8 @@ class SafeHttpClient:
             logger.warning(f"Invalid or empty URL provided to request: {url!r}")
             return 0, "", b""
 
+        self.last_response_from_cache = False
+        self.last_response_truncated = False
         norm_url = url.strip()
 
         # SSRF Protection: validate scheme, hostname, IP address, and port
@@ -1523,10 +1696,12 @@ class SafeHttpClient:
         probe_settled = False
         try:
             self.last_response_from_cache = False
+            self.last_response_truncated = False
             self._sleep_with_jitter()
 
             def _sanitize_header_value(val: Any) -> str:
-                return _RE_HEADER_CONTROL_CHARS.sub("", str(val))
+                cleaned = _RE_HEADER_CONTROL_CHARS.sub("", _strip_lone_surrogates(str(val)))
+                return _sanitize_header_latin1(cleaned)
 
             active_ua = _sanitize_header_value(
                 self.user_agent
@@ -1617,10 +1792,12 @@ class SafeHttpClient:
             for attempt in range(1, eff_retries + 1):
                 if attempt > 1 and self.rotate_user_agent and not has_custom_ua:
                     current_ua = req_headers.get("User-Agent")
-                    req_headers["User-Agent"] = self.get_random_user_agent(exclude=current_ua)
+                    req_headers["User-Agent"] = _sanitize_header_value(
+                        self.get_random_user_agent(exclude=current_ua)
+                    )
                 try:
                     req = urllib.request.Request(
-                        norm_url,
+                        _ascii_encode_url(norm_url),
                         data=payload_bytes,
                         headers=req_headers,
                         method=method_upper,
@@ -1719,6 +1896,7 @@ class SafeHttpClient:
                             self.circuit_breaker.record_failure(norm_url, status_code=status_code)
                             probe_settled = True
 
+                        self.last_response_truncated = bool(incomplete_salvaged)
                         return status_code, decoded_text, raw_bytes
                     finally:
                         if hasattr(resp, "close"):

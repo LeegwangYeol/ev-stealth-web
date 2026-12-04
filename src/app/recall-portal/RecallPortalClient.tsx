@@ -1827,7 +1827,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
-                      aria-label={`배터리 차종 더보기 (현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개)`}
+                      aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개)
@@ -1835,7 +1835,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleBatteryCount(filteredBatteryProfiles.length)}
-                      aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개)`}
+                      aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개 차종)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       전체 보기 ({filteredBatteryProfiles.length}개 차종)
@@ -1853,7 +1853,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
-                      aria-label={`배터리 차종 더보기 (현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개)`}
+                      aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개)
@@ -1861,7 +1861,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleBatteryCount(filteredBatteryProfiles.length)}
-                      aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개)`}
+                      aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개 차종)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       전체 보기 ({filteredBatteryProfiles.length}개 차종)
@@ -2052,7 +2052,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
-                      aria-label={`리콜 캠페인 더보기 (현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건)`}
+                      aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건)
@@ -2060,7 +2060,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleRecallCount(filteredRecalls.length)}
-                      aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건)`}
+                      aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건 리콜)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       전체 보기 ({filteredRecalls.length}건 리콜)
@@ -2084,7 +2084,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
-                      aria-label={`리콜 캠페인 더보기 (현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건)`}
+                      aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건)
@@ -2092,7 +2092,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <button
                       type="button"
                       onClick={() => setVisibleRecallCount(filteredRecalls.length)}
-                      aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건)`}
+                      aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건 리콜)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       전체 보기 ({filteredRecalls.length}건 리콜)

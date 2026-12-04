@@ -358,8 +358,6 @@ class BobaedreamScraper:
 
         for dt_inner in dt_blocks:
             dt_trimmed = dt_inner.lstrip()
-            if not dt_trimmed.lower().startswith("<a"):
-                continue
             a_attrs, raw_title = extract_first_balanced_tag(
                 dt_trimmed,
                 "a",
@@ -426,9 +424,16 @@ class BobaedreamScraper:
                 has_body_or_comments = bool(
                     str(detail.get("body") or "").strip() or detail.get("comments")
                 )
-                if not is_truncated and has_body_or_comments:
+                if not has_body_or_comments:
+                    if norm_url in self.post_cache:
+                        logger.warning(
+                            f"Bodyless/commentless shell response for {norm_url}; falling back to cached post."
+                        )
+                        return self.post_cache[norm_url]
+                    return {}
+                if not is_truncated:
                     bounded_cache_set(self.post_cache, norm_url, detail)
-                elif is_truncated and norm_url in self.post_cache:
+                elif norm_url in self.post_cache:
                     logger.warning(
                         f"Truncated Bobaedream response for {norm_url}; falling back to cached post."
                     )
@@ -464,10 +469,34 @@ class BobaedreamScraper:
                 "dt",
                 lambda attrs: attrs_has_class(attrs, "tit"),
             )
+        if not title_html:
+            title_area_html = extract_first_balanced_tag(
+                body_html_region,
+                "div",
+                lambda attrs: attrs_has_class(attrs, "titleArea"),
+            )
+            if title_area_html:
+                for h_tag in ("h1", "h2", "h3", "strong", "dt"):
+                    title_html = extract_first_balanced_tag(title_area_html, h_tag, lambda _a: True)
+                    if title_html:
+                        break
+        if not title_html:
+            for h_tag in ("h1", "h2", "h3"):
+                title_html = extract_first_balanced_tag(
+                    body_html_region,
+                    h_tag,
+                    lambda attrs: attrs_has_class(attrs, "title", "tit", "subject", "bbs_title"),
+                )
+                if title_html:
+                    break
         if title_html:
             title = clean_html_text(title_html)
         if not title:
             title = extract_meta_content(html_content, "og:title")
+        if not title:
+            raw_doc_title = clean_html_text(extract_first_balanced_tag(html_content, "title", lambda _a: True))
+            if raw_doc_title:
+                title = re.sub(r"\s*[-|:]\s*보배드림\s*$", "", raw_doc_title).strip()
 
         # Metadata extraction (author, date, views)
         author = ""
@@ -485,23 +514,69 @@ class BobaedreamScraper:
         if author_html:
             author = clean_html_text(author_html)
 
+        def _extract_bobae_date(fragment: str) -> str:
+            if not fragment:
+                return ""
+            m4 = re.search(
+                r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+                fragment,
+            )
+            if m4:
+                y, mo, da, tm = m4.groups()
+                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                    base = f"{y}-{int(mo):02d}-{int(da):02d}"
+                    return f"{base} {tm}" if tm else base
+            m2 = re.search(
+                r"(?<!\d)(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+                fragment,
+            )
+            if m2:
+                y2, mo, da, tm = m2.groups()
+                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                    base = f"20{y2}-{int(mo):02d}-{int(da):02d}"
+                    return f"{base} {tm}" if tm else base
+            return ""
+
         published_at = ""
-        count_container_html = extract_first_balanced_tag(
-            body_html_region,
-            "span",
-            lambda attrs: attrs_has_class(attrs, "countGroup", "writerInfo"),
-        )
-        date_container_html = count_container_html or extract_first_balanced_tag(
-            body_html_region,
-            "span",
-            lambda attrs: attrs_has_class(attrs, "date", "regdate"),
-        )
-        date_search_target = date_container_html if date_container_html else body_html_region
-        date_match = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)', date_search_target)
-        if not date_match and date_container_html:
-            date_match = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)', body_html_region)
-        if date_match:
-            published_at = date_match.group(1).replace(".", "-").replace("/", "-")
+        date_container_html = ""
+        for tag_name in ("span", "div", "dd", "td", "p", "li", "time"):
+            date_attrs, date_inner = extract_first_balanced_tag(
+                body_html_region,
+                tag_name,
+                lambda attrs: attrs_has_class(attrs, "date", "regdate", "wdate", "write_date"),
+                include_attrs=True,
+            )
+            if date_attrs or date_inner:
+                date_container_html = date_inner
+                dt_attr = extract_tag_attr(date_attrs, "datetime").strip() if date_attrs else ""
+                published_at = _extract_bobae_date(dt_attr) or _extract_bobae_date(clean_html_text(date_inner))
+                if published_at:
+                    break
+        if not published_at:
+            t_attrs, t_inner = extract_first_balanced_tag(
+                body_html_region,
+                "time",
+                lambda _attrs: True,
+                include_attrs=True,
+            )
+            if t_attrs or t_inner:
+                dt_attr = extract_tag_attr(t_attrs, "datetime").strip() if t_attrs else ""
+                published_at = _extract_bobae_date(dt_attr) or _extract_bobae_date(clean_html_text(t_inner))
+
+        count_container_html = ""
+        for tag_name in ("span", "div", "dd", "td", "p", "li"):
+            count_container_html = extract_first_balanced_tag(
+                body_html_region,
+                tag_name,
+                lambda attrs: attrs_has_class(attrs, "countGroup", "writerInfo"),
+            )
+            if count_container_html:
+                break
+
+        if not published_at and count_container_html:
+            published_at = _extract_bobae_date(clean_html_text(count_container_html))
+        if not published_at:
+            published_at = _extract_bobae_date(body_html_region)
 
         count_search_target = count_container_html or date_container_html
         view_count = 0

@@ -218,12 +218,12 @@ class CafeForumMiner:
         matches = extract_all_balanced_tag_contents(
             body_html_region,
             "a",
-            lambda attrs: bool(pomppu_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            lambda attrs: bool(pomppu_href_re.match(html.unescape(extract_tag_attr(attrs, "href").strip()))),
             include_attrs=True,
             include_unclosed=False,
         )
         for attrs, raw_title in matches:
-            href = extract_tag_attr(attrs, "href").strip()
+            href = html.unescape(extract_tag_attr(attrs, "href").strip())
             no_match = re.search(r"[?&](?:amp;)?no=(\d+)", href, re.IGNORECASE)
             if not no_match:
                 continue

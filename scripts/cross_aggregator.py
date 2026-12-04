@@ -42,6 +42,20 @@ _GLOBAL_WORD_RE = re.compile(r"\b(?:eqa|eqb|eqe|eqs|i4|i5|i7|ix1|ix3|ix|bolt|gm)
 _BYD_KEYWORDS = ("byd", "비와이디", "비야디", "바이드", "atto", "아토", "seal", "돌핀", "dolphin", "sealion", "씰리온", "씨라이언", "t4k", "dfsk", "동풍소콘", "masada", "마사다", "et-van", "etvan", "이티밴", "제이스모빌리티", "짱차", "짱깨차")
 
 
+def _safe_mean_dsi(dsi_values: List[float], dsi_sum: float) -> float:
+    """Compute finite rounded mean DSI without Inf overflow on extreme float inputs."""
+    cnt = len(dsi_values)
+    if cnt <= 0:
+        return 0.0
+    raw = dsi_sum / cnt if math.isfinite(dsi_sum) else sum(v / cnt for v in dsi_values)
+    if not math.isfinite(raw):
+        return 0.0
+    rounded = round(raw, 2) + 0.0
+    if not math.isfinite(rounded) or rounded == 0.0:
+        return 0.0
+    return rounded
+
+
 def _match_brand_family_text(text: str) -> Optional[str]:
     """Match a lowercase text fragment to one of the 4 brand families, or None if unmatched."""
     if not text:
@@ -210,6 +224,7 @@ class CrossAggregator:
             grp["sentiment_counts"][tier] = grp["sentiment_counts"].get(tier, 0) + 1
             grp["category_counts"][cat] = grp["category_counts"].get(cat, 0) + 1
             grp["dsi_sum"] += dsi
+            grp.setdefault("dsi_values", []).append(dsi)
             if dsi >= 7.5:
                 grp["critical_defect_count"] += 1
             if pol <= -0.70:
@@ -220,7 +235,7 @@ class CrossAggregator:
 
         for key, grp in brand_groups.items():
             cnt = grp["count"]
-            mean_dsi = (round(grp["dsi_sum"] / cnt, 2) + 0.0) if cnt > 0 else 0.0
+            mean_dsi = _safe_mean_dsi(grp.get("dsi_values", []), grp["dsi_sum"])
             volume_share = round((cnt / total_all) * 100, 1)
 
             # Brand Defect Density (BDD) = Mean DSI
@@ -287,6 +302,7 @@ class CrossAggregator:
             group["count"] += 1
             group["sentiment_counts"][tier] = group["sentiment_counts"].get(tier, 0) + 1
             group["dsi_sum"] += dsi
+            group.setdefault("dsi_values", []).append(dsi)
             group["slang_count"] += len(slangs)
             group["token_count"] += tok_len
             group["boards"].add(board)
@@ -301,7 +317,7 @@ class CrossAggregator:
 
         for plat, grp in platform_groups.items():
             cnt = grp["count"]
-            mean_dsi = (round(grp["dsi_sum"] / cnt, 2) + 0.0) if cnt > 0 else 0.0
+            mean_dsi = _safe_mean_dsi(grp.get("dsi_values", []), grp["dsi_sum"])
             volume_share = round((cnt / total_all) * 100, 1)
 
             # Sentiment percentages
@@ -373,6 +389,7 @@ class CrossAggregator:
             group["count"] += 1
             group["category_counts"][cat] = group["category_counts"].get(cat, 0) + 1
             group["dsi_sum"] += dsi
+            group.setdefault("dsi_values", []).append(dsi)
             group["segment"] = segment
 
             raw_comps = r.get("detected_complaints")
@@ -413,7 +430,7 @@ class CrossAggregator:
 
         for veh, grp in vehicle_groups.items():
             cnt = grp["count"]
-            mean_dsi = (round(grp["dsi_sum"] / cnt, 2) + 0.0) if cnt > 0 else 0.0
+            mean_dsi = _safe_mean_dsi(grp.get("dsi_values", []), grp["dsi_sum"])
             share_pct = round((cnt / total_all) * 100, 1)
 
             best_cat = max(grp["category_counts"].items(), key=lambda x: x[1])
@@ -491,13 +508,15 @@ class CrossAggregator:
             grp["sentiment_counts"][tier] = grp["sentiment_counts"].get(tier, 0) + 1
             grp["category_counts"][cat] += 1
             grp["dsi_sum"] += dsi
+            grp.setdefault("dsi_values", []).append(dsi)
+            grp.setdefault("dsi_values", []).append(dsi)
 
         total_all = len(clean_records) or 1
         results = {}
 
         for yr, grp in sorted(temporal_groups.items()):
             cnt = grp["count"]
-            mean_dsi = (round(grp["dsi_sum"] / cnt, 2) + 0.0) if cnt > 0 else 0.0
+            mean_dsi = _safe_mean_dsi(grp.get("dsi_values", []), grp["dsi_sum"])
             volume_share = round((cnt / total_all) * 100, 1)
 
             neg_strong_cnt = grp["sentiment_counts"]["NEGATIVE"] + grp["sentiment_counts"]["STRONGLY_NEGATIVE"]
@@ -530,10 +549,9 @@ class CrossAggregator:
 
         base_platforms = ["bobaedream", "dcinside", "blind", "naver_cafe", "clien", "pomppu"]
         extra_platforms = sorted({
-            str(r.get("platform") or "").strip().lower()
+            (str(r.get("platform") or "").strip() or "unknown").lower()
             for r in clean_records
-            if str(r.get("platform") or "").strip().lower() not in base_platforms
-            and str(r.get("platform") or "").strip()
+            if (str(r.get("platform") or "").strip() or "unknown").lower() not in base_platforms
         })
         target_platforms = base_platforms + extra_platforms
         sentiment_tiers = ["POSITIVE", "NEUTRAL", "NEGATIVE", "STRONGLY_NEGATIVE"]
@@ -553,15 +571,17 @@ class CrossAggregator:
 
         # Single O(N) pass over clean_records to populate all 4 contingency matrices
         for r in clean_records:
-            plat = str(r.get("platform") or "").strip().lower()
-            tier = r.get("sentiment_tier")
-            cat = r.get("category")
+            plat = (str(r.get("platform") or "").strip() or "unknown").lower()
+            raw_tier = r.get("sentiment_tier")
+            tier = (str(raw_tier).strip().upper() if raw_tier is not None else "") or "NEGATIVE"
+            raw_cat = r.get("category")
+            cat = (str(raw_cat).strip().lower() if raw_cat is not None else "") or "parking"
             target_veh_lower = str(r.get("target_vehicle") or "").lower()
             brand_idx = brand_idx_map[_classify_brand_family(r)]
 
             p_idx = plat_idx_map.get(plat)
-            t_idx = tier_idx_map.get(tier.strip().upper()) if isinstance(tier, str) else None
-            c_idx = cat_idx_map.get(cat.strip().lower()) if isinstance(cat, str) else None
+            t_idx = tier_idx_map.get(tier)
+            c_idx = cat_idx_map.get(cat)
 
             if p_idx is not None and t_idx is not None:
                 plat_sent_matrix[p_idx][t_idx] += 1
@@ -664,9 +684,14 @@ class CrossAggregator:
         for r in range(num_rows):
             for c in range(num_cols):
                 observed = sanitized[r][c]
-                expected = (row_totals[r] * col_totals[c]) / grand_total
+                if row_totals[r] >= col_totals[c]:
+                    expected = (row_totals[r] / grand_total) * col_totals[c]
+                else:
+                    expected = row_totals[r] * (col_totals[c] / grand_total)
                 if expected > 0 and math.isfinite(expected):
-                    chi2_stat += ((observed - expected) ** 2) / expected
+                    diff = observed - expected
+                    if diff != 0.0:
+                        chi2_stat += (diff / expected) * diff
 
         if not math.isfinite(chi2_stat):
             return 0.0, 0, 1.0

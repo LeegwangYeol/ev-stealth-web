@@ -1463,7 +1463,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 role="tab"
                 aria-selected={isSelected}
                 tabIndex={isSelected ? 0 : -1}
-                aria-label={`${tab.label} 카테고리 (${count}건)`}
+                aria-label={`${tab.label} ${count}건 (카테고리)`}
                 onKeyDown={(e) => handleCategoryKeyDown(e, idx)}
                 onClick={() => setSelectedCategory(tab.code)}
                 className={`px-3 py-2 min-h-[44px] rounded-xl font-semibold whitespace-nowrap transition flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
@@ -1500,7 +1500,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                       key={src.id}
                       type="button"
                       aria-pressed={isSelected}
-                      aria-label={`${src.label} 필터 (${count}건)`}
+                      aria-label={`${src.label} ${count}건 (필터)`}
                       onClick={() => setSelectedSource(src.id)}
                       className={`px-2.5 py-1 min-h-[44px] rounded-lg font-medium transition flex items-center gap-1 border focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                         isSelected

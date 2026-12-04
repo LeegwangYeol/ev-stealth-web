@@ -1282,7 +1282,7 @@ def safe_extract_html_text(markup: Union[str, bytes, Any]) -> str:
                 s.decompose()
             text = soup.get_text(separator="\n", strip=True)
             if text:
-                return text
+                return _strip_lone_surrogates(text)
         except Exception as e:
             logger.debug(f"Failed extracting text via BeautifulSoup: {e}")
 
@@ -2238,6 +2238,8 @@ class SafeHttpClient:
 
         if not raw_bytes:
             return "utf-8"
+        if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return "utf-16"
 
         # Check HTML meta charset in initial bytes (ignoring HTML comments and scripts/styles)
         head_bytes = bytes(raw_bytes[:16384]) if isinstance(raw_bytes, (bytearray, memoryview)) else raw_bytes[:16384]
@@ -2259,7 +2261,7 @@ class SafeHttpClient:
             if extract_tag_attr(attrs, "http-equiv").strip().lower() == "content-type":
                 content_val = extract_tag_attr(attrs, "content")
                 if content_val:
-                    cm = re.search(r"charset\s*=\s*([\w\-]+)", content_val, re.IGNORECASE)
+                    cm = re.search(r"charset\s*=\s*[\"']?([\w\-]+)", content_val, re.IGNORECASE)
                     if cm:
                         return cm.group(1).strip().lower()
 
@@ -2294,7 +2296,9 @@ def robust_decode(raw_bytes: Union[bytes, bytearray, memoryview, str, None], dec
         except UnicodeDecodeError:
             if not norm_declared or norm_declared == "utf-8":
                 return raw_bytes.decode("utf-8-sig", errors="replace")
-    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) and (not norm_declared or norm_declared.startswith("utf-16")):
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) and (
+        not norm_declared or norm_declared == "utf-8" or norm_declared.startswith("utf-16")
+    ):
         try:
             return raw_bytes.decode("utf-16")
         except UnicodeDecodeError:
@@ -2586,7 +2590,19 @@ def extract_all_balanced_tag_contents(
     """Extract top-level balanced <tag>...</tag> containers matching attr_predicate in a single O(N) pass."""
     if not html_content or not isinstance(html_content, str) or not tag_name:
         return []
-    token_re = re.compile(rf"<(/?){re.escape(tag_name)}(?=[\s>/])", re.IGNORECASE)
+    esc_tag = re.escape(tag_name)
+    skip_raw_tags = tag_name.lower() not in ("script", "style")
+    if skip_raw_tags:
+        token_re = re.compile(
+            rf"<!--|<(script|style)(?=[\s>/])|<(/?){esc_tag}(?=[\s>/])",
+            re.IGNORECASE,
+        )
+    else:
+        token_re = re.compile(
+            rf"<!--|<(/?){esc_tag}(?=[\s>/])",
+            re.IGNORECASE,
+        )
+    last_comment_end = html_content.rfind("-->")
     stack: List[Tuple[int, int, str, bool]] = []
     collected: List[Tuple[int, str, str]] = []
     target_starts: List[int] = []
@@ -2597,10 +2613,28 @@ def extract_all_balanced_tag_contents(
         m = token_re.search(html_content, pos)
         if not m:
             break
+        if m.group(0) == "<!--":
+            if last_comment_end == -1 or m.start() + 2 > last_comment_end:
+                pos = m.end()
+                continue
+            end_c = html_content.find("-->", m.start() + 2)
+            pos = (end_c + 3) if end_c != -1 else m.end()
+            continue
         gt_idx = _find_tag_end(html_content, m.end())
         if gt_idx == -1:
             break
-        is_close = bool(m.group(1))
+        if skip_raw_tags and m.group(1) is not None:
+            if _is_self_closing_attrs(html_content[m.end() : gt_idx]):
+                pos = gt_idx + 1
+                continue
+            close_re = _RE_CLOSE_SCRIPT_TAG if m.group(1).lower() == "script" else _RE_CLOSE_STYLE_TAG
+            close_m = close_re.search(html_content, gt_idx + 1)
+            if close_m is None:
+                break
+            pos = close_m.end()
+            continue
+        close_grp = m.group(2) if skip_raw_tags else m.group(1)
+        is_close = bool(close_grp)
         pos = gt_idx + 1
         if is_close:
             if stack:
@@ -2608,7 +2642,7 @@ def extract_all_balanced_tag_contents(
                 if is_target:
                     target_depth = max(0, target_depth - 1)
                     collected.append((b_start, t_attrs, html_content[b_start : m.start()]))
-                    if first_only and not close_unclosed_at_next and target_depth == 0:
+                    if first_only and target_depth == 0:
                         break
         else:
             attrs = html_content[m.end() : gt_idx]
@@ -2620,7 +2654,7 @@ def extract_all_balanced_tag_contents(
                 target_starts.append(m.start())
             stack.append((m.start(), pos, attrs, is_target))
 
-    if include_unclosed and stack and not (first_only and collected):
+    if include_unclosed and stack:
         unclosed_targets = [entry for entry in stack if entry[3]]
         for t_start, b_start, t_attrs, _ in unclosed_targets:
             if close_unclosed_at_next:
@@ -2633,6 +2667,8 @@ def extract_all_balanced_tag_contents(
                 break
 
     collected.sort(key=lambda item: item[0])
+    if first_only:
+        collected = collected[:1]
     if include_attrs:
         return [(attrs, inner) for _, attrs, inner in collected]
     return [inner for _, _, inner in collected]

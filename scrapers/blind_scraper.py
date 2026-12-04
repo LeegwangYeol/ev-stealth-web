@@ -426,9 +426,16 @@ class BlindScraper:
                 has_body_or_comments = bool(
                     str(detail.get("body") or "").strip() or detail.get("comments")
                 )
-                if not is_truncated and has_body_or_comments:
+                if not has_body_or_comments:
+                    if norm_url in self.post_cache:
+                        logger.warning(
+                            f"Bodyless/commentless Blind shell for {norm_url}; falling back to cached post."
+                        )
+                        return self.post_cache[norm_url]
+                    return {}
+                if not is_truncated:
                     bounded_cache_set(self.post_cache, norm_url, detail)
-                elif is_truncated and norm_url in self.post_cache:
+                elif norm_url in self.post_cache:
                     logger.warning(
                         f"Truncated Blind response for {norm_url}; falling back to cached post."
                     )
@@ -467,10 +474,18 @@ class BlindScraper:
                         return {}
                     title = str(post.get("title") or "")
                     body = str(post.get("body") or post.get("content") or "")
-                    raw_user = post.get("user") if isinstance(post.get("user"), dict) else post.get("author")
-                    user = raw_user if isinstance(raw_user, dict) else {}
+                    user_obj = post.get("user") if isinstance(post.get("user"), dict) else {}
+                    author_obj = post.get("author") if isinstance(post.get("author"), dict) else {}
                     company = _strip_lone_surrogates(
-                        clean_html_text(str(user.get("companyName") or user.get("company") or ""))
+                        clean_html_text(
+                            str(
+                                user_obj.get("companyName")
+                                or user_obj.get("company")
+                                or author_obj.get("companyName")
+                                or author_obj.get("company")
+                                or ""
+                            )
+                        )
                     ).strip() or "블라인드 인증유저"
                     published_at = _strip_lone_surrogates(str(post.get("created_at") or post.get("registered_at") or ""))
                     view_count = safe_non_negative_int(post.get("view_count") or post.get("count_views"), 0)
@@ -486,11 +501,19 @@ class BlindScraper:
                         if _is_deleted_next_post(c):
                             continue
                         c_body = str(c.get("body") or c.get("content") or "")
-                        raw_cu = c.get("user") if isinstance(c.get("user"), dict) else c.get("author")
-                        c_user = raw_cu if isinstance(raw_cu, dict) else {}
+                        c_user_obj = c.get("user") if isinstance(c.get("user"), dict) else {}
+                        c_author_obj = c.get("author") if isinstance(c.get("author"), dict) else {}
                         c_comp = (
                             _strip_lone_surrogates(
-                                clean_html_text(str(c_user.get("companyName") or c_user.get("company") or ""))
+                                clean_html_text(
+                                    str(
+                                        c_user_obj.get("companyName")
+                                        or c_user_obj.get("company")
+                                        or c_author_obj.get("companyName")
+                                        or c_author_obj.get("company")
+                                        or ""
+                                    )
+                                )
                             )
                             .replace("[", "")
                             .replace("]", "")
@@ -503,20 +526,18 @@ class BlindScraper:
 
                     clean_title = clean_html_text(title)
                     clean_body = clean_html_text(body)
-                    if not clean_title and not clean_body and not comments:
-                        return {}
-
-                    return {
-                        "url": post_url,
-                        "title": clean_title,
-                        "company": company,
-                        "author_badge": company,
-                        "published_at": published_at,
-                        "view_count": view_count,
-                        "upvote_count": upvote_count,
-                        "body": clean_body,
-                        "comments": comments
-                    }
+                    if clean_title or clean_body or comments:
+                        return {
+                            "url": post_url,
+                            "title": clean_title,
+                            "company": company,
+                            "author_badge": company,
+                            "published_at": published_at,
+                            "view_count": view_count,
+                            "upvote_count": upvote_count,
+                            "body": clean_body,
+                            "comments": comments
+                        }
             except Exception as e:
                 logger.debug(f"Failed to parse Blind __NEXT_DATA__: {e}")
 
@@ -601,12 +622,51 @@ class BlindScraper:
         if not str(title or "").strip() and not str(body or "").strip() and not comments:
             return {}
 
+        published_at = ""
+        for meta_prop in ("article:published_time", "og:article:published_time", "published_time", "date"):
+            meta_date = extract_meta_content(html_content, meta_prop).strip()
+            if meta_date:
+                published_at = _strip_lone_surrogates(meta_date)
+                break
+        if not published_at:
+            t_attrs, t_inner = extract_first_balanced_tag(
+                body_html_region,
+                "time",
+                lambda _attrs: True,
+                include_attrs=True,
+            )
+            if t_attrs or t_inner:
+                published_at = _strip_lone_surrogates(
+                    (extract_tag_attr(t_attrs, "datetime") if t_attrs else "").strip()
+                    or clean_html_text(t_inner)
+                )
+        if not published_at:
+            for d_tag in ("span", "div", "p", "li"):
+                d_inner = extract_first_balanced_tag(
+                    body_html_region,
+                    d_tag,
+                    lambda attrs: attrs_has_class(attrs, "date", "time", "created", "regdate", "article-date"),
+                )
+                if d_inner:
+                    d_clean = clean_html_text(d_inner)
+                    dm = re.search(r"\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[T\s]+\d{2}:\d{2}(?::\d{2})?)?", d_clean)
+                    if dm:
+                        published_at = dm.group(0).replace(".", "-").replace("/", "-")
+                        break
+        if not published_at:
+            dm = re.search(
+                r"\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[T\s]+\d{2}:\d{2}(?::\d{2})?)?",
+                body_html_region.split("article-content", 1)[0],
+            )
+            if dm:
+                published_at = dm.group(0).replace(".", "-").replace("/", "-")
+
         return {
             "url": post_url,
             "title": title,
             "company": company,
             "author_badge": company,
-            "published_at": "",
+            "published_at": published_at,
             "view_count": 0,
             "upvote_count": 0,
             "body": body,

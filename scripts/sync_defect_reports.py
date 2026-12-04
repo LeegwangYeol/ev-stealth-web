@@ -218,6 +218,17 @@ def _coerce_str_list(val: Any) -> List[str]:
     return []
 
 
+def _compute_sentiment_tier(neg_score: float) -> str:
+    """Compute canonical sentiment tier label from negativity score."""
+    if neg_score >= 0.85:
+        return "STRONGLY_NEGATIVE"
+    if neg_score >= 0.65:
+        return "NEGATIVE"
+    if neg_score >= 0.40:
+        return "NEUTRAL"
+    return "POSITIVE"
+
+
 def merge_report_records(existing: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
     """Merge an incoming duplicate report record into existing record.
     
@@ -265,12 +276,22 @@ def merge_report_records(existing: Dict[str, Any], incoming: Dict[str, Any]) -> 
     ex_created = str(merged.get("created_at") or "").strip()
     inc_created = str(incoming.get("created_at") or "").strip()
     inc_date = str(incoming.get("date") or "").strip()[:10]
+    inc_created_date = (
+        inc_created[:10]
+        if len(inc_created) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", inc_created)
+        else ""
+    )
     if inc_created and (not ex_created or inc_created > ex_created):
         merged["created_at"] = inc_created
         if inc_date:
             merged["date"] = inc_date
-    elif not str(merged.get("date") or "").strip() and inc_date:
-        merged["date"] = inc_date
+        elif not str(merged.get("date") or "").strip() and inc_created_date:
+            merged["date"] = inc_created_date
+    elif not str(merged.get("date") or "").strip():
+        if inc_date:
+            merged["date"] = inc_date
+        elif inc_created_date:
+            merged["date"] = inc_created_date
 
     # 3. Slang tags: set union preserving deterministic order
     ex_tags = _coerce_str_list(merged.get("slang_tags"))
@@ -304,11 +325,16 @@ def merge_report_records(existing: Dict[str, Any], incoming: Dict[str, Any]) -> 
         score_val = round(inc_neg, 4) + 0.0
         merged["negativity_score"] = score_val
         merged["sentiment_score"] = score_val
+        merged["sentiment_tier"] = _compute_sentiment_tier(max(0.0, min(1.0, score_val)))
     elif ex_neg_opt is not None:
         cur_neg = _safe_finite_float(merged.get("negativity_score"), None)
         cur_sent = _safe_finite_float(merged.get("sentiment_score"), None)
         merged["negativity_score"] = round(ex_neg_opt if cur_neg is None else cur_neg, 4) + 0.0
         merged["sentiment_score"] = round(ex_neg_opt if cur_sent is None else cur_sent, 4) + 0.0
+        if "sentiment_tier" in merged or "sentiment_tier" in incoming:
+            merged["sentiment_tier"] = _compute_sentiment_tier(
+                max(0.0, min(1.0, merged["negativity_score"]))
+            )
     else:
         for score_key in ("negativity_score", "sentiment_score"):
             if score_key in merged and _safe_finite_float(merged.get(score_key), None) is None:
@@ -541,20 +567,13 @@ def normalize_report_item(item: Dict[str, Any], default_idx: int = 1) -> Dict[st
     assert neg is not None
     normalized["negativity_score"] = round(max(0.0, min(1.0, neg)), 4) + 0.0
 
-    # Optional: sentiment_tier (string)
-    tier_val = _first_non_empty_str(item.get("sentiment_tier"))
-    if tier_val:
+    # Optional: sentiment_tier (string) - keep synchronized with negativity_score
+    tier_val = _first_non_empty_str(item.get("sentiment_tier")).upper()
+    has_explicit_score = raw_score is not None or item.get("negativity_score") is not None
+    if not has_explicit_score and tier_val in {"POSITIVE", "NEUTRAL", "NEGATIVE", "STRONGLY_NEGATIVE"}:
         normalized["sentiment_tier"] = tier_val
     else:
-        ns = normalized["negativity_score"]
-        if ns >= 0.85:
-            normalized["sentiment_tier"] = "STRONGLY_NEGATIVE"
-        elif ns >= 0.65:
-            normalized["sentiment_tier"] = "NEGATIVE"
-        elif ns >= 0.40:
-            normalized["sentiment_tier"] = "NEUTRAL"
-        else:
-            normalized["sentiment_tier"] = "POSITIVE"
+        normalized["sentiment_tier"] = _compute_sentiment_tier(normalized["negativity_score"])
 
     # Required: severity (SeverityLevel)
     sev = _first_non_empty_str(item.get("severity"), default="MEDIUM").upper()
@@ -1028,16 +1047,17 @@ def sync_defect_reports(
         all_reports.extend(primary_reports)
         combined_meta.update(primary_meta)
 
-        # Merge secondary valid sources if they contain unique reports
-        for sec_source in valid_sources[1:]:
-            try:
-                if sec_source in cached_sources:
-                    sec_reports, _, _ = cached_sources[sec_source]
-                else:
-                    sec_reports, _ = load_reports_from_file(sec_source)
-                all_reports.extend(sec_reports)
-            except Exception as e:
-                logger.warning("Could not read secondary source %s: %s", sec_source, e)
+        # Merge secondary valid sources if they contain unique reports (unless dedup_only=True)
+        if not dedup_only:
+            for sec_source in valid_sources[1:]:
+                try:
+                    if sec_source in cached_sources:
+                        sec_reports, _, _ = cached_sources[sec_source]
+                    else:
+                        sec_reports, _ = load_reports_from_file(sec_source)
+                    all_reports.extend(sec_reports)
+                except Exception as e:
+                    logger.warning("Could not read secondary source %s: %s", sec_source, e)
 
         # Perform comprehensive deduplication
         deduped_reports, removed_dupes = deduplicate_reports(all_reports)
@@ -1052,8 +1072,9 @@ def sync_defect_reports(
         canonical_hash = hashlib.sha256(canonical_json_bytes).hexdigest()
 
         # Target destinations to update
+        candidate_destinations = [primary_source] if dedup_only else all_target_paths
         destinations_to_write: List[Path] = []
-        for target in all_target_paths:
+        for target in candidate_destinations:
             # Check if target already has identical SHA-256
             if target.is_file():
                 try:
@@ -1121,15 +1142,16 @@ def sync_defect_reports(
                         pass
 
         # Verify bitwise parity across existing main targets inside the lock
-        verified_mirrors = [p for p in [root_reports_path, web_reports_path] if p.is_file()]
-        if len(verified_mirrors) == 2:
-            with open(verified_mirrors[0], "rb") as f1, open(verified_mirrors[1], "rb") as f2:
-                h1 = hashlib.sha256(f1.read()).hexdigest()
-                h2 = hashlib.sha256(f2.read()).hexdigest()
-            if h1 == h2:
-                logger.info("Cryptographic parity verified: root <-> web SHA-256 match (%s).", h1[:12])
-            else:
-                logger.warning("Cryptographic parity mismatch: %s != %s", h1[:12], h2[:12])
+        if not dedup_only:
+            verified_mirrors = [p for p in [root_reports_path, web_reports_path] if p.is_file()]
+            if len(verified_mirrors) == 2:
+                with open(verified_mirrors[0], "rb") as f1, open(verified_mirrors[1], "rb") as f2:
+                    h1 = hashlib.sha256(f1.read()).hexdigest()
+                    h2 = hashlib.sha256(f2.read()).hexdigest()
+                if h1 == h2:
+                    logger.info("Cryptographic parity verified: root <-> web SHA-256 match (%s).", h1[:12])
+                else:
+                    logger.warning("Cryptographic parity mismatch: %s != %s", h1[:12], h2[:12])
 
         if failed_writes:
             details = "; ".join(f"{dst}: {exc}" for dst, exc in failed_writes)
@@ -1202,20 +1224,54 @@ def main(argv: Optional[List[str]] = None) -> int:
             logger.setLevel(logging.DEBUG)
 
         if args.check_only:
-            root_p, web_p, _ = get_default_known_paths(args.root_dir, args.web_dir)
-            logger.info("Checking schema and integrity of %s and %s...", root_p, web_p)
-            for p in (root_p, web_p):
+            root_p, web_p, additional_paths = get_default_known_paths(args.root_dir, args.web_dir)
+            check_paths: List[Path] = []
+            seen_check: Set[str] = set()
+            for idx_p, p in enumerate([root_p, web_p, *additional_paths]):
+                try:
+                    p_key = str(p.resolve())
+                except (OSError, RuntimeError):
+                    p_key = str(p.absolute())
+                if p_key in seen_check:
+                    continue
+                if idx_p >= 2 and not p.exists() and not p.parent.is_dir():
+                    continue
+                seen_check.add(p_key)
+                check_paths.append(p)
+
+            try:
+                from scripts.validate_data import validate_daily_reports as _full_validate_daily_reports
+            except ImportError:
+                _full_validate_daily_reports = None  # type: ignore
+
+            logger.info("Checking schema, deduplication, and parity of %d target(s)...", len(check_paths))
+            mirror_hashes: Dict[Path, str] = {}
+            for p in check_paths:
                 if not p.is_file():
                     logger.error("File does not exist: %s", p)
                     return 1
-                valid = validate_reports_file(p)
-                if not valid:
+                if _full_validate_daily_reports is not None:
+                    valid, schema_errors, _ = _full_validate_daily_reports(p)
+                    if not valid:
+                        logger.error("Schema validation failed for %s: %s", p, "; ".join(schema_errors[:5]))
+                        return 1
+                elif not validate_reports_file(p):
                     logger.error("Schema validation failed: %s", p)
                     return 1
                 reports, _ = load_reports_from_file(p)
-                deduped, count = deduplicate_reports(reports)
-                logger.info("File %s: %d total reports, %d duplicates detected.", p, len(reports), count)
-            logger.info("Check completed successfully. Files are healthy.")
+                _deduped, dup_count = deduplicate_reports(reports)
+                logger.info("File %s: %d total reports, %d duplicates detected.", p, len(reports), dup_count)
+                if dup_count > 0:
+                    logger.error("Duplicate defect reports detected in %s (%d duplicates).", p, dup_count)
+                    return 1
+                mirror_hashes[p] = hashlib.sha256(p.read_bytes()).hexdigest()
+
+            if len(set(mirror_hashes.values())) > 1:
+                summary = ", ".join(f"{p}={h[:12]}" for p, h in mirror_hashes.items())
+                logger.error("SHA-256 parity mismatch across mirrors: %s", summary)
+                return 1
+
+            logger.info("Check completed successfully. All %d mirror(s) are healthy and in parity.", len(check_paths))
             return 0
 
         written = sync_defect_reports(

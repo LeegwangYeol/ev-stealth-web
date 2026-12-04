@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Mapping
+from contextlib import contextmanager
 import dataclasses
+import errno
 import hashlib
 import json
 import logging
@@ -18,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
@@ -39,6 +42,50 @@ _SEVERITY_TIER_MAP: Dict[str, float] = {
 def _reject_json_constant(constant: str) -> Any:
     """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
     raise ValueError(f"Non-standard JSON constant: {constant}")
+
+
+def _resolve_leaf_path(path: Union[str, Path]) -> Path:
+    """Resolve parent directory symlinks without dereferencing a leaf file symlink."""
+    p = Path(path)
+    if not p.name or p.name in (".", ".."):
+        return p.resolve()
+    return p.parent.resolve() / p.name
+
+
+def _is_leaf_symlink(path: Union[str, Path]) -> bool:
+    """Return True if path or its parent-resolved leaf path is a symbolic link."""
+    p = Path(path)
+    if os.path.islink(p):
+        return True
+    try:
+        return os.path.islink(_resolve_leaf_path(p))
+    except (OSError, ValueError):
+        return False
+
+
+@contextmanager
+def _open_regular_file(path: Union[str, Path], mode: str = "rb", encoding: Optional[str] = None):
+    """Open a regular non-symlink file safely using os.path.islink and O_NOFOLLOW."""
+    raw_p = Path(path)
+    if os.path.islink(raw_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink file: {raw_p}")
+    leaf = _resolve_leaf_path(raw_p)
+    if os.path.islink(leaf):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink file: {leaf}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(leaf), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise IsADirectoryError(f"Path is not a regular file: {leaf}")
+    except Exception:
+        os.close(fd)
+        raise
+    kwargs: Dict[str, Any] = {}
+    if encoding is not None and "b" not in mode:
+        kwargs["encoding"] = encoding
+    with os.fdopen(fd, mode, **kwargs) as f:
+        yield f, st
 
 
 def _norm_text(val: Any) -> str:
@@ -316,16 +363,11 @@ class DefectTracker:
         p: Optional[Path] = None
         try:
             p = Path(file_path)
-            if is_corrupted_or_quarantined_filename(p):
+            if is_corrupted_or_quarantined_filename(p) or _is_leaf_symlink(p):
                 return None, None
-            pre_stat = p.stat()
-            if not p.is_file() or pre_stat.st_size == 0:
-                return None, None
-            with open(p, "r", encoding="utf-8-sig") as f:
-                try:
-                    pre_stat = os.fstat(f.fileno())
-                except (OSError, AttributeError, ValueError, TypeError):
-                    pass
+            with _open_regular_file(p, "r", encoding="utf-8-sig") as (f, pre_stat):
+                if pre_stat.st_size == 0:
+                    return None, None
                 data = json.load(f, parse_constant=_reject_json_constant)
             if not cls._validate_report_payload(data):
                 return None, None
@@ -379,6 +421,8 @@ class DefectTracker:
             if p is None:
                 continue
             try:
+                if _is_leaf_symlink(p):
+                    continue
                 if p.is_file():
                     existing.append((p.stat().st_mtime, p))
             except (OSError, ValueError):
@@ -428,48 +472,93 @@ class DefectTracker:
         if file_path is not None and not str(file_path).strip():
             return {"reports": [], "statistics": {}}
 
-        try:
-            target = Path(file_path) if file_path else self.resolve_primary_reports_path()
-            target_exists = bool(target and target.exists())
-        except (OSError, ValueError) as exc:
-            logger.warning("Invalid defect report path %r: %s", file_path, exc)
-            return {"reports": [], "statistics": {}}
+        def _read_and_validate_path(path_obj: Path) -> Dict[str, Any]:
+            with _open_regular_file(path_obj, "r", encoding="utf-8-sig") as (f, st):
+                if st.st_size == 0:
+                    raise ValueError(f"Defect report file {path_obj} is empty.")
+                if strict_json:
+                    data = json.load(f, parse_constant=_reject_json_constant)
+                else:
+                    data = json.load(f)
+            if not self._validate_report_payload(data):
+                raise ValueError(f"Defect report file {path_obj} failed post-read schema validation.")
+            return data
+
+        if file_path is not None:
+            try:
+                raw_target = Path(file_path)
+                if _is_leaf_symlink(raw_target):
+                    logger.warning("Refusing to load or quarantine symlink defect report path: %s", raw_target)
+                    return {"reports": [], "statistics": {}}
+                target = _resolve_leaf_path(raw_target)
+                target_exists = bool(target.exists())
+            except (OSError, ValueError) as exc:
+                logger.warning("Invalid defect report path %r: %s", file_path, exc)
+                return {"reports": [], "statistics": {}}
+        else:
+            try:
+                target = self.resolve_primary_reports_path()
+                target_exists = bool(target and target.exists())
+            except (OSError, ValueError) as exc:
+                logger.warning("Invalid primary defect report path: %s", exc)
+                return {"reports": [], "statistics": {}}
+
+            if (not target or not target_exists) and quarantine_corrupted:
+                raw_candidates: List[Optional[Path]] = [
+                    self.reports_file,
+                    self.get_root_reports_path(),
+                    self.get_web_reports_path(),
+                    self.get_public_reports_path(),
+                ]
+                seen_cands: Set[str] = set()
+                for cand in raw_candidates:
+                    if cand is None:
+                        continue
+                    try:
+                        if _is_leaf_symlink(cand):
+                            continue
+                        leaf_cand = _resolve_leaf_path(cand)
+                        cand_key = str(leaf_cand)
+                        if cand_key in seen_cands:
+                            continue
+                        seen_cands.add(cand_key)
+                        if not leaf_cand.exists() or leaf_cand.is_dir() or is_corrupted_or_quarantined_filename(leaf_cand):
+                            continue
+                    except (OSError, ValueError):
+                        continue
+
+                    lock_file = get_lock_path(leaf_cand)
+                    with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
+                        if lock.acquired and leaf_cand.exists() and not _is_leaf_symlink(leaf_cand) and not is_corrupted_or_quarantined_filename(leaf_cand):
+                            try:
+                                return _read_and_validate_path(leaf_cand)
+                            except Exception as exc:
+                                logger.error("Failed to read primary candidate defect report %s: %s", leaf_cand, exc)
+                                if quarantine_corrupted_file(leaf_cand) is not None:
+                                    self.invalidate_cache()
 
         if not target or not target_exists:
             logger.warning("No defect report file found to load.")
+            return {"reports": [], "statistics": {}}
+
+        if _is_leaf_symlink(target):
+            logger.warning("Refusing to load symlink defect report path: %s", target)
             return {"reports": [], "statistics": {}}
 
         if is_corrupted_or_quarantined_filename(target):
             logger.error("Target defect report file %s is marked as corrupted/quarantined.", target)
             return {"reports": [], "statistics": {}}
 
-        def _read_and_validate() -> Dict[str, Any]:
-            if not target.is_file() or target.stat().st_size == 0:
-                raise ValueError(f"Defect report file {target} is missing, a directory, or empty.")
-            with open(target, "r", encoding="utf-8-sig") as f:
-                if strict_json:
-                    data = json.load(f, parse_constant=_reject_json_constant)
-                else:
-                    data = json.load(f)
-            if (
-                not isinstance(data, dict)
-                or "reports" not in data
-                or not isinstance(data.get("reports"), list)
-                or not all(isinstance(r, dict) for r in data["reports"])
-            ):
-                raise ValueError(f"Defect report file {target} failed post-read schema validation.")
-            return data
-
         try:
-            return _read_and_validate()
+            return _read_and_validate_path(target)
         except Exception as exc:
             logger.error("Failed to read defect report %s: %s", target, exc)
             if quarantine_corrupted:
                 lock_file = get_lock_path(target)
                 with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
-                    if lock.acquired and target.exists() and not is_corrupted_or_quarantined_filename(target):
+                    if lock.acquired and target.exists() and not _is_leaf_symlink(target) and not is_corrupted_or_quarantined_filename(target):
                         try:
-                            return _read_and_validate()
+                            return _read_and_validate_path(target)
                         except Exception:
                             if quarantine_corrupted_file(target) is not None:
                                 self.invalidate_cache()
@@ -534,7 +623,7 @@ class DefectTracker:
                 reports_file_ready = False
                 if self.reports_file is not None:
                     try:
-                        reports_file_ready = self.reports_file.is_file()
+                        reports_file_ready = (not _is_leaf_symlink(self.reports_file)) and self.reports_file.is_file()
                     except (OSError, ValueError):
                         reports_file_ready = False
                 expected_primary = (
@@ -544,7 +633,7 @@ class DefectTracker:
                 )
                 if expected_primary is not None:
                     try:
-                        expected_resolved = expected_primary.resolve()
+                        expected_resolved = _resolve_leaf_path(expected_primary)
                     except (OSError, ValueError):
                         expected_resolved = expected_primary
                     if expected_resolved == cached_path:
@@ -577,7 +666,7 @@ class DefectTracker:
         target: Optional[Path] = None
         if raw_target is not None:
             try:
-                target = raw_target.resolve()
+                target = _resolve_leaf_path(raw_target)
             except (OSError, ValueError):
                 target = raw_target
 
@@ -1185,7 +1274,7 @@ class DefectTracker:
                         )
 
                 known_paths: List[Path] = [p for p in [root_path, web_path, public_path] if p is not None]
-                candidate_paths: List[Path] = [p for p in known_paths if p.exists()]
+                candidate_paths: List[Path] = [p for p in known_paths if p.exists() and not _is_leaf_symlink(p)]
 
                 def _safe_mtime(p: Path) -> float:
                     try:
@@ -1203,7 +1292,7 @@ class DefectTracker:
                 cached_source_bytes: Optional[bytes] = None
                 source_stat: Optional[os.stat_result] = None
                 for cand in candidate_paths:
-                    if is_corrupted_or_quarantined_filename(cand):
+                    if is_corrupted_or_quarantined_filename(cand) or _is_leaf_symlink(cand):
                         continue
                     with FileLock(
                         get_lock_path(cand),
@@ -1214,32 +1303,23 @@ class DefectTracker:
                         if not cand_lock.acquired:
                             logger.warning("Defect report sync skipped candidate %s: failed to acquire file lock.", cand)
                             continue
-                        if not cand.exists():
+                        if not cand.exists() or _is_leaf_symlink(cand):
                             continue
                         if use_builtin_validator:
                             try:
-                                if cand.is_file():
-                                    with open(cand, "rb") as f:
-                                        try:
-                                            cand_stat = os.fstat(f.fileno())
-                                        except (OSError, AttributeError, ValueError, TypeError):
-                                            cand_stat = cand.stat()
-                                        if cand_stat.st_size > 0:
-                                            raw_bytes = f.read()
-                                            if self._validate_report_bytes(raw_bytes):
-                                                source_path = cand
-                                                cached_source_bytes = raw_bytes
-                                                source_stat = cand_stat
-                                                break
+                                with _open_regular_file(cand, "rb") as (f, cand_stat):
+                                    if cand_stat.st_size > 0:
+                                        raw_bytes = f.read()
+                                        if self._validate_report_bytes(raw_bytes):
+                                            source_path = cand
+                                            cached_source_bytes = raw_bytes
+                                            source_stat = cand_stat
+                                            break
                             except Exception as exc:
                                 logger.warning("Defect report validation failed for %s: %s", cand, exc)
                         elif self.validate_report_file(cand):
                             try:
-                                with open(cand, "rb") as f:
-                                    try:
-                                        cand_stat = os.fstat(f.fileno())
-                                    except (OSError, AttributeError, ValueError, TypeError):
-                                        cand_stat = cand.stat()
+                                with _open_regular_file(cand, "rb") as (f, cand_stat):
                                     cached_source_bytes = f.read()
                                 source_path = cand
                                 source_stat = cand_stat
@@ -1247,7 +1327,7 @@ class DefectTracker:
                             except Exception as exc:
                                 logger.warning("Failed to inspect validated candidate %s: %s", cand, exc)
                                 continue
-                        if quarantine_corrupted:
+                        if quarantine_corrupted and not _is_leaf_symlink(cand):
                             if quarantine_corrupted_file(cand) is not None:
                                 quarantined_any = True
 
@@ -1259,9 +1339,12 @@ class DefectTracker:
                     return []
 
                 target_paths: List[Path] = []
-                seen_targets: Set[str] = {str(Path(source_path).resolve())}
+                seen_targets: Set[str] = {str(_resolve_leaf_path(source_path))}
                 for p in known_paths:
-                    resolved_p = str(Path(p).resolve())
+                    if _is_leaf_symlink(p):
+                        logger.warning("Skipping symlink defect report target path: %s", p)
+                        continue
+                    resolved_p = str(_resolve_leaf_path(p))
                     if resolved_p not in seen_targets and (p.parent.exists() or p.parent.parent.exists()):
                         seen_targets.add(resolved_p)
                         target_paths.append(p)
@@ -1278,11 +1361,7 @@ class DefectTracker:
                                 if not src_lock.acquired:
                                     logger.warning("Defect report sync aborted: failed to lock source %s.", source_path)
                                     return []
-                                with open(source_path, "rb") as sf:
-                                    try:
-                                        source_stat = os.fstat(sf.fileno())
-                                    except (OSError, AttributeError, ValueError, TypeError):
-                                        source_stat = source_path.stat()
+                                with _open_regular_file(source_path, "rb") as (sf, source_stat):
                                     source_bytes = sf.read()
                         else:
                             source_bytes = cached_source_bytes
@@ -1292,6 +1371,9 @@ class DefectTracker:
                         return []
 
                     for tgt in target_paths:
+                        if _is_leaf_symlink(tgt):
+                            logger.warning("Skipping symlink defect report target path: %s", tgt)
+                            continue
                         with FileLock(
                             get_lock_path(tgt),
                             timeout=lock_timeout,
@@ -1304,16 +1386,19 @@ class DefectTracker:
                                     tgt,
                                 )
                                 continue
+                            if _is_leaf_symlink(tgt):
+                                logger.warning("Skipping symlink defect report target path: %s", tgt)
+                                continue
                             if tgt.exists():
                                 if is_corrupted_or_quarantined_filename(tgt):
                                     continue
                                 tgt_bytes: Optional[bytes] = None
                                 try:
-                                    tgt_bytes = tgt.read_bytes()
+                                    with _open_regular_file(tgt, "rb") as (tf, tgt_stat):
+                                        tgt_bytes = tf.read()
                                     h_tgt = hashlib.sha256(tgt_bytes).hexdigest()
                                     if h_tgt == source_hash:
                                         try:
-                                            tgt_stat = tgt.stat()
                                             if tgt_stat.st_mtime != source_stat.st_mtime:
                                                 os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
                                         except OSError:

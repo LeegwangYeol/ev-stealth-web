@@ -293,7 +293,7 @@ export default function RootLayout({
                   <span className="flex items-center gap-2">
                     <span aria-hidden="true">⚡</span> [실시간] 보조금 실시간 소진율
                   </span>
-                  <span className="text-[10px] bg-amber-400 text-slate-950 font-extrabold px-1.5 py-0.5 rounded">LIVE</span>
+                  <span aria-hidden="true" className="text-[10px] bg-amber-400 text-slate-950 font-extrabold px-1.5 py-0.5 rounded">LIVE</span>
                 </Link>
                 <Link
                   href="/depreciation-calculator"
@@ -304,7 +304,7 @@ export default function RootLayout({
                   <span className="flex items-center gap-2">
                     <span aria-hidden="true">📉</span> 감가상각 시뮬레이터
                   </span>
-                  <span className="text-[10px] bg-emerald-400 text-slate-950 font-extrabold px-1.5 py-0.5 rounded">신규</span>
+                  <span aria-hidden="true" className="text-[10px] bg-emerald-400 text-slate-950 font-extrabold px-1.5 py-0.5 rounded">신규</span>
                 </Link>
                 <Link
                   href="/reliability-analytics"

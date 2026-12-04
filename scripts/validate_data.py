@@ -754,7 +754,7 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
 
     stats["total_reports"] = len(reports)
     seen_ids = set()
-    req_rep_fields = ("id", "source", "url", "title", "date", "vehicle_model", "defect_category", "defect_category_ko", "summary", "verbatim_quote", "sentiment_score", "severity")
+    req_rep_fields = ("id", "source", "url", "title", "date", "vehicle_model", "defect_category", "defect_category_ko", "summary", "verbatim_quote", "slang_tags", "sentiment_score", "severity")
 
     for idx, r in enumerate(reports):
         if not isinstance(r, dict):
@@ -783,6 +783,11 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
         for str_field in ("url", "defect_category_ko", "verbatim_quote"):
             if str_field in r and not isinstance(r[str_field], str):
                 errors.append(f"{prefix} Field '{str_field}' must be a string, got {type(r[str_field]).__name__}")
+
+        if "slang_tags" in r:
+            tags = r["slang_tags"]
+            if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+                errors.append(f"{prefix} Field 'slang_tags' must be a list of strings")
 
         if "sentiment_score" in r and not _is_finite_number(r["sentiment_score"]):
             errors.append(f"{prefix} sentiment_score must be a finite number, got {r['sentiment_score']}")

@@ -740,9 +740,9 @@ export function sanitizeText(text?: unknown): string {
 
 const EXECUTABLE_BLOCK_TAGS = ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'template'] as const;
 const EXECUTABLE_TAG_GROUP = EXECUTABLE_BLOCK_TAGS.join('|');
-const MAX_EXEC_OPEN_PREFIX = 9; // '<template'.length
-const OPEN_EXECUTABLE_RE = new RegExp(`<(${EXECUTABLE_TAG_GROUP})\\b`, 'gi');
-const BOUNDARY_EXECUTABLE_RE = new RegExp(`^<(${EXECUTABLE_TAG_GROUP})\\b`, 'i');
+const MAX_EXEC_OPEN_PREFIX = 10; // '<template'.length + 1 for terminating delimiter
+const OPEN_EXECUTABLE_RE = new RegExp(`<(${EXECUTABLE_TAG_GROUP})(?=[\\s/>]|$)`, 'gi');
+const BOUNDARY_EXECUTABLE_RE = new RegExp(`^<(${EXECUTABLE_TAG_GROUP})(?=[\\s/>]|$)`, 'i');
 const CLOSE_EXECUTABLE_RE_MAP: Readonly<Record<string, RegExp>> = Object.fromEntries(
   EXECUTABLE_BLOCK_TAGS.map((tag) => [tag, new RegExp(`</${tag}(?:[\\s/>])`, 'gi')])
 );
@@ -809,7 +809,7 @@ function stripExecutableBlocks(str: string): string {
       if (!boundaryMatch) break;
 
       const consumedFromCursor = boundaryMatch[0].length - tailFromLt.length;
-      if (consumedFromCursor <= 0) break;
+      if (consumedFromCursor < 0) break;
 
       const rewoundTag = boundaryMatch[1].toLowerCase();
       if (missingCloseTags.has(rewoundTag)) break;

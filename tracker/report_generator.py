@@ -572,7 +572,7 @@ class ReportGenerator:
         if raw_avg_neg is None or (isinstance(raw_avg_neg, str) and not raw_avg_neg.strip()):
             neg_scores: List[float] = []
             for r in reports:
-                ns = _get_field(r, "negativity_score")
+                ns = _first_non_blank_raw(r, "negativity_score", "sentiment_score")
                 if ns is None or isinstance(ns, bool):
                     continue
                 if isinstance(ns, str):
@@ -633,7 +633,11 @@ class ReportGenerator:
             "## 🚨 긴급 주의 결함 사례 (DSI >= 7.0)",
         ])
 
-        critical_reports = [(r, sev) for r, sev in sev_pairs if sev >= 7.0][:5]
+        critical_reports = sorted(
+            [(r, sev) for r, sev in sev_pairs if sev >= 7.0],
+            key=lambda pair: pair[1],
+            reverse=True,
+        )[:5]
         if critical_reports:
             for r, dsi in critical_reports:
                 brand = _norm_text(_get_field(r, "vehicle_brand", "")).strip()
@@ -674,7 +678,13 @@ class ReportGenerator:
 
         severity_scores: List[float] = []
         for rec in records:
-            brand = _first_non_blank(rec, "vehicle_brand").replace("\n", " ").replace("\r", " ").strip() or "기타/미지정"
+            brand = (
+                _first_non_blank(rec, "vehicle_brand", "brand", "manufacturer", "target_vehicle")
+                .replace("\n", " ")
+                .replace("\r", " ")
+                .strip()
+                or "기타/미지정"
+            )
             brand_counts[brand] = brand_counts.get(brand, 0) + 1
 
             plat = _first_non_blank(rec, "source", "platform").replace("\n", " ").replace("\r", " ").strip() or "커뮤니티"
@@ -684,7 +694,7 @@ class ReportGenerator:
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
             dsi = _get_field(rec, "severity_index")
-            if dsi is not None and not isinstance(dsi, bool):
+            if dsi is not None and not isinstance(dsi, bool) and not (isinstance(dsi, str) and not dsi.strip()):
                 try:
                     dsi_val = dsi.strip().replace(",", "") if isinstance(dsi, str) else dsi
                     f_dsi = float(dsi_val)
@@ -692,6 +702,20 @@ class ReportGenerator:
                         severity_scores.append(f_dsi)
                 except (ValueError, TypeError, OverflowError):
                     pass
+            else:
+                sev_raw = _get_field(rec, "severity")
+                if sev_raw is not None and not isinstance(sev_raw, bool) and not (isinstance(sev_raw, str) and not sev_raw.strip()):
+                    sev_str = str(sev_raw).strip().upper()
+                    is_known_tier = sev_str in {"CRITICAL", "WARNING", "HIGH", "CAUTION", "MEDIUM", "INFO", "LOW"}
+                    if is_known_tier:
+                        severity_scores.append(_safe_sev(rec))
+                    else:
+                        try:
+                            f_sev = float(str(sev_raw).strip().replace(",", "") if isinstance(sev_raw, str) else sev_raw)
+                            if not (math.isnan(f_sev) or math.isinf(f_sev)):
+                                severity_scores.append(f_sev)
+                        except (ValueError, TypeError, OverflowError):
+                            pass
 
         if severity_scores:
             n_scores = len(severity_scores)
@@ -701,7 +725,8 @@ class ReportGenerator:
             if math.isnan(avg_dsi) or math.isinf(avg_dsi):
                 avg_dsi = 0.0
         else:
-            avg_dsi = 0.0
+            stat_dsi = _first_non_blank_raw(stats, "avg_dsi", "mean_dsi")
+            avg_dsi = _safe_float_val(stat_dsi, 0.0) if stat_dsi is not None else 0.0
         avg_dsi = max(0.0, avg_dsi)
         if abs(round(avg_dsi, 2)) == 0.0:
             avg_dsi = 0.0

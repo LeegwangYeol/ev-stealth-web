@@ -475,9 +475,19 @@ def sync_defect_reports(
         except Exception:
             pass
 
+        def _is_leaf_symlink(path_obj: Path) -> bool:
+            if os.path.islink(path_obj):
+                return True
+            try:
+                if path_obj.name and path_obj.name not in (".", ".."):
+                    return os.path.islink(path_obj.parent.resolve() / path_obj.name)
+            except (OSError, RuntimeError, ValueError):
+                pass
+            return False
+
         source_path: Optional[Path] = None
         for cand in candidate_paths:
-            if is_corrupted_or_quarantined_filename(cand):
+            if is_corrupted_or_quarantined_filename(cand) or _is_leaf_symlink(cand):
                 continue
             is_valid, _, _ = _evaluate_candidate(cand)
             if is_valid:
@@ -526,6 +536,9 @@ def sync_defect_reports(
                 return []
 
             for tgt in target_paths:
+                if _is_leaf_symlink(tgt):
+                    logger.warning("Skipping symlink defect report target path: %s", tgt)
+                    continue
                 if tgt.is_file():
                     if is_corrupted_or_quarantined_filename(tgt):
                         continue

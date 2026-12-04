@@ -1659,7 +1659,7 @@ class SubsidyTracker:
     def load_cached_payload(
         self,
         cache_path: Optional[Union[str, Path]] = None,
-        validate: bool = False,
+        validate: Optional[bool] = None,
         quarantine: Optional[bool] = None,
         max_age_seconds: Optional[float] = None,
     ) -> Optional[SubsidyPayload]:
@@ -1690,6 +1690,7 @@ class SubsidyTracker:
             logger.warning("Ignoring quarantined/corrupted cache path %s", target_path)
             return None
 
+        should_validate = self.validate_cache if validate is None else bool(validate)
         should_quarantine = self.quarantine_corrupted if quarantine is None else quarantine
 
         try:
@@ -1714,7 +1715,7 @@ class SubsidyTracker:
                     f"Cache content must be a JSON object (dict), got {type(cached_dict).__name__}"
                 )
 
-            if validate:
+            if should_validate:
                 raw_regions = cached_dict.get("regions")
                 if raw_regions is None:
                     raw_regions = cached_dict.get("regional_subsidies")
@@ -1735,28 +1736,57 @@ class SubsidyTracker:
 
             payload = SubsidyPayload.from_dict(cached_dict)
 
-            if validate:
+            if should_validate:
                 self._validate_regions_schema(payload.regions, label="cache")
                 if payload.metadata.policy_year != 2026:
                     raise ValueError(
                         f"Invalid cache policy_year: expected 2026, got {payload.metadata.policy_year!r}"
                     )
 
-            effective_ttl = self.cache_max_age_seconds if max_age_seconds is None else max_age_seconds
-            ttl_val: Optional[float] = None
-            if effective_ttl is not None and not isinstance(effective_ttl, bool):
-                try:
-                    parsed_ttl = float(effective_ttl)
-                    if not math.isnan(parsed_ttl) and not math.isinf(parsed_ttl) and parsed_ttl >= 0.0:
-                        ttl_val = parsed_ttl
-                except (ValueError, TypeError, OverflowError):
-                    ttl_val = None
+            ttl_val: Optional[float] = self.cache_max_age_seconds
+            if max_age_seconds is not None:
+                if isinstance(max_age_seconds, bool):
+                    logger.warning(
+                        "Ignoring invalid bool max_age_seconds=%r; keeping configured TTL=%r",
+                        max_age_seconds,
+                        self.cache_max_age_seconds,
+                    )
+                else:
+                    try:
+                        parsed_ttl = float(max_age_seconds)
+                        if not math.isnan(parsed_ttl) and not math.isinf(parsed_ttl) and parsed_ttl >= 0.0:
+                            ttl_val = parsed_ttl
+                        else:
+                            logger.warning(
+                                "Ignoring invalid max_age_seconds=%r; keeping configured TTL=%r",
+                                max_age_seconds,
+                                self.cache_max_age_seconds,
+                            )
+                    except (ValueError, TypeError, OverflowError):
+                        logger.warning(
+                            "Ignoring unparseable max_age_seconds=%r; keeping configured TTL=%r",
+                            max_age_seconds,
+                            self.cache_max_age_seconds,
+                        )
             if ttl_val is not None:
                 gen_str = str(getattr(payload.metadata, "generated_at", "") or "").strip()
                 if not gen_str:
-                    raise ValueError("Cached payload missing metadata.generated_at for TTL check")
+                    logger.info(
+                        "Cached payload %s missing metadata.generated_at during TTL check (ttl=%.1fs). Treating as stale.",
+                        target_path,
+                        ttl_val,
+                    )
+                    return None
                 iso_gen = (gen_str[:-1] + "+00:00") if gen_str.endswith(("Z", "z")) else gen_str
-                parsed_gen = datetime.fromisoformat(iso_gen)
+                try:
+                    parsed_gen = datetime.fromisoformat(iso_gen)
+                except ValueError:
+                    logger.info(
+                        "Cached payload %s has unparseable metadata.generated_at=%r during TTL check. Treating as stale.",
+                        target_path,
+                        gen_str,
+                    )
+                    return None
                 if parsed_gen.tzinfo is None:
                     parsed_gen = parsed_gen.replace(tzinfo=timezone.utc)
                 age_sec = (datetime.now(timezone.utc) - parsed_gen).total_seconds()

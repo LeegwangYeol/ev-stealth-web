@@ -507,33 +507,53 @@ function sanitizeDefenseTier(tier: unknown): ResaleDefenseTier {
 }
 
 interface ModelIndex {
+  allEntriesFrozen: boolean;
+  snapshot: Array<{ ref: EvModelDepreciation; id: unknown }>;
   exact: Map<string, EvModelDepreciation>;
   normalized: Map<string, EvModelDepreciation>;
-  length: number;
 }
 
 const modelIndexCache = new WeakMap<readonly EvModelDepreciation[], ModelIndex>();
 
 function getModelIndex(models: readonly EvModelDepreciation[]): ModelIndex {
   const cached = modelIndexCache.get(models);
-  if (cached && cached.length === models.length) return cached;
+  if (cached && cached.snapshot.length === models.length) {
+    if (cached.allEntriesFrozen && Object.isFrozen(models)) {
+      return cached;
+    }
+    if (cached.snapshot.every((s, idx) => s.ref === models[idx] && s.id === models[idx]?.id)) {
+      return cached;
+    }
+  }
 
+  const snapshot = new Array<{ ref: EvModelDepreciation; id: unknown }>(models.length);
   const exact = new Map<string, EvModelDepreciation>();
   const normalized = new Map<string, EvModelDepreciation>();
-  for (const m of models) {
-    if (!isPlainRecord(m) || typeof m.id !== 'string') continue;
+  let allEntriesFrozen = Object.isFrozen(models);
+
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    snapshot[i] = { ref: m, id: m?.id };
+    if (!isPlainRecord(m)) continue;
+    if (allEntriesFrozen && !Object.isFrozen(m)) {
+      allEntriesFrozen = false;
+    }
+    if (typeof m.id !== 'string') continue;
     const lower = m.id.toLowerCase().trim();
     if (!lower) continue;
     if (!exact.has(lower)) exact.set(lower, m as unknown as EvModelDepreciation);
     const norm = lower.replace(/[-_\s]/g, '');
     if (norm && !normalized.has(norm)) normalized.set(norm, m as unknown as EvModelDepreciation);
   }
-  const index: ModelIndex = { exact, normalized, length: models.length };
+  const index: ModelIndex = { allEntriesFrozen, snapshot, exact, normalized };
   modelIndexCache.set(models, index);
   return index;
 }
 
-function findModelById(
+/**
+ * Finds a model entry by ID (exact or separator-insensitive) with mutation-aware WeakMap caching.
+ */
+export function findModelById(
   models: readonly EvModelDepreciation[] | undefined,
   modelId: unknown
 ): EvModelDepreciation | undefined {

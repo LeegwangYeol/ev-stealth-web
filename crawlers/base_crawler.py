@@ -19,7 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
-from utils.http_client import SafeHttpClient, is_safe_url, robust_decode
+from utils.http_client import SafeHttpClient, _ascii_encode_url, is_safe_url, robust_decode
 
 logger = logging.getLogger("BaseCrawler")
 
@@ -58,11 +58,11 @@ def _mask_comments_and_scripts(html_str: str) -> str:
 
         tag_group = m.group(1)
         if tag_group is None:
-            if last_comment_end == -1 or m.end() > last_comment_end:
+            if last_comment_end == -1 or m.start() + 2 > last_comment_end:
                 parts.append(html_str[pos:m.end()])
                 pos = m.end()
                 continue
-            end_idx = html_str.find("-->", m.end())
+            end_idx = html_str.find("-->", m.start() + 2)
             if end_idx == -1:
                 parts.append(html_str[pos:m.end()])
                 pos = m.end()
@@ -535,11 +535,21 @@ def _unescape_url_entities(raw_url: str) -> str:
 
 
 def _sanitize_referer(referer: Optional[str]) -> Optional[str]:
-    """Strip CR/LF and other ASCII control characters from Referer header values."""
+    """Strip CR/LF, control chars, lone surrogates, and encode non-Latin-1 Referer header values."""
     if not referer or not isinstance(referer, str):
         return None
-    cleaned = "".join(c for c in referer if ord(c) >= 32 and ord(c) != 127).strip()
-    return cleaned or None
+    cleaned = "".join(
+        c
+        for c in referer
+        if ord(c) >= 32 and ord(c) != 127 and not (0xD800 <= ord(c) <= 0xDFFF)
+    ).strip()
+    if not cleaned:
+        return None
+    try:
+        cleaned.encode("latin-1")
+        return cleaned
+    except UnicodeEncodeError:
+        return urllib.parse.quote(cleaned, safe="%/:@!$&'()*+,;=~-._[]?# ", errors="replace")
 
 
 def _has_unsafe_authority(parsed: urllib.parse.SplitResult) -> bool:
@@ -757,7 +767,12 @@ class BaseCrawler(abc.ABC):
             return None
         if _has_unsafe_authority(parsed_out):
             return None
-        return eff_url
+        if not parsed_out.hostname.isascii():
+            try:
+                parsed_out.hostname.encode("idna")
+            except UnicodeError:
+                return None
+        return _ascii_encode_url(eff_url)
 
     def _resolve_timeout_arg(
         self,
@@ -1125,6 +1140,7 @@ class BaseCrawler(abc.ABC):
                 return cached
             return None
 
+        is_truncated = getattr(self.client, "last_response_truncated", False) is True
         try:
             detail = self.parse_post_detail(text, eff_url, **kwargs)
             if not isinstance(detail, dict):
@@ -1146,7 +1162,15 @@ class BaseCrawler(abc.ABC):
                 )
             ):
                 return None
-            self._store_cached_post(eff_url, detail)
+            if is_truncated:
+                cached = self._fallback_cached_post(eff_url)
+                if cached is not None:
+                    logger.warning(
+                        f"Truncated response for {eff_url}; falling back to cached post."
+                    )
+                    return cached
+            else:
+                self._store_cached_post(eff_url, detail)
             return detail
         except Exception as e:
             logger.warning(
