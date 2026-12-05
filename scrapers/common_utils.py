@@ -889,11 +889,13 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                 or (orig_parsed.hostname or "").lower() != (new_parsed.hostname or "").lower()
                 or orig_port != new_port
             ):
-                for hdr_name in ("Authorization", "Proxy-Authorization", "Cookie"):
-                    new_req.remove_header(hdr_name)
-                    for existing_key in list(new_req.unredirected_hdrs.keys()):
-                        if existing_key.lower() == hdr_name.lower():
-                            del new_req.unredirected_hdrs[existing_key]
+                strip_headers = {"authorization", "proxy-authorization", "cookie"}
+                for existing_key in list(new_req.headers.keys()):
+                    if existing_key.lower() in strip_headers:
+                        del new_req.headers[existing_key]
+                for existing_key in list(getattr(new_req, "unredirected_hdrs", {}).keys()):
+                    if existing_key.lower() in strip_headers:
+                        del new_req.unredirected_hdrs[existing_key]
             if hasattr(req, "_connect_timeout"):
                 new_req._connect_timeout = req._connect_timeout
             if hasattr(req, "_read_timeout"):

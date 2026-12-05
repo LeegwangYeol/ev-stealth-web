@@ -1063,7 +1063,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
         role="tabpanel"
         aria-labelledby={`tab-category-${selectedCategory}`}
         tabIndex={0}
-        className="space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 rounded-2xl"
+        className="bg-slate-950 border border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="regional-grid-heading" className="text-xl sm:text-2xl font-bold text-white flex items-center gap-2">

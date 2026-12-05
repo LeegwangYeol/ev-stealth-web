@@ -36,12 +36,12 @@ class TestHttpClientHardening20261125(unittest.TestCase):
 
         self.assertLess(elapsed_comments, 0.5)
         self.assertLess(elapsed_tags, 0.5)
-        self.assertIn("hello", res_comments)
+        self.assertEqual(res_comments, "")
         self.assertIn("world", res_tags)
 
-        # Valid closed comments/tags still stripped properly even when followed by unclosed markers
+        # Valid closed comments/tags still stripped properly and trailing unclosed comments stripped cleanly
         mixed = "<!-- hidden --><p>visible</p><!--" + "<!--" * 5000
-        self.assertEqual(clean_html_text(mixed), "visible\n" + "<!--" * 5001)
+        self.assertEqual(clean_html_text(mixed), "visible")
 
     def test_request_rejects_crlf_and_invalid_http_methods(self) -> None:
         """HTTP methods containing CRLF, whitespace, or non-token characters must be rejected immediately."""

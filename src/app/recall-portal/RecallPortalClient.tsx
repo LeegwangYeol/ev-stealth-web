@@ -1249,12 +1249,15 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 {sampleVinPrefixes.map((item, idx) => {
                   const normalizedSample = normalizeVinInput(item.sample_full_vin, 17);
                   const isSampleSelected = Boolean(normalizedSample) && vinInput === normalizedSample;
+                  const displayModelName = item.model_name || '차종 미상';
+                  const displayBrand = item.brand || '제조사 미상';
+                  const displayPrefix = `${item.prefix}...`;
                   return (
                     <button
                       key={item.sample_full_vin || `${item.prefix}-${idx}`}
                       type="button"
                       aria-pressed={isSampleSelected}
-                      aria-label={`${item.brand || '제조사'} ${item.model_name || '차종'} 샘플 차대번호(${item.sample_full_vin || '미등록'}) 자동 입력`}
+                      aria-label={`${displayModelName} ${displayBrand} ${displayPrefix} 샘플 차대번호(${item.sample_full_vin || '미등록'}) 자동 입력`}
                       onClick={() => item.sample_full_vin && handleSelectSampleVin(item.sample_full_vin)}
                       className={`p-2.5 rounded-lg border text-left transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 min-h-[44px] ${
                         isSampleSelected
@@ -1263,13 +1266,13 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       }`}
                     >
                       <div className="text-xs font-bold text-white group-hover:text-blue-300 truncate">
-                        {item.model_name || '차종 미상'}
+                        {displayModelName}
                       </div>
                       <div className="text-[10px] text-slate-300 truncate mt-0.5">
-                        {item.brand || '제조사 미상'}
+                        {displayBrand}
                       </div>
                       <div className="text-[10px] font-mono text-blue-300 truncate mt-1">
-                        {item.prefix}...
+                        {displayPrefix}
                       </div>
                     </button>
                   );
@@ -1385,17 +1388,21 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           </div>
         </section>
 
-        {/* 3. Live Search Result Display */}
-        {checkResult && (
-          <div className="space-y-6">
-            <section
-              id="search-result-section"
-              tabIndex={-1}
-              aria-live="polite"
-              aria-labelledby="search-result-heading"
-              className="space-y-6 scroll-mt-24 focus:outline-none"
-            >
-              {!checkResult.valid ? (
+        {/* 3. Live Search Result Display (permanently mounted aria-live container for reliable SR announcements) */}
+        <div className="space-y-6">
+          <section
+            id="search-result-section"
+            tabIndex={-1}
+            aria-live="polite"
+            aria-atomic="true"
+            aria-labelledby="search-result-heading"
+            className={checkResult ? 'space-y-6 scroll-mt-24 focus:outline-none' : 'sr-only'}
+          >
+            {!checkResult ? (
+              <h2 id="search-result-heading" className="sr-only">
+                차대번호 및 차종 리콜 진단 결과
+              </h2>
+            ) : !checkResult.valid ? (
                 <div
                   className="rounded-2xl p-6 sm:p-8 shadow-2xl border border-red-700 bg-gradient-to-br from-red-950 via-red-900 to-slate-950 text-white space-y-4"
                 >
@@ -1527,10 +1534,10 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   </div>
                 </div>
               )}
-            </section>
+          </section>
 
-            {/* Interactive & detailed search result cards kept outside the aria-live region */}
-            {checkResult.valid && (
+          {/* Interactive & detailed search result cards kept outside the aria-live region */}
+          {checkResult?.valid && (
               <div className="space-y-6">
 
                 {/* Battery Safety Profile Card & Underground Parking Advisory */}
@@ -1667,9 +1674,8 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   )}
                 </div>
               </div>
-            )}
-          </div>
-        )}
+          )}
+        </div>
 
         {/* 4. Battery Safety Directory (공개 배터리 제조사 및 지하주차장 안전 가이드) */}
         <section id="battery-directory" aria-labelledby="battery-directory-heading" className="bg-slate-950 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-20">

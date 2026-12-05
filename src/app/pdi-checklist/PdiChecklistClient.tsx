@@ -725,7 +725,7 @@ export default function PdiChecklistClient() {
         </div>
       </header>
 
-      <div className="sticky top-0 bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-10 space-y-3 print:hidden">
+      <div className="sticky top-16 sm:top-[68px] bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden">
         <div className="flex justify-between items-center">
           <span className="font-semibold text-slate-800">검수 진행률 ({checkedCount}/{items.length})</span>
           <span className={`font-bold ${isAllChecked ? 'text-emerald-700' : 'text-blue-700'}`}>{progress}%</span>
@@ -810,7 +810,7 @@ export default function PdiChecklistClient() {
         role="tabpanel"
         aria-labelledby={`pdi-tab-${Math.max(0, allCategories.indexOf(selectedCategory))}`}
         tabIndex={0}
-        className="space-y-6 print:space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-2xl"
+        className="space-y-6 scroll-mt-56 sm:scroll-mt-60 print:space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-2xl"
       >
         {categories.map((category, idx) => {
           const isCategoryActive = selectedCategory === 'ALL' || selectedCategory === category;
@@ -824,7 +824,7 @@ export default function PdiChecklistClient() {
             <fieldset
               key={category}
               aria-labelledby={headingId}
-              className={`${isCategoryActive ? 'block' : 'hidden print:block'} bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
+              className={`${isCategoryActive ? 'block' : 'hidden print:block'} scroll-mt-56 sm:scroll-mt-60 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
             >
               <legend className="sr-only">{category} 신차 출고 전 점검(PDI) 항목</legend>
               <h2

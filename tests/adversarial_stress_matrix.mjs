@@ -176,7 +176,7 @@ for (const yr of fractionalTcoYears) {
       totalCumulativeSavings: tco.totalCumulativeSavingsKrw,
       expectedTotalKm: tco.totalKm
     });
-  } else if (!Number.isInteger(yr) && tco.yearlyBreakdown.length !== Math.floor(yr)) {
+  } else if (!Number.isInteger(yr) && tco.yearlyBreakdown.length !== Math.ceil(yr)) {
     tcoAnomalies.push({
       year: yr,
       breakdownLength: tco.yearlyBreakdown.length,
@@ -221,3 +221,8 @@ console.log(JSON.stringify({
     clawback_day_730: { rate: results.boundarySnapshots.clawback_days.day_730.inter.statutoryClawbackRate, exempt: results.boundarySnapshots.clawback_days.day_730.inter.isExempt }
   }
 }, null, 2));
+
+if (results.failures.length > 0) {
+  console.error(`[STRESS HARNESS] Exiting non-zero due to ${results.failures.length} critical failures.`);
+  process.exit(1);
+}

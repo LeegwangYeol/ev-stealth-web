@@ -14,12 +14,14 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import errno
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from typing import Any, Dict, Iterable, List, Optional, Union
 
@@ -324,6 +326,7 @@ def write_daily_reports(
     from tracker.atomic_writer import (
         FileLock,
         _json_default,
+        _resolve_leaf_target,
         atomic_write_json,
         get_lock_path,
     )
@@ -331,7 +334,12 @@ def write_daily_reports(
     if not output_path or not str(output_path).strip():
         raise ValueError("output_path cannot be empty")
 
-    dest_path = Path(output_path).resolve()
+    raw_dest = Path(output_path)
+    if os.path.islink(raw_dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
+    dest_path = _resolve_leaf_target(raw_dest)
+    if os.path.islink(dest_path):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest_path}")
     if dest_path.is_dir():
         raise IsADirectoryError(f"Target path is an existing directory: {dest_path}")
     dir_path = dest_path.parent
@@ -339,6 +347,8 @@ def write_daily_reports(
     lock_file = get_lock_path(dest_path)
 
     with FileLock(lock_file):
+        if os.path.islink(dest_path):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest_path}")
         if complaints is None or not isinstance(complaints, Iterable) or isinstance(complaints, (str, bytes, bytearray)):
             items_to_write: List[Union[ComplaintRecord, Dict[str, Any]]] = []
         else:
@@ -349,7 +359,7 @@ def write_daily_reports(
         if merge_existing and dest_path.exists():
             try:
                 existing_data = read_daily_reports(
-                    output_path,
+                    str(dest_path),
                     quarantine_corrupted=quarantine_corrupted,
                 )
                 if isinstance(existing_data, dict):
@@ -479,29 +489,52 @@ def read_daily_reports(
     quarantines the file to .corrupt_<timestamp>.json and returns empty data dict.
     Protected by advisory FileLock to prevent race conditions during concurrent sync.
     """
-    if not path or not str(path).strip():
-        return {"reports": [], "statistics": {}}
-
-    try:
-        p = Path(path).resolve()
-        if not p.exists() or p.is_dir():
-            return {"reports": [], "statistics": {}}
-    except (TypeError, OSError, ValueError, RuntimeError):
+    if not path or not str(path).strip() or "\x00" in str(path):
         return {"reports": [], "statistics": {}}
 
     from tracker.atomic_writer import (
         FileLock,
+        _resolve_leaf_target,
         get_lock_path,
         is_corrupted_or_quarantined_filename,
         quarantine_corrupted_file,
     )
 
+    try:
+        raw_p = Path(path)
+        if os.path.islink(raw_p):
+            return {"reports": [], "statistics": {}}
+        p = _resolve_leaf_target(raw_p)
+        if os.path.islink(p):
+            return {"reports": [], "statistics": {}}
+        if not p.exists() or p.is_dir():
+            return {"reports": [], "statistics": {}}
+    except (TypeError, OSError, ValueError, RuntimeError):
+        return {"reports": [], "statistics": {}}
+
     if is_corrupted_or_quarantined_filename(p):
         return {"reports": [], "statistics": {}}
 
     def _read_data() -> Dict[str, Any]:
-        with open(p, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        if os.path.islink(p):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {p}")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(str(p), flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(errno.EINVAL, f"Path is not a regular file: {p}")
+            with os.fdopen(fd, "r", encoding="utf-8-sig") as f:
+                fd = -1
+                data = json.load(f, parse_constant=_reject_json_constant)
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
         if not isinstance(data, dict):
             raise ValueError(f"Expected dict root payload, got {type(data).__name__}")
         if "reports" in data and not isinstance(data["reports"], list):
@@ -511,11 +544,16 @@ def read_daily_reports(
     if quarantine_corrupted:
         lock_file = get_lock_path(p)
         with FileLock(lock_file, timeout=5.0, fail_on_timeout=False):
-            if not p.exists() or p.is_dir():
+            if os.path.islink(p) or not p.exists() or p.is_dir():
                 return {"reports": [], "statistics": {}}
             try:
                 return _read_data()
-            except (json.JSONDecodeError, OSError, ValueError, TypeError, RecursionError):
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    return {"reports": [], "statistics": {}}
+                quarantine_corrupted_file(p)
+                return {"reports": [], "statistics": {}}
+            except (json.JSONDecodeError, ValueError, TypeError, RecursionError):
                 quarantine_corrupted_file(p)
                 return {"reports": [], "statistics": {}}
     else:

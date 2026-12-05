@@ -549,23 +549,11 @@ await testAsync('next.config.mjs specifies all required OWASP security headers',
 // -------------------------------------------------------------
 console.log('\n--- [9. getDailyReports & normalizeReport Hardening Tests] ---');
 
-test('getDailyReports correctly loads and sanitizes raw report items', async () => {
-  const sourcePath = path.resolve(__dirname, '../src/lib/getDailyReports.ts');
-  const rawSource = fs.readFileSync(sourcePath, 'utf-8');
-  const patched = rawSource
-    .replace(/from '\.\/reportCalculations(?:\.ts)?';/, "from '../src/lib/reportCalculations.ts';")
-    .replace(/from '\.\/sanitizeUrl(?:\.ts)?';/, "from '../src/lib/sanitizeUrl.ts';")
-    .replace(/from '\.\.\/data\/daily_reports\.json' with \{ type: 'json' \};/, "from '../src/data/daily_reports.json' with { type: 'json' };");
-  
-  const tempPath = path.resolve(__dirname, 'temp_security_daily_fixture.ts');
-  fs.writeFileSync(tempPath, patched, 'utf-8');
-
-  let dailyModule;
-  try {
-    dailyModule = await import('./temp_security_daily_fixture.ts');
-  } finally {
-    if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-  }
+await testAsync('getDailyReports correctly loads and sanitizes raw report items', async () => {
+  const dailyPath = path.resolve(__dirname, '../src/lib/getDailyReports.ts');
+  const dailyModule = fs.existsSync(dailyPath)
+    ? await import('../src/lib/getDailyReports.ts')
+    : await import('./src/lib/getDailyReports.ts');
 
   const { getDailyReports, normalizeReport } = dailyModule;
 

@@ -28,6 +28,7 @@ from scrapers.common_utils import (
     ComplaintRecord,
     SafeHttpClient,
     USER_AGENT_POOL,
+    classify_ev_text,
     extract_slang_terms,
     get_random_headers,
     polite_delay,
@@ -36,8 +37,9 @@ from scrapers.common_utils import (
 from scrapers.bobaedream_scraper import BobaedreamScraper, BOBAE_BOARDS
 from scrapers.dcinside_scraper import DCInsideScraper, GALLERIES
 from scrapers.blind_scraper import BlindScraper
-from scrapers.cafe_forum_miner import CafeForumMiner
-from scripts.compile_database import compile_database
+from scrapers.cafe_forum_miner import CATEGORY_KEYWORDS, CafeForumMiner, VEHICLE_PATTERNS
+from scripts.compile_database import CompiledDatabaseResult, compile_database
+from tracker.atomic_writer import atomic_write_json
 
 logger = logging.getLogger("CommunityDataMiner")
 
@@ -163,12 +165,17 @@ class CommunityDataMiningOrchestrator:
                         try:
                             items = self.dc_scraper.search_gallery(gall_id, kw, max_pages=1)
                             for item in items[:limit_per_target]:
-                                post_data = self.dc_scraper.fetch_post_detail(item["url"])
+                                if not item.get("post_id"):
+                                    continue
+                                post_data = self.dc_scraper.fetch_post_detail(
+                                    item.get("gallery_id", gall_id), item["post_id"]
+                                )
                                 if post_data:
+                                    gall_info = GALLERIES.get(gall_id, {})
+                                    b_name = f"디시인사이드 {gall_info['name']}" if "name" in gall_info else None
                                     recs = self.dc_scraper.extract_complaint_records(
                                         post_data,
-                                        gallery_id=gall_id,
-                                        gallery_name=GALLERIES[gall_id]["name"]
+                                        board_name=b_name,
                                     )
                                     mined_records.extend(recs)
                         except Exception as ex:
@@ -177,32 +184,80 @@ class CommunityDataMiningOrchestrator:
         # 3. Blind Mining
         if "blind" in target_platforms:
             logger.info(">>> [3/4] Mining Blind Automotive Topic & Corporate Badge Discussions...")
-            for kw in target_keywords[:3]:
-                logger.info(f"Searching Blind Automotive feed for '{kw}' with polite jitter...")
-                if not dry_run:
-                    self.sleep_polite()
-                    try:
-                        items = self.blind_scraper.search_automotive_topic(kw, max_pages=1)
-                        for item in items[:limit_per_target]:
-                            post_data = self.blind_scraper.fetch_post_detail(item["url"])
+            if not dry_run:
+                self.sleep_polite()
+                try:
+                    topic_items = self.blind_scraper.fetch_topic_posts(topic_name="자동차", max_pages=1)
+                    seen_blind_urls = set()
+                    for kw in target_keywords[:3]:
+                        logger.info(f"Filtering Blind Automotive feed for '{kw}'...")
+                        kw_lower = str(kw).lower()
+                        matched_items = [
+                            it
+                            for it in topic_items
+                            if kw_lower in str(it.get("title") or "").lower()
+                            or kw_lower in str(it.get("company") or "").lower()
+                        ]
+                        for item in matched_items[:limit_per_target]:
+                            item_url = item.get("url")
+                            if not item_url or item_url in seen_blind_urls:
+                                continue
+                            seen_blind_urls.add(item_url)
+                            post_data = self.blind_scraper.fetch_post_detail(item_url)
                             if post_data:
                                 recs = self.blind_scraper.extract_complaint_records(post_data)
                                 mined_records.extend(recs)
-                    except Exception as ex:
-                        logger.warning(f"Blind search for [{kw}] encountered note: {ex}")
+                except Exception as ex:
+                    logger.warning(f"Blind topic mining encountered note: {ex}")
 
         # 4. Cafe / Portal Mining
         if "cafe_portal" in target_platforms or "portals" in target_platforms:
             logger.info(">>> [4/4] Mining Automotive Cafes, Portals, and Review Forums...")
             if not dry_run:
-                self.sleep_polite()
-                try:
-                    p_recs = self.cafe_miner.mine_pomppu(keyword="BYD", max_pages=1)
-                    mined_records.extend(p_recs)
-                    c_recs = self.cafe_miner.mine_clien(keyword="BYD", max_pages=1)
-                    mined_records.extend(c_recs)
-                except Exception as ex:
-                    logger.warning(f"Portal mining encountered note: {ex}")
+                seen_cafe_urls = set()
+                for kw in target_keywords:
+                    self.sleep_polite()
+                    try:
+                        p_items = self.cafe_miner.mine_pomppu(keyword=kw, max_pages=1)
+                        c_items = self.cafe_miner.mine_clien(keyword=kw, max_pages=1)
+                        for item in [*p_items[:limit_per_target], *c_items[:limit_per_target]]:
+                            if isinstance(item, ComplaintRecord):
+                                mined_records.append(item)
+                                continue
+                            if not isinstance(item, dict):
+                                continue
+                            if "raw_quote" in item:
+                                mined_records.append(item)
+                                continue
+                            item_url = str(item.get("url") or "").strip()
+                            if item_url and item_url in seen_cafe_urls:
+                                continue
+                            if item_url:
+                                seen_cafe_urls.add(item_url)
+                            title = str(item.get("title") or "").strip()
+                            if not title:
+                                continue
+                            veh, _ = classify_ev_text(
+                                title,
+                                vehicle_patterns=VEHICLE_PATTERNS,
+                                category_keywords=CATEGORY_KEYWORDS,
+                            )
+                            platform_name = str(item.get("platform") or "pomppu")
+                            default_board = "클리앙 굴러간당" if platform_name == "clien" else "뽐뿌 자동차포럼"
+                            post_no = item.get("post_no") or item.get("post_id") or ""
+                            rec = self.cafe_miner.normalize_record({
+                                "platform": platform_name,
+                                "board_name": item.get("board_name", default_board),
+                                "post_url": item_url,
+                                "post_title": title,
+                                "target_vehicle": veh,
+                                "raw_quote": title,
+                                "platform_metadata": {"post_no": str(post_no)} if post_no else {},
+                            })
+                            if rec is not None:
+                                mined_records.append(rec)
+                    except Exception as ex:
+                        logger.warning(f"Portal mining for [{kw}] encountered note: {ex}")
 
         logger.info(f"Live mining stage produced {len(mined_records)} raw records.")
 
@@ -217,8 +272,56 @@ class CommunityDataMiningOrchestrator:
             slang_path=self.slang_path
         )
 
-        logger.info(f"Final normalized database compiled: {len(compiled_records)} total validated cases.")
-        return compiled_records
+        merged_records: List[Dict[str, Any]] = [
+            r.to_dict() if isinstance(r, ComplaintRecord) else dict(r)
+            for r in compiled_records
+            if isinstance(r, (ComplaintRecord, dict))
+        ]
+        seen_ids = {str(r.get("id")).strip() for r in merged_records if r.get("id")}
+        seen_fallback = {
+            (str(r.get("post_url") or "").strip(), str(r.get("raw_quote") or "").strip()[:80])
+            for r in merged_records
+        }
+        added_count = 0
+        for rec in mined_records:
+            rec_dict = (
+                rec.to_dict()
+                if isinstance(rec, ComplaintRecord)
+                else (dict(rec) if isinstance(rec, dict) else None)
+            )
+            if not rec_dict:
+                continue
+            rec_id = str(rec_dict.get("id") or "").strip()
+            rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
+            rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
+            if rec_id:
+                if rec_id in seen_ids:
+                    continue
+                seen_ids.add(rec_id)
+            else:
+                fb_key = (rec_url, rec_quote)
+                if fb_key in seen_fallback:
+                    continue
+                seen_fallback.add(fb_key)
+            merged_records.append(rec_dict)
+            added_count += 1
+
+        out_file = getattr(compiled_records, "file_path", os.path.abspath(self.output_path))
+        if added_count > 0:
+            os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
+            atomic_write_json(
+                merged_records,
+                out_file,
+                indent=2,
+                ensure_ascii=False,
+                mode=0o644,
+                temp_prefix=".tmp_compile_",
+            )
+
+        logger.info(
+            f"Final normalized database compiled: {len(merged_records)} total validated cases ({added_count} newly mined)."
+        )
+        return CompiledDatabaseResult(merged_records, out_file)
 
 
 def main():

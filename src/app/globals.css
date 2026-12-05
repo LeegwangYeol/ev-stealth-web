@@ -121,32 +121,42 @@
   }
 
   /* Light background guard: elevate low-contrast slate-400 (2.45:1) and slate-500 (4.49:1) to accessible slate-600/700 (>= 7:1) */
-  .bg-slate-50 .text-slate-400,
-  .bg-slate-100 .text-slate-400,
-  .bg-white .text-slate-400 {
+  :where(.bg-slate-50, .bg-slate-100, .bg-white) .text-slate-400,
+  :where(.bg-slate-50, .bg-slate-100, .bg-white).text-slate-400 {
     color: #475569;
   }
-  .bg-slate-50 .text-slate-500,
-  .bg-slate-100 .text-slate-500,
-  .bg-white .text-slate-500 {
+  :where(.bg-slate-50, .bg-slate-100, .bg-white) .text-slate-500,
+  :where(.bg-slate-50, .bg-slate-100, .bg-white).text-slate-500 {
     color: #334155;
   }
 
-  /* Dark background overrides (declared after light guards with higher compound specificity to prevent body.bg-slate-50 override) */
+  /* Dark background overrides (declared after light guards with higher specificity than :where(...) light guards) */
   .dark .text-slate-400,
   [data-theme="dark"] .text-slate-400,
   .bg-slate-800 .text-slate-400,
   .bg-slate-900 .text-slate-400,
   .bg-slate-950 .text-slate-400,
-  .bg-slate-50 .bg-slate-800 .text-slate-400,
-  .bg-slate-50 .bg-slate-900 .text-slate-400,
-  .bg-slate-50 .bg-slate-950 .text-slate-400,
-  .bg-slate-100 .bg-slate-800 .text-slate-400,
-  .bg-slate-100 .bg-slate-900 .text-slate-400,
-  .bg-slate-100 .bg-slate-950 .text-slate-400,
-  .bg-white .bg-slate-800 .text-slate-400,
-  .bg-white .bg-slate-900 .text-slate-400,
-  .bg-white .bg-slate-950 .text-slate-400 {
+  .bg-slate-800.text-slate-400,
+  .bg-slate-900.text-slate-400,
+  .bg-slate-950.text-slate-400,
+  [class^="bg-slate-800/"] .text-slate-400,
+  [class*=" bg-slate-800/"] .text-slate-400,
+  [class^="bg-slate-900/"] .text-slate-400,
+  [class*=" bg-slate-900/"] .text-slate-400,
+  [class^="bg-slate-950/"] .text-slate-400,
+  [class*=" bg-slate-950/"] .text-slate-400,
+  [class^="bg-slate-800/"].text-slate-400,
+  [class*=" bg-slate-800/"].text-slate-400,
+  [class^="bg-slate-900/"].text-slate-400,
+  [class*=" bg-slate-900/"].text-slate-400,
+  [class^="bg-slate-950/"].text-slate-400,
+  [class*=" bg-slate-950/"].text-slate-400,
+  .from-slate-800 .text-slate-400,
+  .from-slate-900 .text-slate-400,
+  .from-slate-950 .text-slate-400,
+  .from-slate-800.text-slate-400,
+  .from-slate-900.text-slate-400,
+  .from-slate-950.text-slate-400 {
     color: #cbd5e1; /* slate-300: 12:1 against dark backgrounds */
   }
 
@@ -155,15 +165,27 @@
   .bg-slate-800 .text-slate-500,
   .bg-slate-900 .text-slate-500,
   .bg-slate-950 .text-slate-500,
-  .bg-slate-50 .bg-slate-800 .text-slate-500,
-  .bg-slate-50 .bg-slate-900 .text-slate-500,
-  .bg-slate-50 .bg-slate-950 .text-slate-500,
-  .bg-slate-100 .bg-slate-800 .text-slate-500,
-  .bg-slate-100 .bg-slate-900 .text-slate-500,
-  .bg-slate-100 .bg-slate-950 .text-slate-500,
-  .bg-white .bg-slate-800 .text-slate-500,
-  .bg-white .bg-slate-900 .text-slate-500,
-  .bg-white .bg-slate-950 .text-slate-500 {
+  .bg-slate-800.text-slate-500,
+  .bg-slate-900.text-slate-500,
+  .bg-slate-950.text-slate-500,
+  [class^="bg-slate-800/"] .text-slate-500,
+  [class*=" bg-slate-800/"] .text-slate-500,
+  [class^="bg-slate-900/"] .text-slate-500,
+  [class*=" bg-slate-900/"] .text-slate-500,
+  [class^="bg-slate-950/"] .text-slate-500,
+  [class*=" bg-slate-950/"] .text-slate-500,
+  [class^="bg-slate-800/"].text-slate-500,
+  [class*=" bg-slate-800/"].text-slate-500,
+  [class^="bg-slate-900/"].text-slate-500,
+  [class*=" bg-slate-900/"].text-slate-500,
+  [class^="bg-slate-950/"].text-slate-500,
+  [class*=" bg-slate-950/"].text-slate-500,
+  .from-slate-800 .text-slate-500,
+  .from-slate-900 .text-slate-500,
+  .from-slate-950 .text-slate-500,
+  .from-slate-800.text-slate-500,
+  .from-slate-900.text-slate-500,
+  .from-slate-950.text-slate-500 {
     color: #cbd5e1; /* slate-300: 12:1 against dark backgrounds */
   }
 

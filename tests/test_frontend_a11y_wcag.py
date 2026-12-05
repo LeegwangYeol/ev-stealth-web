@@ -355,7 +355,7 @@ class TestPdiChecklistClientA11y(unittest.TestCase):
             "Print and control buttons must have print:hidden.",
         )
         self.assertTrue(
-            bool(re.search(r'sticky top-0[^>]*print:hidden', self.source)),
+            bool(re.search(r'sticky top-(?:0|16\b)[^>]*print:hidden', self.source)),
             "Sticky progress bar and filter tabs must have print:hidden.",
         )
         self.assertTrue(

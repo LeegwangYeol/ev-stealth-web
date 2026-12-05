@@ -379,7 +379,7 @@ def encode_euc_kr_query(param: Union[str, Dict[str, Any], None]) -> str:
     return "&".join(pairs)
 
 
-_RE_HTML_COMMENT = re.compile(r"<!--.*?-->", flags=re.DOTALL)
+_RE_HTML_COMMENT = re.compile(r"<!--(?:-?>|[\s\S]*?-->)", flags=re.DOTALL)
 _RE_HTML_SCRIPT_STYLE = re.compile(
     r"<(script|style)(?=[\s>/])[^>]*>(?:.*?(</\1\s*>)|.*$)", flags=re.DOTALL | re.IGNORECASE
 )
@@ -546,11 +546,25 @@ def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
 
     # Remove null bytes and carriage controls
     cleaned = _strip_lone_surrogates(raw_html.replace("\x00", " "))
-    # Remove HTML comments (bound scan to last '-->' to prevent O(N^2) ReDoS on unclosed '<!--')
-    last_comment_end = cleaned.rfind("-->")
-    if last_comment_end != -1:
-        end_idx = last_comment_end + 3
-        cleaned = _RE_HTML_COMMENT.sub(" ", cleaned[:end_idx]) + cleaned[end_idx:]
+    # Remove HTML comments (HTML5 short comments '<!-->'/'<!--->', standard '<!--...-->', and trailing unclosed '<!--.*') in O(N) time
+    if "<!--" in cleaned:
+        comment_parts: List[str] = []
+        pos = 0
+        n = len(cleaned)
+        while pos < n:
+            c_start = cleaned.find("<!--", pos)
+            if c_start == -1:
+                comment_parts.append(cleaned[pos:])
+                break
+            comment_parts.append(cleaned[pos:c_start])
+            m_comment = _RE_HTML_COMMENT.match(cleaned, c_start)
+            if m_comment:
+                comment_parts.append(" ")
+                pos = m_comment.end()
+            else:
+                comment_parts.append(" ")
+                break
+        cleaned = "".join(comment_parts)
     # Remove script and style elements safely (boundary-aware, self-closing-aware, O(N))
     cleaned = _strip_script_and_style_blocks(cleaned)
     # Replace block level tags with newlines (bound scan to last '>' to prevent O(N^2) backtracking)
@@ -1829,7 +1843,7 @@ class SafeHttpClient:
                                 break
                             single_read = False
                             read_chunk_size = (
-                                min(65536, self.max_response_size - bytes_read)
+                                min(65536, (self.max_response_size - bytes_read) + 1)
                                 if self.max_response_size > 0
                                 else 65536
                             )
@@ -1863,16 +1877,18 @@ class SafeHttpClient:
                                 break
                             chunks.append(chunk)
                             bytes_read += len(chunk)
-                            if self.max_response_size > 0 and bytes_read >= self.max_response_size:
+                            if self.max_response_size > 0 and bytes_read > self.max_response_size:
                                 logger.warning(
                                     f"Response from {norm_url} exceeded max size ({self.max_response_size} bytes). Truncating."
                                 )
+                                incomplete_salvaged = True
                                 break
                             if single_read or len(chunk) > 65536:
                                 break
                         raw_bytes = b"".join(chunks)
                         if self.max_response_size > 0 and len(raw_bytes) > self.max_response_size:
                             raw_bytes = raw_bytes[: self.max_response_size]
+                            incomplete_salvaged = True
 
                         content_type_header = (
                             resp.headers.get("Content-Type", "")

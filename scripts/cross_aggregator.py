@@ -509,7 +509,6 @@ class CrossAggregator:
             grp["category_counts"][cat] += 1
             grp["dsi_sum"] += dsi
             grp.setdefault("dsi_values", []).append(dsi)
-            grp.setdefault("dsi_values", []).append(dsi)
 
         total_all = len(clean_records) or 1
         results = {}

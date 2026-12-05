@@ -1873,7 +1873,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-a-select"
                       value={brandAObj?.id || compareBrandA}
                       onChange={(e) => setCompareBrandA(e.target.value)}
-                      aria-label="비교 기준 브랜드 A 선택"
                       className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
@@ -1892,7 +1891,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-b-select"
                       value={brandBObj?.id || compareBrandB}
                       onChange={(e) => setCompareBrandB(e.target.value)}
-                      aria-label="비교 대상 브랜드 B 선택"
                       className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
@@ -2706,7 +2704,6 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
             id="mobile-brand-filter-select"
             value={selectedBrand}
             onChange={(e) => setSelectedBrand(e.target.value)}
-            aria-label="제조사 브랜드 필터 선택"
             className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
           >
             <option value="ALL">전체 브랜드 ({allModels.length}개 차종)</option>

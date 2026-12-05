@@ -185,7 +185,7 @@ NEGATIVE_LEXICON: Dict[str, float] = {
 
 # Pre-compiled regular expressions for tokenization, boundary matching and ReDoS avoidance
 RE_CLAUSE_SPLIT: re.Pattern[str] = re.compile(r"[,;.\n]+")
-RE_TOKENS: re.Pattern[str] = re.compile(r"[\w가-힣]+")
+RE_TOKENS: re.Pattern[str] = re.compile(r"[aA]/[sS]|[\w가-힣]+")
 RE_HANGUL: re.Pattern[str] = re.compile(r"[가-힣]")
 RE_AS_KEYWORD: re.Pattern[str] = re.compile(r"(?<![a-zA-Z0-9])(?:as|a/s)(?![a-zA-Z0-9])", re.IGNORECASE)
 _RE_ATTACHED_EOPDA: re.Pattern[str] = re.compile(
@@ -1149,6 +1149,29 @@ class DefectClassifier:
         return False
 
     @staticmethod
+    def _is_trailing_negated_occurrence(tok: str, next_tok: str) -> bool:
+        """Return True if an affirmative token/suffix is immediately negated by next_tok."""
+        if not next_tok:
+            return False
+        if tok.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
+            return True
+        uninflected_roots = ("발생", "시작", "폭발")
+        is_uninflected = tok in uninflected_roots or any(
+            tok == root + particle
+            for root in uninflected_roots
+            for particle in ("이", "가", "은", "는", "도", "만")
+        )
+        if is_uninflected and (
+            next_tok in ("안", "못")
+            or next_tok.startswith((
+                "않", "못하", "못함", "못해", "못했", "못되", "못됨", "못돼",
+                "안하", "안함", "안해", "안했", "안되", "안됨", "안돼", "안나",
+            ))
+        ):
+            return True
+        return False
+
+    @staticmethod
     def _has_affirmative_occurrence(
         tokens: List[str],
         tok_lower: str,
@@ -1168,10 +1191,7 @@ class DefectClassifier:
                     and not any(p in suffix for p in ("지않", "지못", "지안", "없"))
                 ):
                     next_tok = tokens[after_start] if after_start < len(tokens) else ""
-                    if not (
-                        suffix.endswith(("지", "질", "진", "지는", "지도"))
-                        and next_tok.startswith(("않", "못", "안"))
-                    ):
+                    if not DefectClassifier._is_trailing_negated_occurrence(suffix, next_tok):
                         return True
 
         after_end = min(len(tokens), after_start + 3)
@@ -1202,7 +1222,7 @@ class DefectClassifier:
             if "지않" in t or "지못" in t or "지안" in t:
                 continue
             next_tok = tokens[tok_pos + 1] if tok_pos + 1 < len(tokens) else ""
-            if t.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
+            if DefectClassifier._is_trailing_negated_occurrence(t, next_tok):
                 continue
             return True
         return False
@@ -1918,7 +1938,7 @@ class DefectClassifier:
                         for dw in negated_defects
                     )
                 )
-                neg_ratio = min(1.0, negated_count / len(detected_defect_terms)) if negated_count > 0 else 1.0
+                neg_ratio = min(1.0, negated_count / len(detected_defect_terms))
             else:
                 neg_ratio = 1.0
             confidence -= 0.40 * neg_ratio
