@@ -6,6 +6,7 @@ nationwide aggregations, fallback resilience, and atomic persistence.
 
 from __future__ import annotations
 
+import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from enum import Enum
@@ -489,7 +490,7 @@ REGIONAL_GROUP_OTHER: str = "other"
 
 def get_baseline_thresholds() -> Dict[str, Any]:
     """Return default 5-tier alert threshold configuration dictionary."""
-    return DEFAULT_ALERT_THRESHOLDS
+    return copy.deepcopy(DEFAULT_ALERT_THRESHOLDS)
 
 
 def _clean_num(val: Any) -> Any:
@@ -1834,7 +1835,7 @@ class SubsidyTracker:
         if not payload.popular_models_matrix:
             payload.popular_models_matrix = build_popular_models()
         if not payload.alert_thresholds:
-            payload.alert_thresholds = dict(DEFAULT_ALERT_THRESHOLDS)
+            payload.alert_thresholds = copy.deepcopy(DEFAULT_ALERT_THRESHOLDS)
 
         payload.metadata.total_regions_tracked = sum(1 for r in payload.regions if r is not None)
         total_munis = 0

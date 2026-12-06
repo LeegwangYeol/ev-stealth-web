@@ -1328,12 +1328,14 @@ class DCInsideCrawler(BaseCrawler):
             kwargs.get("read_timeout"),
         )
 
+        is_truncated = False
         try:
             resp = self.client.get(eff_url, referer=eff_referer, timeout=timeout)
             if not resp or not isinstance(resp, (tuple, list)) or len(resp) < 2:
                 status, text = 0, ""
             else:
                 status, text = resp[0], resp[1]
+                is_truncated = getattr(self.client, "last_response_truncated", False) is True
         except Exception as e:
             logger.warning(f"Network error fetching DCInside post {eff_url}: {e}")
             status, text = 0, ""
@@ -1390,6 +1392,7 @@ class DCInsideCrawler(BaseCrawler):
                     )
                     if m_resp and isinstance(m_resp, (tuple, list)) and len(m_resp) >= 2:
                         m_status, m_text = m_resp[0], m_resp[1]
+                        m_is_truncated = getattr(self.client, "last_response_truncated", False) is True
                         if isinstance(m_text, (bytes, bytearray, memoryview)):
                             m_text = robust_decode(m_text)
                         if m_status == 429:
@@ -1426,7 +1429,15 @@ class DCInsideCrawler(BaseCrawler):
                                     )
                                 ):
                                     return None
-                                self._store_cached_post(eff_url, m_detail)
+                                if m_is_truncated:
+                                    cached = self._fallback_cached_post(eff_url)
+                                    if cached is not None:
+                                        logger.warning(
+                                            f"Truncated response for DCInside mobile post {eff_url}; falling back to cached post."
+                                        )
+                                        return cached
+                                else:
+                                    self._store_cached_post(eff_url, m_detail)
                                 return m_detail
                             except Exception as e:
                                 logger.warning(f"Error parsing DCInside mobile post detail ({eff_url}) on corrupt HTML: {e}")
@@ -1469,7 +1480,15 @@ class DCInsideCrawler(BaseCrawler):
                 )
             ):
                 return None
-            self._store_cached_post(eff_url, detail)
+            if is_truncated:
+                cached = self._fallback_cached_post(eff_url)
+                if cached is not None:
+                    logger.warning(
+                        f"Truncated response for DCInside post {eff_url}; falling back to cached post."
+                    )
+                    return cached
+            else:
+                self._store_cached_post(eff_url, detail)
             return detail
         except Exception as e:
             logger.warning(f"Error parsing DCInside post detail ({eff_url}) on corrupt HTML: {e}")

@@ -13,7 +13,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import logging
@@ -22,6 +24,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import threading
@@ -201,6 +204,46 @@ def _reject_json_constant(constant: str) -> Any:
     raise ValueError(f"Non-standard JSON constant: {constant}")
 
 
+def _is_leaf_symlink(path_obj: Path) -> bool:
+    """Return True if path_obj or its leaf within resolved parent is a symlink."""
+    if os.path.islink(path_obj):
+        return True
+    try:
+        if path_obj.name and path_obj.name not in (".", ".."):
+            return os.path.islink(path_obj.parent.resolve() / path_obj.name)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return False
+
+
+def _read_regular_file_bytes(path_obj: Path) -> Tuple[bytes, os.stat_result]:
+    """Read raw bytes from a non-symlink regular file using O_NOFOLLOW."""
+    from tracker.atomic_writer import _resolve_leaf_target
+
+    if os.path.islink(path_obj):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {path_obj}")
+    leaf_p = _resolve_leaf_target(path_obj)
+    if os.path.islink(leaf_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {leaf_p}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(str(leaf_p), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, f"Path is not a regular file: {leaf_p}")
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            return f.read(), st
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def validate_defect_reports_file(file_path: Union[str, Path]) -> bool:
     """Validate that target file contains valid JSON syntax and expected schema ('reports' list key)."""
     from tracker.atomic_writer import is_corrupted_or_quarantined_filename
@@ -211,13 +254,15 @@ def validate_defect_reports_file(file_path: Union[str, Path]) -> bool:
         p = Path(file_path)
     except (TypeError, ValueError):
         return False
-    if is_corrupted_or_quarantined_filename(p):
+    if is_corrupted_or_quarantined_filename(p) or _is_leaf_symlink(p):
         return False
     try:
-        if not p.is_file() or p.stat().st_size == 0:
+        if not p.is_file():
             return False
-        with open(p, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        raw_bytes, st = _read_regular_file_bytes(p)
+        if st.st_size == 0 or not raw_bytes.strip():
+            return False
+        data = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
         if not isinstance(data, dict):
             return False
         if "reports" not in data or not isinstance(data["reports"], list):
@@ -252,6 +297,7 @@ def sync_defect_reports(
         FileLock,
         cleanup_stale_lock_files,
         durable_fsync,
+        get_lock_path,
         is_corrupted_or_quarantined_filename,
         quarantine_corrupted_file,
     )
@@ -439,16 +485,19 @@ def sync_defect_reports(
             if key in validation_cache:
                 return validation_cache[key]
             try:
-                if is_corrupted_or_quarantined_filename(cand_path) or not cand_path.is_file() or cand_path.stat().st_size == 0:
+                if is_corrupted_or_quarantined_filename(cand_path) or _is_leaf_symlink(cand_path) or not cand_path.is_file():
                     res = (False, 0, 0.0)
                 else:
-                    with open(cand_path, "r", encoding="utf-8-sig") as f:
-                        d = json.load(f, parse_constant=_reject_json_constant)
-                    if isinstance(d, dict) and "reports" in d and isinstance(d["reports"], list) and all(isinstance(r, dict) for r in d["reports"]):
-                        r_list = d["reports"]
-                        res = (True, len(r_list), cand_path.stat().st_mtime)
-                    else:
+                    raw_bytes, st = _read_regular_file_bytes(cand_path)
+                    if st.st_size == 0 or not raw_bytes.strip():
                         res = (False, 0, 0.0)
+                    else:
+                        d = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
+                        if isinstance(d, dict) and "reports" in d and isinstance(d["reports"], list) and all(isinstance(r, dict) for r in d["reports"]):
+                            r_list = d["reports"]
+                            res = (True, len(r_list), st.st_mtime)
+                        else:
+                            res = (False, 0, 0.0)
             except Exception:
                 res = (False, 0, 0.0)
             validation_cache[key] = res
@@ -469,157 +518,158 @@ def sync_defect_reports(
             if kp_key not in seen_known:
                 seen_known.add(kp_key)
                 known_paths.append(kp)
-        candidate_paths: List[Path] = [p for p in known_paths if p.is_file()]
-        try:
-            candidate_paths.sort(key=_candidate_score, reverse=True)
-        except Exception:
-            pass
 
-        def _is_leaf_symlink(path_obj: Path) -> bool:
-            if os.path.islink(path_obj):
-                return True
-            try:
-                if path_obj.name and path_obj.name not in (".", ".."):
-                    return os.path.islink(path_obj.parent.resolve() / path_obj.name)
-            except (OSError, RuntimeError, ValueError):
-                pass
-            return False
-
-        source_path: Optional[Path] = None
-        for cand in candidate_paths:
-            if is_corrupted_or_quarantined_filename(cand) or _is_leaf_symlink(cand):
-                continue
-            is_valid, _, _ = _evaluate_candidate(cand)
-            if is_valid:
-                source_path = cand
-                break
-            elif quarantine_corrupted and not (external_web_only and cand == root_reports_path):
-                quarantine_corrupted_file(cand)
-
-        if not source_path:
-            logger.error(
-                "No candidate defect report file is valid among %s. Aborting sync to prevent corruption propagation.",
-                candidate_paths,
-            )
-            return []
-
-        target_paths: List[Path] = []
-        try:
-            source_resolved = str(Path(source_path).resolve())
-        except (OSError, RuntimeError):
-            source_resolved = str(Path(source_path).absolute())
-        seen_target_abs: Set[str] = {source_resolved}
-        for p in known_paths:
-            if external_web_only and p == root_reports_path:
-                continue
-            try:
-                resolved_p = str(Path(p).resolve())
-            except (OSError, RuntimeError):
-                resolved_p = str(Path(p).absolute())
-            is_explicit_web_target = (web_dir is not None and p == web_reports_path)
-            is_explicit_root_target = (root_dir is not None and p == root_reports_path)
-            if resolved_p not in seen_target_abs and (
-                is_explicit_web_target or is_explicit_root_target or p.parent.exists() or p.parent.parent.exists()
-            ):
-                seen_target_abs.add(resolved_p)
-                target_paths.append(p)
-
-        if source_path and target_paths:
-            try:
-                source_stat = source_path.stat()
-                source_bytes = source_path.read_bytes()
-                if not source_bytes or not source_bytes.strip():
+        canonical_target_locks = sorted({str(get_lock_path(p)) for p in known_paths})
+        with contextlib.ExitStack() as target_lock_stack:
+            for tlp in canonical_target_locks:
+                tlk = target_lock_stack.enter_context(
+                    FileLock(tlp, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout, fail_on_timeout=False)
+                )
+                if not getattr(tlk, "acquired", True):
+                    logger.warning("Defect reports sync aborted: failed to acquire target lock %s.", tlp)
                     return []
-                source_hash = hashlib.sha256(source_bytes).hexdigest()
-            except Exception as e:
-                logger.error("Failed to inspect source defect report %s: %s", source_path, e)
+
+            candidate_paths: List[Path] = [
+                p for p in known_paths if not _is_leaf_symlink(p) and p.is_file()
+            ]
+            try:
+                candidate_paths.sort(key=_candidate_score, reverse=True)
+            except Exception:
+                pass
+
+            source_path: Optional[Path] = None
+            for cand in candidate_paths:
+                if is_corrupted_or_quarantined_filename(cand) or _is_leaf_symlink(cand):
+                    continue
+                is_valid, _, _ = _evaluate_candidate(cand)
+                if is_valid:
+                    source_path = cand
+                    break
+                elif quarantine_corrupted and not (external_web_only and cand == root_reports_path):
+                    quarantine_corrupted_file(cand)
+
+            if not source_path:
+                logger.error(
+                    "No candidate defect report file is valid among %s. Aborting sync to prevent corruption propagation.",
+                    candidate_paths,
+                )
                 return []
 
-            for tgt in target_paths:
-                if _is_leaf_symlink(tgt):
-                    logger.warning("Skipping symlink defect report target path: %s", tgt)
+            target_paths: List[Path] = []
+            try:
+                source_resolved = str(Path(source_path).resolve())
+            except (OSError, RuntimeError):
+                source_resolved = str(Path(source_path).absolute())
+            seen_target_abs: Set[str] = {source_resolved}
+            for p in known_paths:
+                if external_web_only and p == root_reports_path:
                     continue
-                if tgt.is_file():
-                    if is_corrupted_or_quarantined_filename(tgt):
-                        continue
-                    tgt_valid = True
-                    try:
-                        tgt_bytes = tgt.read_bytes()
-                        h_tgt = hashlib.sha256(tgt_bytes).hexdigest()
-                        if h_tgt == source_hash:
-                            try:
-                                tgt_stat = tgt.stat()
-                                if tgt_stat.st_mtime != source_stat.st_mtime:
-                                    os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
-                            except OSError:
-                                pass
-                            logger.debug("Skipping redundant defect report sync for %s (SHA-256 match)", tgt)
-                            continue
-                        if not tgt_bytes.strip():
-                            tgt_valid = False
-                        else:
-                            tgt_parsed = json.loads(
-                                tgt_bytes.decode("utf-8-sig"),
-                                parse_constant=_reject_json_constant,
-                            )
-                            tgt_valid = (
-                                isinstance(tgt_parsed, dict)
-                                and "reports" in tgt_parsed
-                                and isinstance(tgt_parsed["reports"], list)
-                                and all(isinstance(r, dict) for r in tgt_parsed["reports"])
-                            )
-                    except Exception as e:
-                        logger.warning("Error inspecting target %s: %s", tgt, e)
-                        tgt_valid = False
-
-                    if not tgt_valid:
-                        if quarantine_corrupted:
-                            quarantine_corrupted_file(tgt)
-
-                temp_name = None
                 try:
-                    tgt.parent.mkdir(parents=True, exist_ok=True)
-                    with tempfile.NamedTemporaryFile("wb", dir=str(tgt.parent), delete=False, prefix=".tmp_sync_") as tf:
-                        temp_name = tf.name
-                        tf.write(source_bytes)
-                        tf.flush()
-                        durable_fsync(tf.fileno())
-                    try:
-                        os.chmod(temp_name, 0o644)
-                    except OSError:
-                        pass
-                    os.replace(temp_name, tgt)
-                    temp_name = None
-                    # Preserve original source timestamp to prevent oscillation
-                    try:
-                        os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
-                    except OSError:
-                        pass
-                    # Directory fsync to commit new target file with leak-proof fd lifecycle
-                    dir_fd = -1
-                    try:
-                        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                        dir_fd = os.open(str(tgt.parent), dir_flags)
-                        durable_fsync(dir_fd)
-                    except OSError:
-                        pass
-                    finally:
-                        if dir_fd >= 0:
-                            try:
-                                os.close(dir_fd)
-                            except OSError:
-                                pass
+                    resolved_p = str(Path(p).resolve())
+                except (OSError, RuntimeError):
+                    resolved_p = str(Path(p).absolute())
+                is_explicit_web_target = (web_dir is not None and p == web_reports_path)
+                is_explicit_root_target = (root_dir is not None and p == root_reports_path)
+                if resolved_p not in seen_target_abs and (
+                    is_explicit_web_target or is_explicit_root_target or p.parent.exists() or p.parent.parent.exists()
+                ):
+                    seen_target_abs.add(resolved_p)
+                    target_paths.append(p)
 
-                    written_paths.append(str(tgt))
-                    logger.info("  ✓ Successfully synchronized defect reports: %s -> %s", source_path, tgt)
+            if source_path and target_paths:
+                try:
+                    source_bytes, source_stat = _read_regular_file_bytes(source_path)
+                    if not source_bytes or not source_bytes.strip():
+                        return []
+                    source_hash = hashlib.sha256(source_bytes).hexdigest()
                 except Exception as e:
-                    logger.warning("Failed to synchronize defect report to %s: %s", tgt, e)
-                finally:
-                    if temp_name and os.path.exists(temp_name):
+                    logger.error("Failed to inspect source defect report %s: %s", source_path, e)
+                    return []
+
+                for tgt in target_paths:
+                    if _is_leaf_symlink(tgt):
+                        logger.warning("Skipping symlink defect report target path: %s", tgt)
+                        continue
+                    if tgt.is_file():
+                        if is_corrupted_or_quarantined_filename(tgt):
+                            continue
+                        tgt_valid = True
                         try:
-                            os.unlink(temp_name)
+                            tgt_bytes, tgt_stat = _read_regular_file_bytes(tgt)
+                            h_tgt = hashlib.sha256(tgt_bytes).hexdigest()
+                            if h_tgt == source_hash:
+                                try:
+                                    if tgt_stat.st_mtime != source_stat.st_mtime:
+                                        os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
+                                except OSError:
+                                    pass
+                                logger.debug("Skipping redundant defect report sync for %s (SHA-256 match)", tgt)
+                                continue
+                            if not tgt_bytes.strip():
+                                tgt_valid = False
+                            else:
+                                tgt_parsed = json.loads(
+                                    tgt_bytes.decode("utf-8-sig"),
+                                    parse_constant=_reject_json_constant,
+                                )
+                                tgt_valid = (
+                                    isinstance(tgt_parsed, dict)
+                                    and "reports" in tgt_parsed
+                                    and isinstance(tgt_parsed["reports"], list)
+                                    and all(isinstance(r, dict) for r in tgt_parsed["reports"])
+                                )
+                        except Exception as e:
+                            logger.warning("Error inspecting target %s: %s", tgt, e)
+                            tgt_valid = False
+
+                        if not tgt_valid:
+                            if quarantine_corrupted:
+                                quarantine_corrupted_file(tgt)
+
+                    temp_name = None
+                    try:
+                        tgt.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.NamedTemporaryFile("wb", dir=str(tgt.parent), delete=False, prefix=".tmp_sync_") as tf:
+                            temp_name = tf.name
+                            tf.write(source_bytes)
+                            tf.flush()
+                            durable_fsync(tf.fileno())
+                        try:
+                            os.chmod(temp_name, 0o644)
                         except OSError:
                             pass
+                        os.replace(temp_name, tgt)
+                        temp_name = None
+                        # Preserve original source timestamp to prevent oscillation
+                        try:
+                            os.utime(tgt, (source_stat.st_atime, source_stat.st_mtime))
+                        except OSError:
+                            pass
+                        # Directory fsync to commit new target file with leak-proof fd lifecycle
+                        dir_fd = -1
+                        try:
+                            dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                            dir_fd = os.open(str(tgt.parent), dir_flags)
+                            durable_fsync(dir_fd)
+                        except OSError:
+                            pass
+                        finally:
+                            if dir_fd >= 0:
+                                try:
+                                    os.close(dir_fd)
+                                except OSError:
+                                    pass
+
+                        written_paths.append(str(tgt))
+                        logger.info("  ✓ Successfully synchronized defect reports: %s -> %s", source_path, tgt)
+                    except Exception as e:
+                        logger.warning("Failed to synchronize defect report to %s: %s", tgt, e)
+                    finally:
+                        if temp_name and os.path.exists(temp_name):
+                            try:
+                                os.unlink(temp_name)
+                            except OSError:
+                                pass
 
     deduped_written: List[str] = []
     for p_str in written_paths:
@@ -730,82 +780,97 @@ def auto_heal_mirrored_parity(repo_root: Optional[Union[str, Path]] = None) -> L
             logger.warning("Auto-heal parity skipped: failed to acquire lock.")
             return []
         for fname in target_files:
-            best_cand: Optional[Tuple[int, float, Path, str, bytes]] = None
-            hashes: Dict[Path, str] = {}
-            for d in active_dirs:
-                fp = d / fname
-                if fp.is_file():
-                    try:
-                        fp_stat = fp.stat()
-                        if fp_stat.st_size <= 0:
-                            continue
-                        content = fp.read_bytes()
-                        parsed = json.loads(
-                            content.decode("utf-8-sig"),
-                            parse_constant=_reject_json_constant,
-                        )
-                        h = hashlib.sha256(content).hexdigest()
-                        hashes[fp] = h
-                        priority = _mirrored_candidate_priority(fname, parsed)
-                        if priority < 0:
-                            continue
-                        score = (priority, fp_stat.st_mtime)
-                        if best_cand is None or score > (best_cand[0], best_cand[1]):
-                            best_cand = (score[0], score[1], fp, h, content)
-                    except Exception:
-                        pass
+            candidate_fps = [d / fname for d in active_dirs]
+            canonical_file_locks = sorted({str(get_lock_path(fp)) for fp in candidate_fps})
+            with contextlib.ExitStack() as file_lock_stack:
+                locks_ok = True
+                for flp in canonical_file_locks:
+                    flk = file_lock_stack.enter_context(
+                        FileLock(flp, timeout=15.0, stale_timeout=60.0, fail_on_timeout=False)
+                    )
+                    if not getattr(flk, "acquired", True):
+                        logger.warning("Auto-heal parity skipped %s: failed to acquire lock %s.", fname, flp)
+                        locks_ok = False
+                        break
+                if not locks_ok:
+                    continue
 
-            if best_cand is not None:
-                auth_path, auth_hash, auth_bytes = best_cand[2], best_cand[3], best_cand[4]
-                try:
-                    auth_stat = auth_path.stat()
-                except OSError:
-                    auth_stat = None
-                for d in active_dirs:
-                    fp = d / fname
-                    if not fp.exists() or hashes.get(fp) != auth_hash:
-                        temp_name: Optional[str] = None
+                best_cand: Optional[Tuple[int, float, Path, str, bytes, os.stat_result]] = None
+                hashes: Dict[Path, str] = {}
+                for fp in candidate_fps:
+                    if _is_leaf_symlink(fp):
+                        logger.warning("Auto-heal parity skipping symlink candidate: %s", fp)
+                        continue
+                    if fp.is_file():
                         try:
-                            d.mkdir(parents=True, exist_ok=True)
-                            with tempfile.NamedTemporaryFile("wb", dir=str(d), delete=False, prefix=f".tmp_heal_{fname}_") as tf:
-                                temp_name = tf.name
-                                tf.write(auth_bytes)
-                                tf.flush()
-                                durable_fsync(tf.fileno())
+                            content, fp_stat = _read_regular_file_bytes(fp)
+                            if fp_stat.st_size <= 0:
+                                continue
+                            parsed = json.loads(
+                                content.decode("utf-8-sig"),
+                                parse_constant=_reject_json_constant,
+                            )
+                            h = hashlib.sha256(content).hexdigest()
+                            hashes[fp] = h
+                            priority = _mirrored_candidate_priority(fname, parsed)
+                            if priority < 0:
+                                continue
+                            score = (priority, fp_stat.st_mtime)
+                            if best_cand is None or score > (best_cand[0], best_cand[1]):
+                                best_cand = (score[0], score[1], fp, h, content, fp_stat)
+                        except Exception:
+                            pass
+
+                if best_cand is not None:
+                    auth_path, auth_hash, auth_bytes, auth_stat = best_cand[2], best_cand[3], best_cand[4], best_cand[5]
+                    for fp in candidate_fps:
+                        d = fp.parent
+                        if _is_leaf_symlink(fp):
+                            logger.warning("Auto-heal parity skipping symlink target: %s", fp)
+                            continue
+                        if not fp.exists() or hashes.get(fp) != auth_hash:
+                            temp_name: Optional[str] = None
                             try:
-                                os.chmod(temp_name, 0o644)
-                            except OSError:
-                                pass
-                            os.replace(temp_name, fp)
-                            temp_name = None
-                            if auth_stat is not None:
+                                d.mkdir(parents=True, exist_ok=True)
+                                with tempfile.NamedTemporaryFile("wb", dir=str(d), delete=False, prefix=f".tmp_heal_{fname}_") as tf:
+                                    temp_name = tf.name
+                                    tf.write(auth_bytes)
+                                    tf.flush()
+                                    durable_fsync(tf.fileno())
                                 try:
-                                    os.utime(fp, (auth_stat.st_atime, auth_stat.st_mtime))
+                                    os.chmod(temp_name, 0o644)
                                 except OSError:
                                     pass
-                            dir_fd = -1
-                            try:
-                                dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                                dir_fd = os.open(str(d), dir_flags)
-                                durable_fsync(dir_fd)
-                            except OSError:
-                                pass
-                            finally:
-                                if dir_fd >= 0:
+                                os.replace(temp_name, fp)
+                                temp_name = None
+                                if auth_stat is not None:
                                     try:
-                                        os.close(dir_fd)
+                                        os.utime(fp, (auth_stat.st_atime, auth_stat.st_mtime))
                                     except OSError:
                                         pass
-                            repaired.append(f"{fname} -> {fp}")
-                            logger.info("Auto-healed mirror parity for %s in %s", fname, d)
-                        except Exception as e:
-                            logger.warning("Failed to auto-heal %s in %s: %s", fname, d, e)
-                        finally:
-                            if temp_name and os.path.exists(temp_name):
+                                dir_fd = -1
                                 try:
-                                    os.unlink(temp_name)
+                                    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                                    dir_fd = os.open(str(d), dir_flags)
+                                    durable_fsync(dir_fd)
                                 except OSError:
                                     pass
+                                finally:
+                                    if dir_fd >= 0:
+                                        try:
+                                            os.close(dir_fd)
+                                        except OSError:
+                                            pass
+                                repaired.append(f"{fname} -> {fp}")
+                                logger.info("Auto-healed mirror parity for %s in %s", fname, d)
+                            except Exception as e:
+                                logger.warning("Failed to auto-heal %s in %s: %s", fname, d, e)
+                            finally:
+                                if temp_name and os.path.exists(temp_name):
+                                    try:
+                                        os.unlink(temp_name)
+                                    except OSError:
+                                        pass
     return repaired
 
 

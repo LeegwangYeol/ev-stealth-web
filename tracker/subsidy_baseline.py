@@ -8,6 +8,7 @@ Provinces) and 160+ municipalities.
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -1057,7 +1058,7 @@ def build_initial_baseline(regions: Optional[List[Any]] = None) -> SubsidyPayloa
 
     return SubsidyPayload(
         metadata=metadata,
-        alert_thresholds=DEFAULT_ALERT_THRESHOLDS,
+        alert_thresholds=copy.deepcopy(DEFAULT_ALERT_THRESHOLDS),
         nationwide_summary=summary,
         regions=regions,
         popular_models_matrix=popular_models,

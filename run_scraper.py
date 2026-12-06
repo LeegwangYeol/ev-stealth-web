@@ -14,7 +14,9 @@ Authoritative specifications:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+import errno
 import hashlib
 import json
 import logging
@@ -24,6 +26,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import threading
@@ -201,18 +204,59 @@ def _resolve_root_reports_path() -> Path:
     return candidates[0].resolve()
 
 
+def _open_regular_file_nofollow(path: Union[str, Path], binary: bool = True) -> Tuple[Any, os.stat_result]:
+    """Open an existing regular file without following leaf symlinks."""
+    from tracker.atomic_writer import _resolve_leaf_target
+
+    raw_p = Path(path)
+    if os.path.islink(raw_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {raw_p}")
+    leaf_p = _resolve_leaf_target(raw_p)
+    if os.path.islink(leaf_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {leaf_p}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if binary and hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(str(leaf_p), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, f"Path is not a regular file: {leaf_p}")
+        mode = "rb" if binary else "r"
+        f_obj = os.fdopen(fd, mode) if binary else os.fdopen(fd, mode, encoding="utf-8-sig")
+        fd = -1
+        return f_obj, st
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def _atomic_copy_file(src_path: Union[str, Path], dest_path: Union[str, Path]) -> str:
     """Atomically copy a file to dest_path using FileLock + tempfile + os.replace."""
-    from tracker.atomic_writer import FileLock, get_lock_path
+    from tracker.atomic_writer import FileLock, _resolve_leaf_target, get_lock_path
 
     if "\x00" in str(src_path) or "\x00" in str(dest_path):
         raise ValueError("File path cannot contain null bytes")
-    dest = Path(dest_path).resolve()
+    raw_src = Path(src_path)
+    if os.path.islink(raw_src):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink source path: {raw_src}")
+    src_leaf = _resolve_leaf_target(raw_src)
+    if os.path.islink(src_leaf):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink source path: {src_leaf}")
+
+    raw_dest = Path(dest_path)
+    if os.path.islink(raw_dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
+    dest = _resolve_leaf_target(raw_dest)
+    if os.path.islink(dest):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
     if dest.is_dir():
         raise IsADirectoryError(f"Target path is an existing directory: {dest}")
-    src_p = Path(src_path)
     try:
-        if src_p.resolve() == dest and dest.is_file():
+        if src_leaf == dest and dest.is_file():
             return str(dest)
     except OSError:
         pass
@@ -222,14 +266,17 @@ def _atomic_copy_file(src_path: Union[str, Path], dest_path: Union[str, Path]) -
     with FileLock(lock_file) as lock:
         if not getattr(lock, "acquired", True):
             raise TimeoutError(f"Failed to acquire lock for {dest}: {lock_file}")
+        if os.path.islink(dest):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
         try:
-            src_stat = src_p.stat()
-            with tempfile.NamedTemporaryFile("wb", dir=str(dest.parent), delete=False, prefix=".tmp_sync_") as tf:
-                temp_name = tf.name
-                with open(src_path, "rb") as sf:
+            with contextlib.ExitStack() as stack:
+                sf, src_stat = _open_regular_file_nofollow(src_leaf, binary=True)
+                stack.enter_context(sf)
+                with tempfile.NamedTemporaryFile("wb", dir=str(dest.parent), delete=False, prefix=".tmp_sync_") as tf:
+                    temp_name = tf.name
                     shutil.copyfileobj(sf, tf)
-                tf.flush()
-                os.fsync(tf.fileno())
+                    tf.flush()
+                    os.fsync(tf.fileno())
             try:
                 os.chmod(temp_name, 0o644)
             except OSError:
@@ -269,10 +316,10 @@ def _reject_json_constant(constant: str) -> Any:
 def _is_valid_daily_report(path: Union[str, Path]) -> bool:
     """Validate that path points to an uncorrupted daily reports JSON file with 'reports' list."""
     try:
-        p = Path(path)
-        if not p.is_file() or p.stat().st_size == 0:
-            return False
-        with open(p, "r", encoding="utf-8-sig") as f:
+        f, st = _open_regular_file_nofollow(path, binary=False)
+        with f:
+            if st.st_size == 0:
+                return False
             d = json.load(f, parse_constant=_reject_json_constant)
         return (
             isinstance(d, dict)
@@ -699,7 +746,14 @@ class ScraperPipeline:
                     p for p in valid_cached
                     if str(p.get("platform") or p.get("source") or "").strip().lower() in selected_sources
                 ]
-                raw_posts = (filtered if filtered else valid_cached)[:clamped_limit]
+                if not filtered:
+                    seed_posts = self._load_seed_fallback()
+                    filtered = [
+                        p for p in seed_posts
+                        if isinstance(p, dict)
+                        and str(p.get("platform") or p.get("source") or "").strip().lower() in selected_sources
+                    ]
+                raw_posts = filtered[:clamped_limit]
                 stats["bobaedream"] = sum(
                     1 for p in raw_posts if str(p.get("platform") or p.get("source") or "").strip().lower() == "bobaedream"
                 )
@@ -997,43 +1051,66 @@ class ScraperPipeline:
         merged_complaints: Optional[List[Union[ComplaintRecord, Dict[str, Any]]]] = None
         merged_total_scraped = total_scraped
 
-        from tracker.atomic_writer import FileLock, get_lock_path
+        from tracker.atomic_writer import FileLock, _resolve_leaf_target, get_lock_path
 
-        pipeline_lock_path = get_lock_path(unique_paths[0])
-        with FileLock(pipeline_lock_path) as pipeline_lock:
-            if not getattr(pipeline_lock, "acquired", True):
-                raise TimeoutError(f"Failed to acquire pipeline publish lock: {pipeline_lock_path}")
+        def _is_under_repo(cand_p: Path, repo_root_p: Path) -> bool:
+            try:
+                c_res = cand_p.resolve()
+                r_res = repo_root_p.resolve()
+                return c_res == r_res or r_res in c_res.parents
+            except (OSError, RuntimeError):
+                return False
+
+        is_isolated_custom_out = bool(custom_out) and not _is_under_repo(Path(custom_out), REPO_ROOT)
+        mirror_inspect_paths: List[str] = list(unique_paths)
+        seen_inspect_keys: Set[str] = set()
+        for mp in mirror_inspect_paths:
+            try:
+                seen_inspect_keys.add(str(_resolve_leaf_target(mp)))
+            except (OSError, RuntimeError):
+                seen_inspect_keys.add(mp)
+
+        if not is_custom_web_dir:
+            repo_mirror_candidates = [
+                _resolve_web_reports_path(web_dir),
+                _resolve_root_reports_path(),
+                _resolve_public_reports_path(web_dir),
+                REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
+                REPO_ROOT / "public" / "data" / "daily_reports.json",
+                Path(DEFAULT_OUTPUT_PATH),
+            ]
+            for bc in repo_mirror_candidates:
+                try:
+                    bc_path = bc if isinstance(bc, Path) else Path(bc)
+                    if is_isolated_custom_out and _is_under_repo(bc_path, REPO_ROOT):
+                        continue
+                    bp_res = str(_resolve_leaf_target(bc_path))
+                    if bp_res not in seen_inspect_keys:
+                        seen_inspect_keys.add(bp_res)
+                        mirror_inspect_paths.append(bp_res)
+                except (OSError, RuntimeError):
+                    pass
+
+        canonical_lock_paths = sorted(
+            {str(get_lock_path(p)) for p in mirror_inspect_paths}
+        )
+        with contextlib.ExitStack() as lock_stack:
+            for lp in canonical_lock_paths:
+                lk = lock_stack.enter_context(FileLock(lp))
+                if not getattr(lk, "acquired", True):
+                    raise TimeoutError(f"Failed to acquire pipeline publish lock: {lp}")
 
             if len(defect_complaints) > 0:
-                mirror_inspect_paths: List[str] = list(unique_paths)
-                seen_inspect_keys: Set[str] = set()
-                for mp in mirror_inspect_paths:
-                    try:
-                        seen_inspect_keys.add(str(Path(mp).resolve()))
-                    except (OSError, RuntimeError):
-                        seen_inspect_keys.add(mp)
-
-                if not custom_out and (not sync_web or not is_custom_web_dir):
-                    repo_mirror_candidates = [
-                        _resolve_web_reports_path(web_dir),
-                        _resolve_root_reports_path(),
-                        _resolve_public_reports_path(web_dir),
-                        REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
-                        REPO_ROOT / "public" / "data" / "daily_reports.json",
-                        Path(DEFAULT_OUTPUT_PATH),
-                    ]
-                    for bc in repo_mirror_candidates:
-                        try:
-                            bp_res = str(bc.resolve()) if hasattr(bc, "resolve") else os.path.abspath(str(bc))
-                            if bp_res not in seen_inspect_keys:
-                                seen_inspect_keys.add(bp_res)
-                                mirror_inspect_paths.append(bp_res)
-                        except (OSError, RuntimeError):
-                            pass
-
+                active_inspect_paths = (
+                    list(unique_paths)
+                    if (custom_out or (sync_web and is_custom_web_dir))
+                    else mirror_inspect_paths
+                )
                 valid_mirror_snapshots: List[Tuple[int, float, List[Dict[str, Any]], int]] = []
-                for idx, cand_p in enumerate(mirror_inspect_paths):
+                for idx, cand_p in enumerate(active_inspect_paths):
                     cand_path = Path(cand_p)
+                    if os.path.islink(cand_path) or os.path.islink(_resolve_leaf_target(cand_path)):
+                        continue
                     if not cand_path.exists() or cand_path.is_dir():
                         continue
                     if not _is_valid_daily_report(cand_p):
@@ -1104,10 +1181,11 @@ class ScraperPipeline:
             if len(defect_complaints) == 0:
                 def _inspect_daily_report(path_cand: str) -> Tuple[bool, int, float, Optional[str]]:
                     try:
-                        pc = Path(path_cand)
-                        if not pc.is_file() or pc.stat().st_size == 0:
-                            return (False, 0, 0.0, None)
-                        raw_bytes = pc.read_bytes()
+                        f, st = _open_regular_file_nofollow(path_cand, binary=True)
+                        with f:
+                            if st.st_size == 0:
+                                return (False, 0, 0.0, None)
+                            raw_bytes = f.read()
                         d = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
                         if (
                             isinstance(d, dict)
@@ -1115,40 +1193,12 @@ class ScraperPipeline:
                             and isinstance(d["reports"], list)
                             and all(isinstance(r, dict) for r in d["reports"])
                         ):
-                            return (True, len(d["reports"]), pc.stat().st_mtime, hashlib.sha256(raw_bytes).hexdigest())
+                            return (True, len(d["reports"]), st.st_mtime, hashlib.sha256(raw_bytes).hexdigest())
                     except Exception:
                         pass
                     return (False, 0, 0.0, None)
 
-                candidate_mirror_paths: List[str] = list(unique_paths)
-                def _is_under_repo(cand_p: Path, repo_root_p: Path) -> bool:
-                    try:
-                        c_res = cand_p.resolve()
-                        r_res = repo_root_p.resolve()
-                        return c_res == r_res or r_res in c_res.parents
-                    except (OSError, RuntimeError):
-                        return False
-
-                is_isolated_custom_out = bool(custom_out) and not _is_under_repo(Path(custom_out), REPO_ROOT)
-                if not is_custom_web_dir:
-                    baseline_candidates = [
-                        _resolve_web_reports_path(web_dir),
-                        _resolve_root_reports_path(),
-                        _resolve_public_reports_path(web_dir),
-                        REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
-                        REPO_ROOT / "public" / "data" / "daily_reports.json",
-                        Path(DEFAULT_OUTPUT_PATH),
-                    ]
-                    for bc in baseline_candidates:
-                        try:
-                            bc_path = bc if isinstance(bc, Path) else Path(bc)
-                            if is_isolated_custom_out and _is_under_repo(bc_path, REPO_ROOT):
-                                continue
-                            bp = str(bc_path.resolve())
-                            if bp not in candidate_mirror_paths:
-                                candidate_mirror_paths.append(bp)
-                        except Exception:
-                            pass
+                candidate_mirror_paths: List[str] = list(unique_paths) if is_custom_web_dir else mirror_inspect_paths
                 best_nonempty_score: Optional[Tuple[int, float]] = None
                 best_empty_mtime: Optional[float] = None
                 first_empty_valid: Optional[str] = None

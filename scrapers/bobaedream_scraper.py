@@ -517,20 +517,18 @@ class BobaedreamScraper:
         def _extract_bobae_date(fragment: str) -> str:
             if not fragment:
                 return ""
-            m4 = re.search(
-                r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+            for m4 in re.finditer(
+                r"(?<!\d)(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
                 fragment,
-            )
-            if m4:
+            ):
                 y, mo, da, tm = m4.groups()
                 if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
                     base = f"{y}-{int(mo):02d}-{int(da):02d}"
                     return f"{base} {tm}" if tm else base
-            m2 = re.search(
+            for m2 in re.finditer(
                 r"(?<!\d)(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
                 fragment,
-            )
-            if m2:
+            ):
                 y2, mo, da, tm = m2.groups()
                 if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
                     base = f"20{y2}-{int(mo):02d}-{int(da):02d}"
@@ -576,7 +574,7 @@ class BobaedreamScraper:
         if not published_at and count_container_html:
             published_at = _extract_bobae_date(clean_html_text(count_container_html))
         if not published_at:
-            published_at = _extract_bobae_date(body_html_region)
+            published_at = _extract_bobae_date(clean_html_text(body_html_region))
 
         count_search_target = count_container_html or date_container_html
         view_count = 0
@@ -792,7 +790,7 @@ def main():
     parser.add_argument("--keywords", nargs="+", default=["BYD", "아토3", "씰", "T4K", "중국 전기차", "마사다"], help="Search keywords")
     parser.add_argument("--limit", type=int, default=5, help="Max posts to parse per board/keyword")
     default_output = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "data",
         "bobaedream_complaints.json",
     )

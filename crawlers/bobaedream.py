@@ -1170,12 +1170,14 @@ class BobaeDreamCrawler(BaseCrawler):
             kwargs.get("read_timeout"),
         )
 
+        is_truncated = False
         try:
             resp = self.client.get(eff_url, referer=eff_referer, timeout=timeout)
             if not resp or not isinstance(resp, (tuple, list)) or len(resp) < 2:
                 logger.warning(f"Failed to fetch BobaeDream post: {eff_url} (empty or invalid response)")
                 return self._fallback_cached_post(eff_url)
             status, text = resp[0], resp[1]
+            is_truncated = getattr(self.client, "last_response_truncated", False) is True
         except Exception as e:
             logger.warning(f"Network error fetching BobaeDream post {eff_url}: {e}")
             return self._fallback_cached_post(eff_url)
@@ -1218,7 +1220,15 @@ class BobaeDreamCrawler(BaseCrawler):
                 )
             ):
                 return None
-            self._store_cached_post(eff_url, detail)
+            if is_truncated:
+                cached = self._fallback_cached_post(eff_url)
+                if cached is not None:
+                    logger.warning(
+                        f"Truncated response for BobaeDream post {eff_url}; falling back to cached post."
+                    )
+                    return cached
+            else:
+                self._store_cached_post(eff_url, detail)
             return detail
         except Exception as e:
             logger.warning(f"Error parsing BobaeDream post detail ({eff_url}) on corrupt HTML: {e}")

@@ -543,7 +543,7 @@ class SpamFilter:
         except Exception:
             has_defect_slang = False
 
-        has_ownership_anchor = any(anchor and anchor in text_str for anchor in self.ownership_anchors)
+        has_ownership_anchor = any(anchor and anchor.lower() in text_lower for anchor in self.ownership_anchors)
 
         has_defect_symptom = has_defect_keyword or has_defect_slang or any(
             (_RE_JEONSON.search(text_lower) is not None)

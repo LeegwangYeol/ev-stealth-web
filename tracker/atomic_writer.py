@@ -1045,12 +1045,25 @@ def _decimal_to_finite_float(val: Decimal) -> float:
     return f_val
 
 
+def _sanitize_surrogates(text: str) -> str:
+    """Replace unpaired UTF-16 surrogates so UTF-8 encoding never raises UnicodeEncodeError."""
+    if text.isascii():
+        return text
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
     """Recursively convert float/Decimal NaN, Inf, and -0.0 to finite RFC 8259 JSON values.
 
     Guards against circular reference cycles, non-string keys, complex numbers,
-    UUIDs, dates, and frozensets.
+    UUIDs, dates, frozensets, and unpaired UTF-16 surrogates.
     """
+    if isinstance(obj, str):
+        return _sanitize_surrogates(obj)
     if isinstance(obj, float):
         if math.isnan(obj) or math.isinf(obj) or obj == 0.0:
             return 0.0
@@ -1099,7 +1112,9 @@ def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
                 elif isinstance(k, (complex, tuple, frozenset)):
                     sanitized_k = str(k)
                 elif not isinstance(k, (str, int, bool)) and k is not None:
-                    sanitized_k = str(k)
+                    sanitized_k = _sanitize_surrogates(str(k))
+                elif isinstance(k, str):
+                    sanitized_k = _sanitize_surrogates(k)
                 else:
                     sanitized_k = k
                 res[sanitized_k] = sanitize_nan_inf(v, seen)
@@ -1554,6 +1569,8 @@ def atomic_write_text(
 
     if not isinstance(content, str):
         content = str(content)
+    if encoding and encoding.lower().replace("-", "").replace("_", "").startswith("utf"):
+        content = _sanitize_surrogates(content)
     temp_prefix = _sanitize_temp_prefix(temp_prefix, ".tmp_text_")
 
     # Determine POSIX permission target

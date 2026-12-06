@@ -568,15 +568,36 @@ class DomainTokenizer:
             trie_match = self.trie.search_longest_prefix(normalized, i)
             if trie_match:
                 matched_surface, cat, weight, canon, next_idx = trie_match
-                tokens.append({
-                    "raw": matched_surface,
-                    "stem": canon or matched_surface,
-                    "category": cat,
-                    "weight": weight,
-                    "is_domain": True
-                })
-                i = next_idx
-                continue
+                has_trailing_alnum = next_idx < n and normalized[next_idx].isalnum()
+                allow_trie_match = True
+                if has_trailing_alnum:
+                    ends_with_ascii_alnum = (
+                        bool(matched_surface)
+                        and matched_surface[-1].isascii()
+                        and matched_surface[-1].isalnum()
+                    )
+                    if ends_with_ascii_alnum and normalized[next_idx].isascii():
+                        # Never split mid-word inside ASCII/alphanumeric tokens (e.g., ASSERT, SEALED, i40)
+                        allow_trie_match = False
+                    elif " " not in matched_surface:
+                        # Defer single-token words with trailing characters (e.g., '씰링', '배트맨타이어가')
+                        # to step 2 so strip_affixes() + stem_trie_match handle true Josa/Eomi affixes cleanly
+                        allow_trie_match = False
+                    else:
+                        tail_match = self._NON_WS_REGEX.match(normalized, next_idx)
+                        tail_str = tail_match.group(0) if tail_match else ""
+                        if not tail_str or self.strip_affixes("가나" + tail_str) != "가나":
+                            allow_trie_match = False
+                if allow_trie_match:
+                    tokens.append({
+                        "raw": matched_surface,
+                        "stem": canon or matched_surface,
+                        "category": cat,
+                        "weight": weight,
+                        "is_domain": True
+                    })
+                    i = next_idx
+                    continue
 
             # 2. Extract standard whitespace-delimited word
             match = self._NON_WS_REGEX.match(normalized, i)

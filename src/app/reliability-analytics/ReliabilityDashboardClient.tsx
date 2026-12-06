@@ -572,6 +572,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   // Accessible Focus Management Refs
   const activeTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const suppressTooltipOnFocusRef = React.useRef<boolean>(false);
 
   // Defensive fallbacks for database collections and metadata
   const metadata = useMemo(
@@ -1146,7 +1147,15 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
         );
         setHoveredSvgBrand(null);
         if (wasInTooltip) {
-          document.getElementById(`brand-dsi-bar-${hoveredSvgBrandId}`)?.focus();
+          const barEl = document.getElementById(`brand-dsi-bar-${hoveredSvgBrandId}`);
+          if (barEl) {
+            suppressTooltipOnFocusRef.current = true;
+            try {
+              barEl.focus();
+            } finally {
+              suppressTooltipOnFocusRef.current = false;
+            }
+          }
         }
       }
     };
@@ -1701,7 +1710,13 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                           aria-pressed={selectedBrand === brand.id}
                           aria-label={`${brand.name_ko || ''} (${brand.name_en || ''}), DSI ${safeDsi}점, 치명 결함율 ${safeCritRate}%, 총 ${safeReports.toLocaleString('ko-KR')}건 제보`}
                           onMouseEnter={() => setHoveredSvgBrand(brand)}
-                          onFocus={() => setHoveredSvgBrand(brand)}
+                          onFocus={() => {
+                            if (suppressTooltipOnFocusRef.current) {
+                              suppressTooltipOnFocusRef.current = false;
+                              return;
+                            }
+                            setHoveredSvgBrand(brand);
+                          }}
                           onClick={() => handleBrandToggle(brand.id)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {

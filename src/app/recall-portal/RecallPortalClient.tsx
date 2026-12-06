@@ -315,6 +315,28 @@ function resolveModelAndBrand(
   return null;
 }
 
+/**
+ * Aligns a requested brand/model pair with the selectable Mode B dropdown options
+ * so the form selects and diagnostic result banner never diverge.
+ */
+function resolveAlignedBrandAndModel(
+  brand: string,
+  model: string,
+  availableBrands: string[],
+  initialDatabase: RecallDatabase
+): { brand: string; model: string } {
+  if (availableBrands.length === 0) {
+    return { brand: '', model: '' };
+  }
+  const alignedBrand = availableBrands.includes(brand) ? brand : availableBrands[0];
+  const brandModels = getModelsForBrand(alignedBrand, initialDatabase);
+  if (brandModels.length === 0) {
+    return { brand: alignedBrand, model: '' };
+  }
+  const alignedModel = brandModels.includes(model) ? model : brandModels[0];
+  return { brand: alignedBrand, model: alignedModel };
+}
+
 interface SearchParamsWatcherProps {
   onSelectBrandModel: (brand: string, model: string, year?: number) => void;
   onSelectVin?: (vin: string) => void;
@@ -542,15 +564,16 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
   const handleSelectFromParams = useCallback(
     (brand: string, model: string, year?: number) => {
       cancelPendingVinSearch();
-      setSelectedBrand(brand);
-      setSelectedModel(model);
+      const aligned = resolveAlignedBrandAndModel(brand, model, availableBrands, initialDatabase);
+      setSelectedBrand(aligned.brand);
+      setSelectedModel(aligned.model);
       setSelectedYear(typeof year === 'number' && Number.isFinite(year) ? year : '');
       setActiveCheckerMode('MODEL');
-      const result = checkRecallsByModel(brand, model, year, initialDatabase);
+      const result = checkRecallsByModel(aligned.brand, aligned.model, year, initialDatabase);
       setCheckResult(result);
       focusResultSection();
     },
-    [initialDatabase, focusResultSection, cancelPendingVinSearch]
+    [availableBrands, initialDatabase, focusResultSection, cancelPendingVinSearch]
   );
 
   // Handler for VIN query parameter auto-selection (?vin=...)
@@ -1152,7 +1175,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     className={`w-full bg-slate-900 border rounded-xl px-4 py-3.5 min-h-[44px] text-base pr-20 font-mono tracking-wider text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus-visible:ring-2 transition ${
                       vinError
                         ? 'border-red-500 focus:ring-red-500/50 focus-visible:ring-red-500/50'
-                        : 'border-slate-700 focus:ring-blue-500/50 focus-visible:ring-blue-500/50 focus:border-blue-500'
+                        : 'border-slate-500 focus:ring-blue-500/50 focus-visible:ring-blue-500/50 focus:border-blue-500'
                     }`}
                   />
                   <p id="vin-format-hint" className="sr-only">영문 대문자와 숫자로 구성된 17자리 차량 식별 번호 (I, O, Q 제외)</p>
@@ -1305,7 +1328,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       const models = getModelsForBrand(newBrand, initialDatabase);
                       setSelectedModel(models[0] || '');
                     }}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                    className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                   >
                     {availableBrands.length === 0 ? (
                       <option value="">등록된 제조사 없음</option>
@@ -1329,7 +1352,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     aria-label="2. 모델 선택"
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                    className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                   >
                     {availableModels.length === 0 ? (
                       <option value="">등록된 모델 없음</option>
@@ -1360,7 +1383,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       const parsed = Number(e.target.value);
                       setSelectedYear(Number.isFinite(parsed) ? parsed : '');
                     }}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                    className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3 py-3 text-sm text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                   >
                     <option value="">전체 연식 확인</option>
                     {MODEL_YEAR_OPTIONS.map((yr) => (
@@ -1752,7 +1775,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   }}
                   aria-label="배터리 제조사 및 모델 검색"
                   placeholder="모델명, 제조사, 배터리명 검색..."
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                  className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                 />
               </form>
             </div>
@@ -1954,7 +1977,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   }}
                   aria-label="전기차 공식 리콜 캠페인 검색"
                   placeholder="리콜번호, 제목, 차종 검색..."
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                  className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                 />
               </form>
             </div>
@@ -1968,7 +1991,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               aria-label="제조사 필터 (브랜드별 리콜 선택)"
               value={selectedRecallBrandFilter}
               onChange={(e) => setSelectedRecallBrandFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="bg-slate-900 border border-slate-500 rounded-lg px-3 py-2 text-xs text-white min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <option value="ALL">전체 제조사 (브랜드 전체)</option>
               {availableBrands.map((b) => (

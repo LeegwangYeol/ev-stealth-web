@@ -1161,7 +1161,7 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
         "--output",
         "--out",
         "-o",
-        type=Path,
+        type=str,
         default=None,
         help="Optional destination path to save validation results as JSON.",
     )

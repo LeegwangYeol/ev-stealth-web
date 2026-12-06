@@ -640,6 +640,19 @@ class BlindScraper:
                     (extract_tag_attr(t_attrs, "datetime") if t_attrs else "").strip()
                     or clean_html_text(t_inner)
                 )
+        def _extract_valid_blind_date(fragment: str) -> str:
+            if not fragment:
+                return ""
+            for dm in re.finditer(
+                r"(?<!\d)(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+                fragment,
+            ):
+                y, mo, da, tm = dm.groups()
+                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                    base = f"{y}-{int(mo):02d}-{int(da):02d}"
+                    return f"{base} {tm}" if tm else base
+            return ""
+
         if not published_at:
             for d_tag in ("span", "div", "p", "li"):
                 d_inner = extract_first_balanced_tag(
@@ -649,17 +662,12 @@ class BlindScraper:
                 )
                 if d_inner:
                     d_clean = clean_html_text(d_inner)
-                    dm = re.search(r"\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[T\s]+\d{2}:\d{2}(?::\d{2})?)?", d_clean)
-                    if dm:
-                        published_at = dm.group(0).replace(".", "-").replace("/", "-")
+                    published_at = _extract_valid_blind_date(d_clean)
+                    if published_at:
                         break
         if not published_at:
-            dm = re.search(
-                r"\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[T\s]+\d{2}:\d{2}(?::\d{2})?)?",
-                body_html_region.split("article-content", 1)[0],
-            )
-            if dm:
-                published_at = dm.group(0).replace(".", "-").replace("/", "-")
+            header_text = clean_html_text(body_html_region.split("article-content", 1)[0])
+            published_at = _extract_valid_blind_date(header_text)
 
         return {
             "url": post_url,
@@ -803,7 +811,7 @@ def main():
     parser.add_argument("--keywords", nargs="+", default=["BYD", "아토3", "씰", "T4K", "중국 전기차"], help="Keywords to search")
     parser.add_argument("--topic", type=str, default="자동차", help="Blind topic channel")
     default_output = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "data",
         "blind_complaints.json",
     )
@@ -814,9 +822,33 @@ def main():
         all_records = []
 
         topic_items = scraper.fetch_topic_posts(topic_name=args.topic, max_pages=1)
-        for item in topic_items[:10]:
+        keywords = [str(kw).strip().lower() for kw in (args.keywords or []) if str(kw).strip()]
+        if keywords:
+            matched_items = [
+                it for it in topic_items
+                if any(kw in str(it.get("title") or "").lower() for kw in keywords)
+            ]
+            other_items = [
+                it for it in topic_items
+                if not any(kw in str(it.get("title") or "").lower() for kw in keywords)
+            ]
+            ordered_items = matched_items + other_items
+        else:
+            ordered_items = topic_items
+
+        for item in ordered_items[:10]:
             post_data = scraper.fetch_post_detail(item["url"])
             if post_data:
+                if keywords:
+                    searchable = "\n".join(
+                        [
+                            str(post_data.get("title") or ""),
+                            str(post_data.get("body") or ""),
+                            *[str(c) for c in (post_data.get("comments") or [])],
+                        ]
+                    ).lower()
+                    if not any(kw in searchable for kw in keywords):
+                        continue
                 records = scraper.extract_complaint_records(post_data)
                 all_records.extend(records)
 

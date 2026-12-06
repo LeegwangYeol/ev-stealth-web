@@ -183,18 +183,22 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
         re.IGNORECASE,
     ), "Model Y", BRAND_TESLA),
     (re.compile(
-        r"(모델\s*(?:s|에스)|model\s*s|(?<![가-힣a-zA-Z0-9])(?:모에스|모\s*(?:s|에스))(?![a-zA-Z0-9])"
-        r"|(?:테슬라\s*|tesla\s*)ms"
-        r"|(?<!\d\s)(?<!\d)(?<![a-zA-Z0-9])ms(?=[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
+        r"(모델\s*(?:s|에스)" + PARTICLE_LOOKAHEAD
+        + r"|model\s*s" + PARTICLE_LOOKAHEAD
+        + r"|(?<![가-힣a-zA-Z0-9])(?:모에스|모\s*(?:s|에스))(?![a-zA-Z0-9])"
+        + r"|(?:테슬라\s*|tesla\s*)ms" + PARTICLE_LOOKAHEAD
+        + r"|(?<!\d\s)(?<!\d)(?<![a-zA-Z0-9])ms(?=[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
         r"|(?<!\d\s)(?<!\d)(?<![a-zA-Z0-9])ms\s*(?:플래드|plaid|롱레인지|롱레|퍼포먼스|차주|오너|출고|인도|계약|단차|결함|승차감)"
         r"|(?<!\d\s)(?<!\d)(?<![a-zA-Z0-9])ms(?!\s*(?:윈도우|windows|오피스|office|팀즈|teams|서피스|surface|소프트웨어|주가|주식|시총|초|sec|워드|word|애저|azure|클라우드|cloud|사|계정|account))(?=\s|$|[^a-zA-Z0-9가-힣])"
         r")",
         re.IGNORECASE,
     ), "Model S", BRAND_TESLA),
     (re.compile(
-        r"(모델\s*(?:x|엑스|익스)|model\s*x|(?<![가-힣a-zA-Z0-9])(?:모엑스|모\s*(?:x|엑스))(?![a-zA-Z0-9])"
-        r"|(?:테슬라\s*|tesla\s*)mx"
-        r"|(?<![a-zA-Z0-9])mx(?=[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
+        r"(모델\s*(?:x|엑스|익스)" + PARTICLE_LOOKAHEAD
+        + r"|model\s*x" + PARTICLE_LOOKAHEAD
+        + r"|(?<![가-힣a-zA-Z0-9])(?:모엑스|모\s*(?:x|엑스))(?![a-zA-Z0-9])"
+        + r"|(?:테슬라\s*|tesla\s*)mx" + PARTICLE_LOOKAHEAD
+        + r"|(?<![a-zA-Z0-9])mx(?=[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
         r"|(?<![a-zA-Z0-9])mx\s*(?:플래드|plaid|롱레인지|롱레|팔콘윙|falcon|차주|오너|출고|인도|계약|단차|결함|승차감)"
         r"|(?<![a-zA-Z0-9])mx(?!\s*(?:마스터|master|애니웨어|anywhere|버티컬|vertical|키즈|keys|-5|-30|레코드|record|플레이어|player))(?=\s|$|[^a-zA-Z0-9가-힣])"
         r")",
@@ -432,7 +436,7 @@ def _find_and_resolve_candidates(text: str) -> Optional[Tuple[str, str]]:
         c.model_name in ("GV90", "GV60", "GV70 EV", "G80 EV") for c in surviving
     )
     for c in surviving:
-        c.score = 100.0 - (c.start * 0.5)
+        c.score = 100.0 - min(c.start * 0.5, 40.0)
         if has_specific_genesis and c.model_name in ("제네시스", "제네시스 EV"):
             c.score -= 100.0
         trailing = text[c.end:c.end + 25]

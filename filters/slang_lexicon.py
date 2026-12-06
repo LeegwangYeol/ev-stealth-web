@@ -1647,9 +1647,9 @@ _RE_UNICODE_SPACES: re.Pattern[str] = re.compile(r"[\u00a0\u1680\u2000-\u200a\u2
 _FULLWIDTH_TO_ASCII: Dict[int, int] = {i: i - 0xFEE0 for i in range(0xFF01, 0xFF5F)}
 
 _RE_BYD_SEAL: re.Pattern[str] = re.compile(
-    r"(?:byd|비야디)\s*(?:의\s*)?(?:신차\s*|전기차\s*|세단\s*)?씰"
+    r"(?:byd|비야디)\s*(?:의\s*)?(?:신차\s*|전기차\s*|세단\s*)?씰(?!링)"
     r"|(?<!도어\s)(?<!도어)(?<!오일\s)(?<!오일)(?<!고무\s)(?<!고무)(?<!웨더스트립\s)(?<!웨더스트립)(?<!유리\s)(?<!유리)(?<!윈도우\s)(?<!윈도우)(?<!트렁크\s)(?<!트렁크)(?<!방수\s)(?<!방수)(?<!엔진\s)(?<!엔진)(?<!모터\s)(?<!모터)(?<!문짝\s)(?<!문짝)(?<!실리콘\s)(?<!실리콘)"
-    r"(?:byd\s*)?씰\s*(?:ev|전기차|세단|오너|차주|출고|시승|인도|사전계약)",
+    r"(?:byd\s*)?씰(?!링)\s*(?:ev|전기차|세단|오너|차주|출고|시승|인도|사전계약)",
     re.IGNORECASE,
 )
 _RE_RICE_COOKER_APP: re.Pattern[str] = re.compile(r"(?:전기|쿠쿠|쿠첸|압력|미니|캠핑용)\s*밥솥")
@@ -1681,7 +1681,7 @@ def matches_slang_entry(entry: SlangEntry, text_nfc: str, text_lower: str, term_
     """Return True if a slang entry matches the normalized text with idiom/boundary guards."""
     term = entry.term
     if term == "씰":
-        return "씰링" not in text_nfc and _RE_BYD_SEAL.search(text_nfc) is not None
+        return _RE_BYD_SEAL.search(text_nfc) is not None
     if term == "밥솥":
         if _RE_RICE_COOKER_APP.search(text_nfc) and not any(
             w in text_nfc for w in ("소리", "취사소리", "이음", "고주파", "모터", "인버터", "잡소리")

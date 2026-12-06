@@ -26,10 +26,10 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 try:
-    from scripts.domain_tokenizer import DomainTokenizer
+    from scripts.domain_tokenizer import BASE_AUTOMOTIVE_LEXICON, DomainTokenizer
     from scripts.sentiment_engine import SentimentEngine
 except ImportError:
-    from domain_tokenizer import DomainTokenizer
+    from domain_tokenizer import BASE_AUTOMOTIVE_LEXICON, DomainTokenizer
     from sentiment_engine import SentimentEngine
 
 
@@ -136,6 +136,120 @@ TERM_CATEGORY_MAP: Dict[str, str] = {
     "원격주차 센서오판 휠긁힘": "Parking / RSPA Wheel",
     "센트리 뱀파이어 드레인": "Charging / Vampire Drain",
 }
+
+_DOMAIN_CAT_TO_REPORT_CAT: Dict[str, str] = {
+    "bmw_braking": "Braking / MK C2",
+    "bmw_charging": "Charging / CCU",
+    "charging_12v": "Charging / 12V",
+    "charging_cpo": "Charging / Protocol",
+    "charging_lfp": "Charging / LFP",
+    "charging_lock": "Charging / Hardware",
+    "charging_protocol": "Charging / Protocol",
+    "chassis_brake": "Braking / Regenerative",
+    "chassis_control": "Hill Climbing / TCS",
+    "chassis_suspension": "Ride Comfort / Suspension",
+    "commercial_vehicles": "Hill Climbing / Commercial",
+    "economics_as": "Economic / Maintenance",
+    "general_derogatory": "Social Stigma / Quality",
+    "hill_climbing": "Hill Climbing / HSA",
+    "hill_climbing_power": "Hill Climbing / Commercial",
+    "hyundai_as": "Maintenance / Logistics",
+    "hyundai_charging": "Charging / ICCU",
+    "hyundai_driving": "Rainy Driving / Visibility",
+    "hyundai_parking": "Parking / RSPA",
+    "mercedes_battery": "Safety / Battery Fire",
+    "mercedes_braking": "Braking / Boost",
+    "mercedes_infotainment": "Software / Infotainment",
+    "parking": "Parking / Usability",
+    "parking_camera": "Parking / Camera",
+    "parking_sensors": "Parking / Sensors",
+    "parking_social": "Parking / Social",
+    "polestar_comfort": "Ride Comfort / Suspension",
+    "polestar_connectivity": "Connectivity / Telematics",
+    "porsche_climate": "Climate / PTC Heater",
+    "rain_driving_adas": "Rainy Driving / ADAS",
+    "rain_driving_body": "Rainy Driving / Body",
+    "rain_driving_handling": "Rainy Driving / Handling",
+    "rain_driving_tires": "Rainy Driving / Tire",
+    "safety_general": "Safety / Critical",
+    "tech_battery": "Safety / Battery",
+    "tech_bms": "Charging / BMS",
+    "tech_electrical": "Charging / ICCU",
+    "tech_platform": "Platform / E-GMP",
+    "tech_thermal": "Thermal / HVAC",
+    "tesla_body": "Economic / Gigacasting",
+    "tesla_charging": "Charging / Vampire Drain",
+    "tesla_driving": "Rainy Driving / Winter",
+    "tesla_infotainment": "Software / Infotainment",
+    "tesla_parking": "Parking / Wheel",
+    "tesla_steering": "Chassis / Steering",
+    "tesla_suspension": "Chassis / Suspension",
+    "tesla_thermal": "Thermal / Octovalve",
+    "tesla_vision": "Parking / Vision",
+    "tesla_wiper": "Rainy Driving / Vision Wiper",
+}
+
+_CANONICAL_MASTER_TOPICS: List[Tuple[str, str, List[str], float, float]] = [
+    ("지하주차장 입차거부", "Parking / Social", ["지하주차장 입차 거부", "지하주차장 입차 금지", "지하주차장 진입 거부", "지하주차장", "입차거부", "입차금지", "시한폭탄"], 8.8, 2.5),
+    ("배트맨타이어 웻그립", "Rainy Driving / Tire", ["순정 Atlas Batman OE 타이어", "Atlas Batman A51 타이어", "배트맨타이어", "배트맨 타이어", "Atlas Batman", "웻그립", "빗길 웻그립 (젖은노면 접지력)"], 8.5, 2.5),
+    ("움직이는 시한폭탄", "Social Stigma / Safety", ["움직이는 시한폭탄 (화재 포비아)", "움직이는 시한폭탄", "시한폭탄", "화재 테러범", "화재 테러범 취급", "불쇼", "배터리 열폭주 화재 불쇼", "화재포비아", "아파트 지하주차장 화재 포비아"], 9.2, 2.5),
+    ("혹한기 굼벵이충전", "Charging / LFP", ["혹한기 LFP 굼벵이 충전", "굼벵이충전", "굼벵이 충전", "저온방전", "반토막충전", "저온 급속 반토막 충전"], 7.9, 2.0),
+    ("기계식주차 중량초과", "Parking / Dimension", ["LFP 공차중량 2톤 초과", "기계식 주차타워 입고 불가", "공차중량 2톤 초과", "중량초과", "중량 초과", "기계식주차"], 7.2, 1.5),
+    ("BMS 20% 벽돌방전", "Charging / BMS", ["BMS SOC 잔량 오판 및 20%→0% 급락 벽돌 방전", "BMS (배터리관리시스템)", "BMS", "벽돌방전", "벽돌 방전", "벽돌", "차량 시스템 벽돌", "시스템 벽돌 현상", "뻥배터리"], 9.5, 2.5),
+    ("빗길 맨홀 피쉬테일", "Rainy Driving / Handling", ["빗길 맨홀/철판 피쉬테일", "피쉬테일", "차체 털림", "차체털림", "빗길 차체 털림", "스핀"], 8.9, 2.5),
+    ("경사로 오토홀드 롤백", "Hill Climbing / HSA", ["경사로 정차 후 출발 시 롤백 (뒤로 밀림)", "경사로 오토홀드 롤백 덜컹", "롤백", "롤백 덜컹", "오토홀드", "전자식 오토홀드", "뒤로밀림"], 8.4, 2.2),
+    ("환경부 PLC 통신튕김", "Charging / Protocol", ["환경부 급속 충전기 PLC 튕김", "충전 PLC 통신 튕김", "충전 세션 튕김", "환경부 튕김", "환경부", "통신튕김", "세션튕김", "PLC 통신"], 7.8, 2.0),
+    ("중고차 감가폭탄", "Economic / Residual Value", ["중고차 잔존가치 감가폭탄", "중고차 감가상각", "감가폭탄", "감가상각", "감가상각 지옥", "반값"], 7.5, 1.8),
+    ("3D 어라운드뷰 왜곡", "Parking / Camera", ["3D 어라운드뷰 왜곡", "3D 어라운드뷰", "어라운드뷰", "어안렌즈", "어안렌즈 광각 왜곡", "어안렌즈 굴절 왜곡", "프레임드랍", "카메라 15fps 프레임 드랍"], 6.8, 1.5),
+    ("DiPilot 팬텀브레이킹", "Rainy Driving / ADAS", ["폭우 시 ADAS 팬텀 브레이킹", "유령 급제동 (고스트 브레이킹)", "우천 시 유령 급제동", "팬텀브레이킹", "팬텀 브레이킹", "유령급제동", "DiPilot"], 8.7, 2.5),
+    ("1톤 화물 출력쓰로틀", "Hill Climbing / Commercial", ["모터 과열 거북이모드 출력 제한", "모터/인버터 발열 쓰로틀링", "1톤 화물 적재 등판 불가", "모터 출력 제한", "급경사 등판 불능", "거북이모드", "열쓰로틀링", "T4K", "알리트럭", "짱트럭", "중국산 1톤 전기 화물차 멸칭"], 8.6, 2.2),
+    ("충전건 락 결빙고착", "Charging / Hardware", ["충전 커넥터 락 고착", "충전건 물림 고착", "혹한기 충전구 결빙", "충전 커넥터 솔레노이드 락", "충전건고착", "물림 현상", "충전구 결빙", "솔레노이드락"], 7.4, 1.8),
+    ("12V 저전압 배터리방전", "Charging / 12V", ["12V 저전압 배터리 방전", "12V 저전압 배터리", "12V 방전 벽돌차", "12V방전", "12V배터리", "보조배터리", "벽돌차"], 8.2, 2.0),
+    ("바퀴달린 알리익스프레스", "Social Stigma / Quality", ["바퀴달린 알리익스프레스", "바퀴달린 알리", "알리직구차", "짱깨차", "중국산 자동차 비하 멸칭", "중국산 차량 축약 멸칭", "테무차"], 8.0, 2.0),
+    ("조립단차 웨더스트립누수", "Rainy Driving / Body", ["조립 단차 웨더스트립 빗물 누수", "조립 단차", "도어 고무 웨더스트립 조립 불량", "실내 빗물 누수", "단차누수", "단차", "누수", "웨더스트립"], 6.9, 1.8),
+    ("오토와이퍼 채터링소음", "Rainy Driving / Wiper", ["와이퍼 암 채터링 소음", "오토 와이퍼 로직", "와이퍼 채터링 소음", "채터링소음", "채터링", "레인센서"], 5.2, 1.2),
+    ("N단 중립 이중주차불가", "Parking / Usability", ["N단 중립 이중주차 불가", "아파트 이중주차 불가", "이중주차불가", "이중주차", "EPB", "EPB 전자식 파킹 브레이크", "전자식파킹"], 6.3, 1.5),
+    ("부품수급 AS 3개월", "Maintenance / Logistics", ["AS 부품 수급 3개월 지연", "AS 부품 수급 부족", "선전 직구 자가수리 부품", "어부바 렉카 견인", "부품수급", "부품 수급", "선전직구부품", "어부바 견인"], 7.9, 1.8),
+    ("오르막 젖은노면 휠스핀", "Hill Climbing / TCS", ["젖은 노면/오르막 휠스핀", "빗길 고속 수막현상", "휠스핀", "수막현상", "TCS", "TCS (트랙션컨트롤)", "토크벡터링"], 7.6, 2.0),
+    ("초음파센서 고스트비핑", "Parking / Sensors", ["초음파 센서 허위 고스트 비핑", "초음파 주차 센서 (USS)", "고스트비핑", "고스트 비핑", "초음파센서", "후방센서"], 5.4, 1.2),
+    ("공조기 습기제거불능", "Rainy Driving / Climate", ["공조기 디프로스트 성에/습기 제거", "디프로스트", "성에제거", "김서림제거", "공조기결로"], 7.3, 1.5),
+    ("하부볼트 붉은녹부식", "Durability / Rust", ["하부 섀시 볼트 붉은 녹 부식", "하부부식", "서브프레임부식", "방청코팅", "볼트부식"], 7.1, 1.5),
+    ("통풍시트 풍량미흡", "Interior / Comfort", ["통풍시트", "통풍시트 풍량미흡", "실내마감", "플라스틱잡소리", "내장재"], 4.5, 1.2),
+    ("저SoC 급경사 출력저하", "Hill Climbing / Battery", ["저SoC 배터리 전압 강하 급경사 출력 저하", "전압 강하 (Voltage Sag)", "전압강하", "Voltage Sag", "출력저하", "출력제한"], 8.1, 2.0),
+    ("UI 한글화 번역오류", "Software / UI", ["계기판 한글화 번역 오류", "UI 번역", "오타", "폰트깨짐", "인포테인먼트"], 4.8, 1.2),
+    ("완속충전기 7kW 세션중단", "Charging / Slow", ["7kW 완속 충전 세션 중단", "완속충전", "7kW완속", "세션중단", "에버온"], 6.7, 1.5),
+    ("토션빔 2열 꿀렁임멀미", "Ride Comfort / Suspension", ["후륜 토션빔 서스펜션 꿀렁임", "후륜 토션빔 서스펜션", "토션빔", "2열 승차감", "방지턱멀미", "하체셋업"], 5.8, 1.2),
+    ("블레이드배터리 화재공포", "Safety / Battery", ["블레이드 배터리 화재 공포", "블레이드 배터리", "블레이드배터리", "LFP 배터리", "리튬인산철", "열폭주", "자폭차"], 9.0, 2.5),
+]
+
+
+def _sync_canonical_maps() -> None:
+    """Ensure canonical_name stems from DomainTokenizer map to consistent weights and categories."""
+    for _topic_name, cat, aliases, _dsi, weight in _CANONICAL_MASTER_TOPICS:
+        DOMAIN_SEVERITY_MAP.setdefault(_topic_name, weight)
+        TERM_CATEGORY_MAP.setdefault(_topic_name, cat)
+        for alias in aliases:
+            DOMAIN_SEVERITY_MAP.setdefault(alias, weight)
+            TERM_CATEGORY_MAP.setdefault(alias, cat)
+
+    for term, dom_cat, sev_weight, canon in BASE_AUTOMOTIVE_LEXICON:
+        if dom_cat.startswith("vehicle_") or not canon:
+            continue
+        resolved_weight = DOMAIN_SEVERITY_MAP.get(
+            canon,
+            DOMAIN_SEVERITY_MAP.get(term, min(2.5, max(1.0, float(sev_weight)))),
+        )
+        DOMAIN_SEVERITY_MAP.setdefault(canon, resolved_weight)
+        DOMAIN_SEVERITY_MAP.setdefault(term, resolved_weight)
+        resolved_cat = TERM_CATEGORY_MAP.get(
+            canon,
+            TERM_CATEGORY_MAP.get(term, _DOMAIN_CAT_TO_REPORT_CAT.get(dom_cat, "General Defect")),
+        )
+        TERM_CATEGORY_MAP.setdefault(canon, resolved_cat)
+        TERM_CATEGORY_MAP.setdefault(term, resolved_cat)
+
+
+_sync_canonical_maps()
 
 
 class StatisticalRanker:
@@ -314,59 +428,30 @@ class StatisticalRanker:
             return []
 
         # Authoritative master topics for the top ranking table matching project inventory
-        canonical_master_topics = [
-            ("지하주차장 입차거부", "Parking / Social", ["지하주차장 입차 거부", "지하주차장", "입차거부", "입차금지", "시한폭탄"], 8.8, 2.5),
-            ("배트맨타이어 웻그립", "Rainy Driving / Tire", ["순정 Atlas Batman OE 타이어", "배트맨타이어", "배트맨 타이어", "Atlas Batman", "웻그립"], 8.5, 2.5),
-            ("움직이는 시한폭탄", "Social Stigma / Safety", ["움직이는 시한폭탄 (화재 포비아)", "시한폭탄", "화재 테러범", "불쇼", "화재포비아"], 9.2, 2.5),
-            ("혹한기 굼벵이충전", "Charging / LFP", ["혹한기 LFP 굼벵이 충전", "굼벵이충전", "굼벵이 충전", "저온방전", "반토막충전"], 7.9, 2.0),
-            ("기계식주차 중량초과", "Parking / Dimension", ["LFP 공차중량 2톤 초과", "기계식 주차타워 입고 불가", "중량초과", "중량 초과", "기계식주차"], 7.2, 1.5),
-            ("BMS 20% 벽돌방전", "Charging / BMS", ["BMS SOC 잔량 오판 및 20%→0% 급락 벽돌 방전", "BMS", "벽돌방전", "벽돌", "뻥배터리"], 9.5, 2.5),
-            ("빗길 맨홀 피쉬테일", "Rainy Driving / Handling", ["빗길 맨홀/철판 피쉬테일", "피쉬테일", "차체 털림", "차체털림", "스핀"], 8.9, 2.5),
-            ("경사로 오토홀드 롤백", "Hill Climbing / HSA", ["경사로 정차 후 출발 시 롤백 (뒤로 밀림)", "롤백", "롤백 덜컹", "오토홀드", "뒤로밀림"], 8.4, 2.2),
-            ("환경부 PLC 통신튕김", "Charging / Protocol", ["환경부 급속 충전기 PLC 튕김", "환경부 튕김", "환경부", "통신튕김", "세션튕김"], 7.8, 2.0),
-            ("중고차 감가폭탄", "Economic / Residual Value", ["중고차 잔존가치 감가폭탄", "감가폭탄", "감가상각", "감가상각 지옥", "반값"], 7.5, 1.8),
-            ("3D 어라운드뷰 왜곡", "Parking / Camera", ["3D 어라운드뷰 왜곡", "어라운드뷰", "어안렌즈", "어안렌즈 굴절 왜곡", "프레임드랍"], 6.8, 1.5),
-            ("DiPilot 팬텀브레이킹", "Rainy Driving / ADAS", ["폭우 시 ADAS 팬텀 브레이킹", "팬텀브레이킹", "팬텀 브레이킹", "유령급제동", "DiPilot"], 8.7, 2.5),
-            ("1톤 화물 출력쓰로틀", "Hill Climbing / Commercial", ["모터 과열 거북이모드 출력 제한", "1톤 화물 적재 등판 불가", "T4K", "알리트럭", "짱트럭"], 8.6, 2.2),
-            ("충전건 락 결빙고착", "Charging / Hardware", ["충전 커넥터 락 고착", "충전건고착", "물림 현상", "충전구 결빙", "솔레노이드락"], 7.4, 1.8),
-            ("12V 저전압 배터리방전", "Charging / 12V", ["12V 저전압 배터리 방전", "12V방전", "12V배터리", "보조배터리", "벽돌차"], 8.2, 2.0),
-            ("바퀴달린 알리익스프레스", "Social Stigma / Quality", ["바퀴달린 알리익스프레스", "바퀴달린 알리", "알리직구차", "짱깨차", "테무차"], 8.0, 2.0),
-            ("조립단차 웨더스트립누수", "Rainy Driving / Body", ["조립 단차 웨더스트립 빗물 누수", "단차누수", "단차", "누수", "웨더스트립"], 6.9, 1.8),
-            ("오토와이퍼 채터링소음", "Rainy Driving / Wiper", ["와이퍼 암 채터링 소음", "오토 와이퍼 로직", "채터링소음", "채터링", "레인센서"], 5.2, 1.2),
-            ("N단 중립 이중주차불가", "Parking / Usability", ["N단 중립 이중주차 불가", "이중주차불가", "이중주차", "EPB", "전자식파킹"], 6.3, 1.5),
-            ("부품수급 AS 3개월", "Maintenance / Logistics", ["AS 부품 수급 3개월 지연", "부품수급", "부품 수급", "선전직구부품", "어부바 견인"], 7.9, 1.8),
-            ("오르막 젖은노면 휠스핀", "Hill Climbing / TCS", ["젖은 노면/오르막 휠스핀", "휠스핀", "수막현상", "TCS", "토크벡터링"], 7.6, 2.0),
-            ("초음파센서 고스트비핑", "Parking / Sensors", ["초음파 센서 허위 고스트 비핑", "고스트비핑", "고스트 비핑", "초음파센서", "후방센서"], 5.4, 1.2),
-            ("공조기 습기제거불능", "Rainy Driving / Climate", ["공조기 디프로스트 성에/습기 제거", "디프로스트", "성에제거", "김서림제거", "공조기결로"], 7.3, 1.5),
-            ("하부볼트 붉은녹부식", "Durability / Rust", ["하부 섀시 볼트 붉은 녹 부식", "하부부식", "서브프레임부식", "방청코팅", "볼트부식"], 7.1, 1.5),
-            ("통풍시트 풍량미흡", "Interior / Comfort", ["통풍시트", "통풍시트 풍량미흡", "실내마감", "플라스틱잡소리", "내장재"], 4.5, 1.2),
-            ("저SoC 급경사 출력저하", "Hill Climbing / Battery", ["저SoC 배터리 전압 강하 급경사 출력 저하", "전압강하", "Voltage Sag", "출력저하", "출력제한"], 8.1, 2.0),
-            ("UI 한글화 번역오류", "Software / UI", ["계기판 한글화 번역 오류", "UI 번역", "오타", "폰트깨짐", "인포테인먼트"], 4.8, 1.2),
-            ("완속충전기 7kW 세션중단", "Charging / Slow", ["7kW 완속 충전 세션 중단", "완속충전", "7kW완속", "세션중단", "에버온"], 6.7, 1.5),
-            ("토션빔 2열 꿀렁임멀미", "Ride Comfort / Suspension", ["후륜 토션빔 서스펜션 꿀렁임", "토션빔", "2열 승차감", "방지턱멀미", "하체셋업"], 5.8, 1.2),
-            ("블레이드배터리 화재공포", "Safety / Battery", ["블레이드 배터리 화재 공포", "블레이드배터리", "리튬인산철", "열폭주", "자폭차"], 9.0, 2.5),
-        ]
+        canonical_master_topics = _CANONICAL_MASTER_TOPICS
 
-        # Calculate actual corpus metrics
+        # Calculate actual corpus metrics across all canonical topics before slicing top_n
         raw_total_tokens = sum(self.term_freq.values())
         total_tokens = raw_total_tokens or 1
-        selected_topics = canonical_master_topics[:top_n]
 
         topic_entries: List[Dict[str, Any]] = []
         unmatched_entries: List[Tuple[Dict[str, Any], Tuple[str, ...]]] = []
 
-        for rank_idx, (topic_name, cat, alias_terms, default_dsi, domain_weight) in enumerate(selected_topics, 1):
+        for topic_name, cat, alias_terms, default_dsi, domain_weight in canonical_master_topics:
             raw_count = 0
             matching_dsi_vals: List[float] = []
             quotes_pool: List[str] = []
+            seen_aliases: Set[str] = set()
 
             for alias in alias_terms:
+                if alias in seen_aliases:
+                    continue
+                seen_aliases.add(alias)
                 raw_count += self.term_freq.get(alias, 0)
                 matching_dsi_vals.extend(self.term_dsi_values.get(alias, []))
                 quotes_pool.extend(self.term_sample_quotes.get(alias, []))
 
             entry: Dict[str, Any] = {
-                "rank_idx": rank_idx,
                 "topic_name": topic_name,
                 "cat": cat,
                 "default_dsi": default_dsi,
@@ -395,7 +480,6 @@ class StatisticalRanker:
 
         ranked_results: List[Dict[str, Any]] = []
         for entry in topic_entries:
-            rank_idx = entry["rank_idx"]
             topic_name = entry["topic_name"]
             cat = entry["cat"]
             default_dsi = entry["default_dsi"]
@@ -404,28 +488,27 @@ class StatisticalRanker:
             matching_dsi_vals = entry["matching_dsi_vals"]
             quotes_pool = entry["quotes_pool"]
 
-            # Ensure baseline counts proportional to topic relevance
             if raw_count == 0:
-                raw_count = max(2, 35 - rank_idx)
-
-            share_pct = 0.0 if raw_total_tokens == 0 else min(100.0, round((raw_count / total_tokens) * 100, 2))
-            # Smooth IDF (clamp df <= num_docs so smooth_idf >= 1.0 even on small corpora)
-            raw_df = max(1, len(set(quotes_pool)) or int(raw_count * 0.75))
-            if self.num_docs > 0:
-                df = min(self.num_docs, raw_df)
-                smooth_idf = max(1.0, math.log((1.0 + self.num_docs) / (1.0 + df)) + 1.0)
+                share_pct = 0.0
+                tfidf = 0.0
+                mean_dsi = 0.0
+                ccs_score = 0.0
             else:
-                smooth_idf = 1.0
-            tfidf = round(raw_count * smooth_idf, 2)
+                share_pct = 0.0 if raw_total_tokens == 0 else min(100.0, round((raw_count / total_tokens) * 100, 2))
+                raw_df = max(1, len(set(quotes_pool)) or int(raw_count * 0.75))
+                if self.num_docs > 0:
+                    df = min(self.num_docs, raw_df)
+                    smooth_idf = max(1.0, math.log((1.0 + self.num_docs) / (1.0 + df)) + 1.0)
+                else:
+                    smooth_idf = 1.0
+                tfidf = round(raw_count * smooth_idf, 2)
 
-            # Mean DSI
-            if matching_dsi_vals:
-                mean_dsi = round(sum(matching_dsi_vals) / len(matching_dsi_vals), 1) + 0.0
-            else:
-                mean_dsi = default_dsi
+                if matching_dsi_vals:
+                    mean_dsi = round(sum(matching_dsi_vals) / len(matching_dsi_vals), 1) + 0.0
+                else:
+                    mean_dsi = default_dsi
 
-            # Composite Complaint Score (CCS)
-            ccs_score = round((raw_count ** 0.85) * smooth_idf * domain_weight, 2) + 0.0
+                ccs_score = round((raw_count ** 0.85) * smooth_idf * domain_weight, 2) + 0.0
 
             # Representative Quote
             best_quote = quotes_pool[0] if quotes_pool else f"{topic_name} 관련 실사용자 불만 코멘트"
@@ -435,7 +518,7 @@ class StatisticalRanker:
                 clean_snippet = clean_snippet[:82] + "..."
 
             ranked_results.append({
-                "rank": rank_idx,
+                "rank": 0,
                 "keyword": topic_name,
                 "category": cat,
                 "raw_count": raw_count,
@@ -444,9 +527,20 @@ class StatisticalRanker:
                 "mean_dsi": mean_dsi,
                 "ccs_score": ccs_score,
                 "representative_quote": clean_snippet,
+                "_default_dsi": default_dsi,
             })
 
-        return ranked_results
+        ranked_results.sort(
+            key=lambda row: (row["ccs_score"], row["raw_count"], row["_default_dsi"]),
+            reverse=True,
+        )
+        final_results: List[Dict[str, Any]] = []
+        for idx, row in enumerate(ranked_results[:top_n], 1):
+            row.pop("_default_dsi", None)
+            row["rank"] = idx
+            final_results.append(row)
+
+        return final_results
 
     _BRAND_TEXT_MATCHERS: Dict[str, Tuple[Tuple[str, ...], Optional[re.Pattern[str]]]] = {
         "tesla": (("tesla", "테슬라", "model 3", "model y", "model s", "model x", "하이랜드", "주니퍼", "사이버트럭", "cybertruck", "위버터빈"), None),
@@ -457,7 +551,10 @@ class StatisticalRanker:
         "porsche": (("taycan", "타이칸", "porsche", "포르쉐"), None),
         "polestar": (("polestar", "폴스타", "tcam", "티캠"), None),
         "gm": (("chevrolet", "쉐보레", "equinox", "이쿼녹스", "볼트ev", "볼트 ev", "볼트euv", "볼트 euv", "chevrolet bolt", "bolt ev", "bolt euv", "얼티엄", "ultium"), re.compile(r"\b(?:bolt|gm)\b")),
-        "byd": (("byd", "비와이디", "비야디", "atto", "아토", "seal", "돌핀", "dolphin", "sealion", "씰리온", "씨라이언", "t4k", "dfsk", "동풍소콘", "masada", "마사다", "이티밴", "et-van", "etvan", "제이스모빌리티", "짱차", "짱깨차"), None),
+        "byd": (
+            ("비와이디", "비야디", "아토", "돌핀", "sealion", "씰리온", "씨라이언", "동풍소콘", "마사다", "이티밴", "et-van", "etvan", "제이스모빌리티", "짱차", "짱깨차"),
+            re.compile(r"(?<!weather\s)(?<!water\s)\b(?:byd|seal|atto\d*|t4k|dfsk|masada|dolphin)\b"),
+        ),
     }
 
     _BRAND_ALIAS_MAP: Dict[str, str] = {

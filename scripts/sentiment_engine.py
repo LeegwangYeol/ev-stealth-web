@@ -30,9 +30,9 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 try:
-    from scripts.domain_tokenizer import DomainTokenizer
+    from scripts.domain_tokenizer import BASE_AUTOMOTIVE_LEXICON, DomainTokenizer
 except ImportError:
-    from domain_tokenizer import DomainTokenizer
+    from domain_tokenizer import BASE_AUTOMOTIVE_LEXICON, DomainTokenizer
 
 
 @dataclass
@@ -192,11 +192,52 @@ class SentimentEngine:
         (("단차", "누수", "웨더스트립", "워터파크"), 7.8, "차체 단차로 인한 풍절음 및 빗물 누수"),
     )
 
+    _POST_NEGATORS: Set[str] = {"없음", "아님", "불가"}
+    _CLAUSE_DELIM_CHARS: Tuple[str, ...] = (".", ",", "!", "?", ";", ":")
+    _ZERO_PCT_RE = re.compile(r"(?<!\d)0%")
+
     def __init__(self, tokenizer: Optional[DomainTokenizer] = None):
         self.tokenizer = tokenizer or DomainTokenizer()
+        self._polarity_compact: Dict[str, float] = {}
+        self._build_polarity_index()
 
-    @staticmethod
+    def _build_polarity_index(self) -> None:
+        """Build spaceless and canonical-name polarity lookup indices."""
+        for k, v in self.POLARITY_LEXICON.items():
+            self._polarity_compact[k.replace(" ", "")] = v
+        for term, _cat, _weight, canon in BASE_AUTOMOTIVE_LEXICON:
+            pol = self.POLARITY_LEXICON.get(term)
+            if pol is None:
+                pol = self._polarity_compact.get(term.replace(" ", ""))
+            if pol is not None and canon:
+                self._polarity_compact.setdefault(canon, pol)
+                self._polarity_compact.setdefault(canon.replace(" ", ""), pol)
+
+    def _lookup_polarity(self, stem: str, raw: str) -> Optional[float]:
+        """Look up polarity across exact, punctuation-trimmed, spaceless, and canonical keys."""
+        for candidate in (stem, raw):
+            if not candidate:
+                continue
+            pol = self.POLARITY_LEXICON.get(candidate)
+            if pol is not None:
+                return pol
+            trimmed = candidate.rstrip(".,!?;:")
+            if trimmed:
+                pol = self.POLARITY_LEXICON.get(trimmed)
+                if pol is not None:
+                    return pol
+                compact = trimmed.replace(" ", "")
+                pol = self._polarity_compact.get(compact)
+                if pol is not None:
+                    return pol
+                pol = self._polarity_compact.get(trimmed)
+                if pol is not None:
+                    return pol
+        return None
+
+    @classmethod
     def _apply_dsi_rules(
+        cls,
         raw: str,
         stem: str,
         current_score: float,
@@ -207,10 +248,21 @@ class SentimentEngine:
         raw_compact = raw.replace(" ", "")
         stem_compact = stem.replace(" ", "")
         for keywords, weight, label in rules:
-            if any(
-                kw in stem or kw in raw or kw in stem_compact or kw in raw_compact
-                for kw in keywords
-            ):
+            matched = False
+            for kw in keywords:
+                if kw == "0%":
+                    if (
+                        cls._ZERO_PCT_RE.search(stem)
+                        or cls._ZERO_PCT_RE.search(raw)
+                        or cls._ZERO_PCT_RE.search(stem_compact)
+                        or cls._ZERO_PCT_RE.search(raw_compact)
+                    ):
+                        matched = True
+                        break
+                elif kw in stem or kw in raw or kw in stem_compact or kw in raw_compact:
+                    matched = True
+                    break
+            if matched:
                 detected_complaints.append(label)
                 return max(current_score, weight)
         return current_score
@@ -252,9 +304,12 @@ class SentimentEngine:
         total_score = 0.0
         score_count = 0
         current_multiplier = 1.0
+        applied_multiplier: Optional[float] = None
         negate_flag = False
         negation_detected = False
         concessive_multiplier = 1.0
+        last_scored_delta: Optional[float] = None
+        last_scored_was_negated = False
 
         detected_complaints: List[str] = []
 
@@ -272,11 +327,27 @@ class SentimentEngine:
             stem = str(tok.get("stem") or "")
             cat = str(tok.get("category") or "")
 
+            raw_stripped = raw.strip()
+            ends_clause = raw_stripped.endswith(self._CLAUSE_DELIM_CHARS)
+            raw_clean = raw_stripped.rstrip(".,!?;:")
+            stem_clean = stem.strip().rstrip(".,!?;:")
+
+            if raw_stripped in self._CLAUSE_DELIM_CHARS:
+                negate_flag = False
+                current_multiplier = 1.0
+                last_scored_delta = None
+                last_scored_was_negated = False
+                continue
+
             # 1. Concessive Transition Check
-            if raw in self.CONCESSIVES or stem in self.CONCESSIVES:
+            if raw_clean in self.CONCESSIVES or stem_clean in self.CONCESSIVES:
                 # Downweight preceding clauses, boost subsequent clauses
                 total_score *= 0.5
                 concessive_multiplier = 1.5
+                negate_flag = False
+                current_multiplier = 1.0
+                last_scored_delta = None
+                last_scored_was_negated = False
                 continue
 
             # Expand unified negated_predicate tokens emitted by DomainTokenizer._unify_negations
@@ -293,25 +364,47 @@ class SentimentEngine:
                     negate_flag = True
                     negation_detected = True
 
-                base_pol = self._lookup_predicate_polarity(pred_stem, pred_raw)
+                base_pol = self._lookup_predicate_polarity(pred_stem.rstrip(".,!?;:"), pred_raw.rstrip(".,!?;:"))
+            elif raw_clean in self._POST_NEGATORS or stem_clean in self._POST_NEGATORS:
+                # Post-positioned Korean negator ('없음', '아님', '불가') applies backward to preceding scored clause
+                negation_detected = True
+                if last_scored_delta is not None and not last_scored_was_negated:
+                    inverted = max(-1.0, min(1.0, last_scored_delta * -0.85))
+                    total_score = total_score - last_scored_delta + inverted
+                    last_scored_delta = inverted
+                    last_scored_was_negated = True
+                negate_flag = False
+                current_multiplier = 1.0
+                base_pol = None
             else:
                 # 2. Intensifier / Diminisher Check
-                updated_mult = self._update_intensifier(raw, stem, current_multiplier)
+                updated_mult = self._update_intensifier(raw_clean, stem_clean, current_multiplier)
                 if updated_mult is not None:
                     current_multiplier = updated_mult
+                    if ends_clause:
+                        negate_flag = False
+                        current_multiplier = 1.0
+                        last_scored_delta = None
+                        last_scored_was_negated = False
                     continue
 
                 # 3. Negator Check
-                if raw in self.NEGATORS or stem in self.NEGATORS:
+                if raw_clean in self.NEGATORS or stem_clean in self.NEGATORS:
                     negate_flag = True
                     negation_detected = True
+                    if ends_clause:
+                        negate_flag = False
+                        current_multiplier = 1.0
+                        last_scored_delta = None
+                        last_scored_was_negated = False
                     continue
 
                 # 4. Sentiment Polarity Lookup
-                base_pol = self.POLARITY_LEXICON.get(stem, self.POLARITY_LEXICON.get(raw, None))
+                base_pol = self._lookup_polarity(stem, raw)
 
             if base_pol is not None:
                 effective_score = base_pol * current_multiplier * concessive_multiplier
+                was_negated_here = negate_flag
                 if negate_flag:
                     effective_score *= -0.85
                     negate_flag = False
@@ -320,7 +413,17 @@ class SentimentEngine:
                 effective_score = max(-1.0, min(1.0, effective_score))
                 total_score += effective_score
                 score_count += 1
+                last_scored_delta = effective_score
+                last_scored_was_negated = was_negated_here
+                if current_multiplier != 1.0:
+                    if applied_multiplier is None or abs(current_multiplier - 1.0) >= abs(applied_multiplier - 1.0):
+                        applied_multiplier = current_multiplier
                 current_multiplier = 1.0
+            elif cat == "negated_predicate":
+                negate_flag = False
+                current_multiplier = 1.0
+                last_scored_delta = None
+                last_scored_was_negated = False
 
             # 5. DSI Multi-Dimensional Attribute Scoring
             s_safety = self._apply_dsi_rules(raw, stem, s_safety, self._DSI_SAFETY_RULES, detected_complaints)
@@ -328,6 +431,12 @@ class SentimentEngine:
             s_economic = self._apply_dsi_rules(raw, stem, s_economic, self._DSI_ECONOMIC_RULES, detected_complaints)
             s_social = self._apply_dsi_rules(raw, stem, s_social, self._DSI_SOCIAL_RULES, detected_complaints)
             s_convenience = self._apply_dsi_rules(raw, stem, s_convenience, self._DSI_CONVENIENCE_RULES, detected_complaints)
+
+            if ends_clause:
+                negate_flag = False
+                current_multiplier = 1.0
+                last_scored_delta = None
+                last_scored_was_negated = False
 
         # Compute Final Polarity
         if score_count > 0:
@@ -378,7 +487,7 @@ class SentimentEngine:
             dsi_score=dsi_score,
             dsi_breakdown=breakdown,
             detected_complaints=unique_complaints,
-            intensity_multiplier=current_multiplier,
+            intensity_multiplier=applied_multiplier if applied_multiplier is not None else current_multiplier,
             negation_flag=negation_detected
         )
 

@@ -675,20 +675,18 @@ class DCInsideScraper:
         def _parse_dc_full_date(fragment: str) -> str:
             if not fragment:
                 return ""
-            m4 = re.search(
-                r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
+            for m4 in re.finditer(
+                r"(?<!\d)(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
                 fragment,
-            )
-            if m4:
+            ):
                 y, mo, da, tm = m4.groups()
                 if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
                     base = f"{y}-{int(mo):02d}-{int(da):02d}"
                     return f"{base} {tm}" if tm else base
-            m2 = re.search(
+            for m2 in re.finditer(
                 r"(?<!\d)(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s]+(\d{2}:\d{2}(?::\d{2})?))?",
                 fragment,
-            )
-            if m2:
+            ):
                 y2, mo, da, tm = m2.groups()
                 if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
                     base = f"20{y2}-{int(mo):02d}-{int(da):02d}"
@@ -726,9 +724,9 @@ class DCInsideScraper:
                         break
         if not published_at:
             header_region = body_html_region.split("writing_view_box", 1)[0]
-            published_at = _parse_dc_full_date(header_region)
+            published_at = _parse_dc_full_date(clean_html_text(header_region))
         if not published_at:
-            published_at = _parse_dc_full_date(body_html_region) or partial_date
+            published_at = partial_date or _parse_dc_full_date(clean_html_text(body_html_region))
 
         view_count = 0
         count_html = extract_first_balanced_tag(

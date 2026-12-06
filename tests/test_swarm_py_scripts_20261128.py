@@ -65,7 +65,7 @@ def test_run_tracker_sync_defect_reports_sanitizes_invalid_timeouts(tmp_path: Pa
     captured: list[tuple[float, float]] = []
 
     class RecordingLock:
-        def __init__(self, path, timeout=15.0, stale_timeout=60.0):
+        def __init__(self, path, timeout=15.0, stale_timeout=60.0, **kwargs):
             captured.append((timeout, stale_timeout))
 
         def __enter__(self):
@@ -80,19 +80,22 @@ def test_run_tracker_sync_defect_reports_sanitizes_invalid_timeouts(tmp_path: Pa
             (float("nan"), float("inf")),
             (-5.0, 0.0),
         ]:
+            captured.clear()
             run_tracker.sync_defect_reports(
                 root_dir=data_dir,
                 web_dir=web_dir,
                 lock_timeout=bad_t,  # type: ignore[arg-type]
                 stale_timeout=bad_s,  # type: ignore[arg-type]
             )
+            assert captured
+            assert all(pair == (15.0, 60.0) for pair in captured)
 
+        captured.clear()
         run_tracker.sync_defect_reports(
             root_dir=data_dir,
             web_dir=web_dir,
             lock_timeout=0.25,
             stale_timeout=0.5,
         )
-
-    assert captured[:3] == [(15.0, 60.0), (15.0, 60.0), (15.0, 60.0)]
-    assert captured[3] == (0.25, 0.5)
+        assert captured
+        assert all(pair == (0.25, 0.5) for pair in captured)

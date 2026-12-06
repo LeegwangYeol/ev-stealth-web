@@ -137,6 +137,7 @@ class CommunityDataMiningOrchestrator:
         # 1. Bobaedream Mining
         if "bobaedream" in target_platforms:
             logger.info(">>> [1/4] Mining Bobaedream Forums across 7 boards...")
+            seen_bobae_urls = set()
             for b_code in list(BOBAE_BOARDS.keys()):
                 for kw in target_keywords[:2]:
                     logger.info(f"Searching Bobaedream [{b_code}] for '{kw}' with polite jitter...")
@@ -145,7 +146,13 @@ class CommunityDataMiningOrchestrator:
                         try:
                             items = self.bobae_scraper.search_board(b_code, kw, max_pages=1)
                             for item in items[:limit_per_target]:
-                                post_data = self.bobae_scraper.fetch_post_detail(item["url"])
+                                if not isinstance(item, dict):
+                                    continue
+                                item_url = str(item.get("url") or "").strip()
+                                if not item_url or item_url in seen_bobae_urls:
+                                    continue
+                                seen_bobae_urls.add(item_url)
+                                post_data = self.bobae_scraper.fetch_post_detail(item_url)
                                 if post_data:
                                     recs = self.bobae_scraper.extract_complaint_records(
                                         post_data, board_name=BOBAE_BOARDS.get(b_code)
@@ -222,18 +229,28 @@ class CommunityDataMiningOrchestrator:
                         c_items = self.cafe_miner.mine_clien(keyword=kw, max_pages=1)
                         for item in [*p_items[:limit_per_target], *c_items[:limit_per_target]]:
                             if isinstance(item, ComplaintRecord):
+                                rec_url = str(item.post_url or "").strip()
+                                if rec_url and rec_url in seen_cafe_urls:
+                                    continue
+                                if rec_url:
+                                    seen_cafe_urls.add(rec_url)
                                 mined_records.append(item)
                                 continue
                             if not isinstance(item, dict):
                                 continue
-                            if "raw_quote" in item:
-                                mined_records.append(item)
-                                continue
-                            item_url = str(item.get("url") or "").strip()
+                            item_url = str(item.get("post_url") or item.get("url") or "").strip()
                             if item_url and item_url in seen_cafe_urls:
                                 continue
                             if item_url:
                                 seen_cafe_urls.add(item_url)
+                            if "raw_quote" in item:
+                                raw_payload = dict(item)
+                                if item_url and not raw_payload.get("post_url"):
+                                    raw_payload["post_url"] = item_url
+                                rec = self.cafe_miner.normalize_record(raw_payload)
+                                if rec is not None:
+                                    mined_records.append(rec)
+                                continue
                             title = str(item.get("title") or "").strip()
                             if not title:
                                 continue
@@ -355,7 +372,8 @@ def main():
     )
 
     print(f"\n[SUCCESS] Successfully generated and verified {len(records)} complaint records.")
-    print(f"Output saved to: {args.output}")
+    if not args.dry_run:
+        print(f"Output saved to: {args.output}")
 
 
 if __name__ == "__main__":
