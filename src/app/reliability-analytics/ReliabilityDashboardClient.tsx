@@ -386,7 +386,7 @@ const BrandRankingItem = React.memo(function BrandRankingItem({
       {/* Pure CSS Bar */}
       <div
         aria-hidden="true"
-        className="w-full bg-slate-200 border border-slate-300 rounded-full h-3.5 overflow-hidden relative"
+        className="w-full bg-slate-200 border border-slate-500 rounded-full h-3.5 overflow-hidden relative"
       >
         <div
           className={`h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${barColor}`}
@@ -573,6 +573,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   const activeTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const suppressTooltipOnFocusRef = React.useRef<boolean>(false);
+  const suppressRadarTooltipOnFocusRef = React.useRef<boolean>(false);
 
   // Defensive fallbacks for database collections and metadata
   const metadata = useMemo(
@@ -1126,13 +1127,29 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        const wasInTooltip = Boolean(
+          document.activeElement &&
+            document.getElementById('radar-compare-tooltip')?.contains(document.activeElement)
+        );
+        const returnFocusId = activeRadarCode ? `radar-axis-${activeRadarCode}` : null;
         setPinnedRadarCategory(null);
         setHoveredRadarCategory(null);
+        if (wasInTooltip && returnFocusId) {
+          const axisEl = document.getElementById(returnFocusId);
+          if (axisEl) {
+            suppressRadarTooltipOnFocusRef.current = true;
+            try {
+              axisEl.focus();
+            } finally {
+              suppressRadarTooltipOnFocusRef.current = false;
+            }
+          }
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasActiveRadar, activeChartTab]);
+  }, [hasActiveRadar, activeChartTab, activeRadarCode]);
 
   // Escape key listener to dismiss hovered SVG brand detail card
   const hoveredSvgBrandId = hoveredSvgBrand?.id || null;
@@ -1888,7 +1905,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-a-select"
                       value={brandAObj?.id || compareBrandA}
                       onChange={(e) => setCompareBrandA(e.target.value)}
-                      className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
+                      className="w-full bg-white border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
                         <option key={`compare-a-${b.id}`} value={b.id}>
@@ -1906,7 +1923,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-b-select"
                       value={brandBObj?.id || compareBrandB}
                       onChange={(e) => setCompareBrandB(e.target.value)}
-                      className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 min-h-[44px]"
+                      className="w-full bg-white border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
                         <option key={`compare-b-${b.id}`} value={b.id}>
@@ -2079,8 +2096,12 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         onMouseEnter={() => setHoveredRadarCategory(axis.code)}
                         onMouseLeave={() => setHoveredRadarCategory((prev) => (prev === axis.code ? null : prev))}
                         onFocus={() => {
-                          setHoveredRadarCategory(axis.code);
                           setFocusedRadarCategory(axis.code);
+                          if (suppressRadarTooltipOnFocusRef.current) {
+                            suppressRadarTooltipOnFocusRef.current = false;
+                            return;
+                          }
+                          setHoveredRadarCategory(axis.code);
                         }}
                         onBlur={() => {
                           setHoveredRadarCategory((prev) => (prev === axis.code ? null : prev));
@@ -2175,6 +2196,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
 
                 {/* Interactive Tooltip Popover for Active Category */}
                 <div
+                  id="radar-compare-tooltip"
                   className={
                     activeRadarItem
                       ? 'mt-4 p-4 bg-slate-800 text-white rounded-xl border border-slate-700 shadow-xl text-xs space-y-2 animate-fade-in motion-reduce:animate-none'
@@ -2320,7 +2342,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         aria-valuemax={100}
                         aria-label={`${brandAObj.name_ko} 종합 DSI 지수`}
                         aria-valuetext={`${safeDsiA}점`}
-                        className="w-full bg-slate-200 border border-slate-300 rounded-full h-3 overflow-hidden"
+                        className="w-full bg-slate-200 border border-slate-500 rounded-full h-3 overflow-hidden"
                       >
                         <div
                           className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsiA)}`}
@@ -2342,7 +2364,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         aria-valuemax={100}
                         aria-label={`${brandAObj.name_ko} 치명 결함율`}
                         aria-valuetext={`${safeCritA}%`}
-                        className="w-full bg-slate-200 border border-slate-300 rounded-full h-2.5 overflow-hidden"
+                        className="w-full bg-slate-200 border border-slate-500 rounded-full h-2.5 overflow-hidden"
                       >
                         <div
                           className="h-full rounded-full bg-rose-600 transition-all duration-300 motion-reduce:transition-none"
@@ -2409,7 +2431,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         aria-valuemax={100}
                         aria-label={`${brandBObj.name_ko} 종합 DSI 지수`}
                         aria-valuetext={`${safeDsiB}점`}
-                        className="w-full bg-slate-200 border border-slate-300 rounded-full h-3 overflow-hidden"
+                        className="w-full bg-slate-200 border border-slate-500 rounded-full h-3 overflow-hidden"
                       >
                         <div
                           className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsiB)}`}
@@ -2431,7 +2453,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                         aria-valuemax={100}
                         aria-label={`${brandBObj.name_ko} 치명 결함율`}
                         aria-valuetext={`${safeCritB}%`}
-                        className="w-full bg-slate-200 border border-slate-300 rounded-full h-2.5 overflow-hidden"
+                        className="w-full bg-slate-200 border border-slate-500 rounded-full h-2.5 overflow-hidden"
                       >
                         <div
                           className="h-full rounded-full bg-rose-600 transition-all duration-300 motion-reduce:transition-none"
@@ -2625,7 +2647,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
               aria-describedby="reliability-search-hint"
               aria-label="차종, 브랜드, 결함 증상 검색"
               placeholder="차종명, 브랜드, 결함 증상(ICCU, 배터리, 옥토밸브, 백색가루 등) 검색..."
-              className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus:bg-white transition placeholder-slate-500"
+              className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-slate-50 border border-slate-500 rounded-xl text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus:bg-white transition placeholder-slate-500"
             />
             <span id="reliability-search-hint" className="sr-only">
               검색어를 입력하면 실시간으로 차종 목록이 필터링됩니다. ESC 키를 누르면 검색어가 초기화됩니다.
@@ -2719,7 +2741,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
             id="mobile-brand-filter-select"
             value={selectedBrand}
             onChange={(e) => setSelectedBrand(e.target.value)}
-            className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
+            className="w-full bg-slate-50 border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
           >
             <option value="ALL">전체 브랜드 ({allModels.length}개 차종)</option>
             {brands.map((b) => (
@@ -3060,7 +3082,7 @@ const ModelCardItem = React.memo(function ModelCardItem({ model }: ModelCardItem
             aria-label={`${model.brand_name_ko} ${model.name} 평균 결함 심각도 지수 DSI`}
             aria-valuetext={`${safeDsi.toFixed(1)}점 (${dsiInfo.label})`}
             aria-describedby={`model-dsi-desc-${model.id}`}
-            className="w-full bg-slate-200 border border-slate-300 rounded-full h-2.5 overflow-hidden"
+            className="w-full bg-slate-200 border border-slate-500 rounded-full h-2.5 overflow-hidden"
           >
             <div
               className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${getHighContrastDsiBarBgClass(safeDsi)}`}

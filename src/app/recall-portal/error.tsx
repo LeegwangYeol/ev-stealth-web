@@ -116,21 +116,21 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
           <Link
             href="/subsidy-tracker"
             prefetch={true}
-            className="hover:text-amber-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="hover:text-amber-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-700"
           >
             <span aria-hidden="true">⚡</span> 보조금 실시간 소진율
           </Link>
           <Link
             href="/pdi-checklist"
             prefetch={false}
-            className="hover:text-cyan-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            className="hover:text-cyan-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700"
           >
             <span aria-hidden="true">✅</span> PDI 체크리스트
           </Link>
           <Link
             href="/depreciation-calculator"
             prefetch={true}
-            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
           >
             <span aria-hidden="true">📉</span> 감가상각 시뮬레이터
           </Link>

@@ -33,6 +33,7 @@ import argparse
 from collections import Counter
 import contextlib
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import logging
@@ -41,6 +42,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -86,8 +88,10 @@ sys.path.insert(0, str(_LOCAL_PKG_ROOT))
 try:
     from tracker.atomic_writer import (
         FileLock,
+        _resolve_leaf_target,
         cleanup_stale_lock_files,
         durable_fsync,
+        get_lock_path,
         is_corrupted_or_quarantined_filename,
         quarantine_corrupted_file,
     )
@@ -98,6 +102,19 @@ except ImportError:
     durable_fsync = os.fsync  # type: ignore
     is_corrupted_or_quarantined_filename = lambda p: False  # type: ignore
     quarantine_corrupted_file = lambda p: p  # type: ignore
+
+    def _resolve_leaf_target(target_path: Union[str, Path]) -> Path:
+        """Resolve parent directory symlinks without dereferencing a leaf file symlink."""
+        p = Path(target_path)
+        if not p.name or p.name in (".", ".."):
+            return p.resolve()
+        return p.parent.resolve() / p.name
+
+    def get_lock_path(target_path: Union[str, Path]) -> Path:
+        """Return a deterministic temporary lock file path for a target file path."""
+        dest = _resolve_leaf_target(target_path)
+        digest = hashlib.sha256(str(dest).encode("utf-8")).hexdigest()[:16]
+        return Path(tempfile.gettempdir()) / f".ev_atomic_{digest}.lock"
 
 DEFAULT_LOCK_TIMEOUT = 15.0
 DEFAULT_STALE_TIMEOUT = 60.0
@@ -735,18 +752,58 @@ def _reject_json_constant(constant: str) -> Any:
     raise ValueError(f"Non-standard JSON constant: {constant}")
 
 
+def _is_leaf_symlink(path_obj: Path) -> bool:
+    """Return True if path_obj or its leaf within resolved parent is a symlink."""
+    if os.path.islink(path_obj):
+        return True
+    try:
+        if path_obj.name and path_obj.name not in (".", ".."):
+            return os.path.islink(path_obj.parent.resolve() / path_obj.name)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return False
+
+
+def _read_regular_file_bytes(path_obj: Path) -> Tuple[bytes, os.stat_result]:
+    """Read raw bytes from a non-symlink regular file using O_NOFOLLOW."""
+    if os.path.islink(path_obj):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {path_obj}")
+    leaf_p = _resolve_leaf_target(path_obj)
+    if os.path.islink(leaf_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {leaf_p}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(str(leaf_p), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, f"Path is not a regular file: {leaf_p}")
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            return f.read(), st
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def _validate_and_load_reports_file(path: Union[str, Path]) -> Optional[Tuple[List[Dict[str, Any]], Dict[str, Any]]]:
     """Validate and parse defect report JSON file in a single pass, returning (reports, metadata) or None."""
     if not path or not isinstance(path, (str, os.PathLike)):
         return None
     p = Path(path)
-    if is_corrupted_or_quarantined_filename(p):
+    if is_corrupted_or_quarantined_filename(p) or _is_leaf_symlink(p):
         return None
     try:
-        if not p.is_file() or p.stat().st_size == 0:
+        if not p.is_file():
             return None
-        with open(p, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        raw_bytes, st = _read_regular_file_bytes(p)
+        if st.st_size == 0 or not raw_bytes.strip():
+            return None
+        data = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
         if isinstance(data, dict):
             reports = data.get("reports")
             if isinstance(reports, list) and all(isinstance(item, dict) for item in reports):
@@ -768,8 +825,11 @@ def validate_reports_file(path: Union[str, Path]) -> bool:
 
 def load_reports_from_file(path: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Load defect reports and top-level metadata from file."""
-    with open(path, "r", encoding="utf-8-sig") as f:
-        data = json.load(f, parse_constant=_reject_json_constant)
+    p = Path(path)
+    if _is_leaf_symlink(p):
+        raise OSError(errno.ELOOP, f"Refusing to load symlink path: {p}")
+    raw_bytes, _ = _read_regular_file_bytes(p)
+    data = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
     if isinstance(data, dict):
         reports = data.get("reports", [])
         meta = {k: v for k, v in data.items() if k != "reports"}
@@ -958,7 +1018,7 @@ def sync_defect_reports(
     seen_targets: Set[str] = set()
     for p in [root_reports_path, web_reports_path] + additional_paths:
         try:
-            p_key = str(p.resolve())
+            p_key = str(_resolve_leaf_target(p))
         except (OSError, RuntimeError):
             p_key = str(p.absolute())
         if p_key not in seen_targets:
@@ -991,29 +1051,47 @@ def sync_defect_reports(
 
     written_paths: List[str] = []
 
-    # Acquire advisory file lock
-    lock_ctx = FileLock(sync_lock_path, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout) if FileLock else None
+    # Acquire advisory file lock on sync lock + sorted per-target locks
+    with contextlib.ExitStack() as lock_stack:
+        if FileLock is not None:
+            sync_lk = lock_stack.enter_context(
+                FileLock(sync_lock_path, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout)
+            )
+            if not getattr(sync_lk, "acquired", True):
+                msg = f"Timed out acquiring sync lock at {sync_lock_path}; aborting sync_defect_reports."
+                logger.warning(msg)
+                raise TimeoutError(msg)
 
-    with lock_ctx if lock_ctx else contextlib.nullcontext():
-        if lock_ctx is not None and not getattr(lock_ctx, "acquired", True):
-            msg = f"Timed out acquiring sync lock at {sync_lock_path}; aborting sync_defect_reports."
-            logger.warning(msg)
-            raise TimeoutError(msg)
+            canonical_target_locks = sorted({str(get_lock_path(p)) for p in all_target_paths})
+            for tlp in canonical_target_locks:
+                tlk = lock_stack.enter_context(
+                    FileLock(tlp, timeout=safe_lock_timeout, stale_timeout=safe_stale_timeout)
+                )
+                if not getattr(tlk, "acquired", True):
+                    msg = f"Timed out acquiring target lock at {tlp}; aborting sync_defect_reports."
+                    logger.warning(msg)
+                    raise TimeoutError(msg)
 
-        # Discover and sort candidate source files
-        existing_candidates = [p for p in all_target_paths if p.is_file()]
+        # Discover and sort candidate source files (skipping leaf symlinks)
+        existing_candidates: List[Path] = []
+        for p in all_target_paths:
+            if _is_leaf_symlink(p):
+                logger.warning("Skipping symlink defect report candidate path: %s", p)
+                continue
+            if p.is_file():
+                existing_candidates.append(p)
 
         valid_sources: List[Path] = []
         cached_sources: Dict[Path, Tuple[List[Dict[str, Any]], Dict[str, Any], float]] = {}
         for cand in existing_candidates:
-            if is_corrupted_or_quarantined_filename(cand):
+            if is_corrupted_or_quarantined_filename(cand) or _is_leaf_symlink(cand):
                 continue
             loaded = _validate_and_load_reports_file(cand)
             if loaded is not None:
                 reps, meta = loaded
                 valid_sources.append(cand)
                 try:
-                    cached_sources[cand] = (reps, meta, cand.stat().st_mtime)
+                    cached_sources[cand] = (reps, meta, cand.lstat().st_mtime)
                 except OSError:
                     cached_sources[cand] = (reps, meta, 0.0)
             elif quarantine_corrupted:
@@ -1075,11 +1153,14 @@ def sync_defect_reports(
         candidate_destinations = [primary_source] if dedup_only else all_target_paths
         destinations_to_write: List[Path] = []
         for target in candidate_destinations:
+            if _is_leaf_symlink(target):
+                logger.warning("Skipping symlink defect report target path: %s", target)
+                continue
             # Check if target already has identical SHA-256
             if target.is_file():
                 try:
-                    with open(target, "rb") as tf:
-                        existing_hash = hashlib.sha256(tf.read()).hexdigest()
+                    target_bytes, _ = _read_regular_file_bytes(target)
+                    existing_hash = hashlib.sha256(target_bytes).hexdigest()
                     if existing_hash == canonical_hash:
                         logger.debug("Skipping redundant write for %s (SHA-256 match).", target)
                         continue
@@ -1088,9 +1169,16 @@ def sync_defect_reports(
             destinations_to_write.append(target)
 
         # Atomically write canonical payload to all destinations
-        source_mtime = primary_source.stat().st_mtime if primary_source.exists() else time.time()
+        source_mtime = (
+            primary_source.lstat().st_mtime
+            if (not _is_leaf_symlink(primary_source) and primary_source.exists())
+            else time.time()
+        )
         failed_writes: List[Tuple[Path, Exception]] = []
         for dst in destinations_to_write:
+            if _is_leaf_symlink(dst):
+                logger.warning("Skipping symlink defect report target path before write: %s", dst)
+                continue
             temp_name = None
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1143,11 +1231,15 @@ def sync_defect_reports(
 
         # Verify bitwise parity across existing main targets inside the lock
         if not dedup_only:
-            verified_mirrors = [p for p in [root_reports_path, web_reports_path] if p.is_file()]
+            verified_mirrors = [
+                p for p in [root_reports_path, web_reports_path]
+                if not _is_leaf_symlink(p) and p.is_file()
+            ]
             if len(verified_mirrors) == 2:
-                with open(verified_mirrors[0], "rb") as f1, open(verified_mirrors[1], "rb") as f2:
-                    h1 = hashlib.sha256(f1.read()).hexdigest()
-                    h2 = hashlib.sha256(f2.read()).hexdigest()
+                b1, _ = _read_regular_file_bytes(verified_mirrors[0])
+                b2, _ = _read_regular_file_bytes(verified_mirrors[1])
+                h1 = hashlib.sha256(b1).hexdigest()
+                h2 = hashlib.sha256(b2).hexdigest()
                 if h1 == h2:
                     logger.info("Cryptographic parity verified: root <-> web SHA-256 match (%s).", h1[:12])
                 else:
@@ -1229,7 +1321,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             seen_check: Set[str] = set()
             for idx_p, p in enumerate([root_p, web_p, *additional_paths]):
                 try:
-                    p_key = str(p.resolve())
+                    p_key = str(_resolve_leaf_target(p))
                 except (OSError, RuntimeError):
                     p_key = str(p.absolute())
                 if p_key in seen_check:
@@ -1247,6 +1339,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             logger.info("Checking schema, deduplication, and parity of %d target(s)...", len(check_paths))
             mirror_hashes: Dict[Path, str] = {}
             for p in check_paths:
+                if _is_leaf_symlink(p):
+                    logger.warning("Skipping symlink defect report path in --check-only: %s", p)
+                    continue
                 if not p.is_file():
                     logger.error("File does not exist: %s", p)
                     return 1
@@ -1264,14 +1359,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if dup_count > 0:
                     logger.error("Duplicate defect reports detected in %s (%d duplicates).", p, dup_count)
                     return 1
-                mirror_hashes[p] = hashlib.sha256(p.read_bytes()).hexdigest()
+                raw_bytes, _ = _read_regular_file_bytes(p)
+                mirror_hashes[p] = hashlib.sha256(raw_bytes).hexdigest()
+
+            if not mirror_hashes:
+                logger.error("No non-symlink defect report targets found to check.")
+                return 1
 
             if len(set(mirror_hashes.values())) > 1:
                 summary = ", ".join(f"{p}={h[:12]}" for p, h in mirror_hashes.items())
                 logger.error("SHA-256 parity mismatch across mirrors: %s", summary)
                 return 1
 
-            logger.info("Check completed successfully. All %d mirror(s) are healthy and in parity.", len(check_paths))
+            logger.info("Check completed successfully. All %d mirror(s) are healthy and in parity.", len(mirror_hashes))
             return 0
 
         written = sync_defect_reports(

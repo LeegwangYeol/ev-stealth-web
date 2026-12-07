@@ -662,8 +662,8 @@ export default function PdiChecklistClient() {
                 aria-pressed={isAllChecked}
                 className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                   isAllChecked
-                    ? 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    ? 'bg-blue-50 text-blue-700 border-blue-600 hover:bg-blue-100'
+                    : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
                 }`}
               >
                 {isAllChecked ? '전체 해제' : '전체 선택'}
@@ -671,7 +671,7 @@ export default function PdiChecklistClient() {
               <button
                 onClick={resetChecklist}
                 type="button"
-                className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-300 hover:border-slate-400 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-500 hover:border-slate-600 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
               >
                 체크리스트 초기화
               </button>
@@ -769,7 +769,7 @@ export default function PdiChecklistClient() {
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-semibold border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                   isSelected
                     ? 'bg-blue-700 text-white border-blue-700'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
                 }`}
               >
                 전체 ({items.length})
@@ -795,7 +795,7 @@ export default function PdiChecklistClient() {
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-semibold border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                   isSelected
                     ? 'bg-blue-700 text-white border-blue-700'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
                 }`}
               >
                 {cat} ({checked}/{count})

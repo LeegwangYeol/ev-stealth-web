@@ -713,11 +713,12 @@ function hasAttachedDigitTokenCollision(a: string, b: string): boolean {
   const tokensB = stripNonModelNumericTokens(b).toLowerCase().split(/[^a-z0-9가-힣]+/).filter(Boolean);
 
   const checkPair = (bareList: string[], suffixedList: string[]): boolean => {
-    for (const bare of bareList) {
+    for (let i = 0; i < bareList.length; i++) {
+      const bare = bareList[i];
       if (!/^[a-z가-힣]+$/.test(bare)) continue;
       for (const tok of suffixedList) {
-        const m = tok.match(/^([a-z가-힣]+)\d+$/);
-        if (m && m[1] === bare) {
+        const m = tok.match(/^([a-z가-힣]+)(\d+)$/);
+        if (m && m[1] === bare && bareList[i + 1] !== m[2]) {
           return true;
         }
       }

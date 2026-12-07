@@ -461,7 +461,7 @@ def main():
     parser = argparse.ArgumentParser(description="Cafe and Forum Miner")
     parser.add_argument("--keywords", nargs="+", default=["BYD", "아토3", "씰", "T4K", "중국 전기차"], help="Keywords to mine")
     default_output = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "data",
         "forum_complaints.json",
     )

@@ -282,8 +282,9 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
     canon_netloc = f"{canon_host}:{cand_port}" if cand_port is not None else canon_host
     resolved_path = ""
     if cand_parsed.path:
+        norm_path = "/" + cand_parsed.path.lstrip("/") if cand_parsed.path.startswith("/") else cand_parsed.path
         resolved_path = urllib.parse.urlsplit(
-            urllib.parse.urljoin(f"{canon_scheme}://{canon_netloc}/", cand_parsed.path)
+            urllib.parse.urljoin(f"{canon_scheme}://{canon_netloc}/", norm_path)
         ).path
     return urllib.parse.urlunsplit((canon_scheme, canon_netloc, resolved_path, cand_parsed.query, ""))
 

@@ -1000,7 +1000,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="대한민국 국토교통부 자동차리콜센터 공식 웹사이트 (새 창에서 열림)"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               >
                 <svg className="w-4 h-4 text-blue-400" width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
@@ -1285,7 +1285,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       className={`p-2.5 rounded-lg border text-left transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 min-h-[44px] ${
                         isSampleSelected
                           ? 'bg-blue-950/60 border-blue-500 ring-1 ring-blue-500'
-                          : 'bg-slate-900 hover:bg-blue-900/40 border-slate-800 hover:border-blue-700'
+                          : 'bg-slate-900 hover:bg-blue-900/40 border-slate-500 hover:border-blue-700'
                       }`}
                     >
                       <div className="text-xs font-bold text-white group-hover:text-blue-300 truncate">
@@ -1674,7 +1674,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                           target="_blank"
                           rel="noopener noreferrer"
                           aria-label="대한민국 국토교통부 자동차리콜센터(car.go.kr) 실시간 1:1 확인 (새 창에서 열림)"
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                         >
                           <span>자동차리콜센터(car.go.kr) 실시간 1:1 확인</span>
                           <svg className="w-3.5 h-3.5" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1794,7 +1794,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                   selectedSupplierFilter === s.key
                     ? 'bg-blue-600 text-white font-bold'
-                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-500'
                 }`}
               >
                 {s.label}
@@ -1814,7 +1814,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                   selectedFireStatusFilter === f.key
                     ? 'bg-blue-600 text-white font-bold'
-                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-500'
                 }`}
               >
                 {f.label}
@@ -1857,7 +1857,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       type="button"
                       onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
                       aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
-                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개)
                     </button>
@@ -1883,7 +1883,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       type="button"
                       onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
                       aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
-                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개)
                     </button>
@@ -2013,7 +2013,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                   selectedRiskFilter === rf.key
                     ? 'bg-blue-600 text-white font-bold'
-                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-500'
                 }`}
               >
                 {rf.label}
@@ -2033,7 +2033,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 className={`px-3 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                   selectedRemedyFilter === rm.key
                     ? 'bg-blue-600 text-white font-bold'
-                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-500'
                 }`}
               >
                 {rm.label}
@@ -2082,7 +2082,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       type="button"
                       onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
                       aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
-                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건)
                     </button>
@@ -2114,7 +2114,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       type="button"
                       onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
                       aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
-                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       더보기 (+{Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건)
                     </button>
@@ -2304,7 +2304,7 @@ export const RecallCard = React.memo(function RecallCard({
           aria-controls={`${panelIdPrefix}${campaign.id}`}
           aria-label={`${targetModel} ${defectTitle} ${isExpanded ? '상세 닫기' : '상세 및 행동요령 펼치기'}`}
           onClick={() => toggleRecallExpansion(campaign.id)}
-          className="self-start text-xs text-blue-300 hover:text-blue-200 font-semibold px-2.5 py-1 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded bg-slate-800 border border-slate-700 hover:bg-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="self-start text-xs text-blue-300 hover:text-blue-200 font-semibold px-2.5 py-1 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded bg-slate-800 border border-slate-500 hover:bg-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
           {isExpanded ? '닫기 ▲' : '상세 및 행동요령 ▼'}
         </button>
@@ -2565,7 +2565,7 @@ export const RecallTableView = React.memo(function RecallTableView({
                           toggleRecallExpansion(campaign.id);
                         }
                       }}
-                      className="text-xs text-blue-300 hover:text-blue-200 font-semibold px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded bg-slate-800 border border-slate-700 hover:bg-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      className="text-xs text-blue-300 hover:text-blue-200 font-semibold px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded bg-slate-800 border border-slate-500 hover:bg-slate-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       {isExpanded ? '닫기 ▲' : '상세 ▼'}
                     </button>

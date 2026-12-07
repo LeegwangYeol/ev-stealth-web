@@ -52,8 +52,10 @@ class _EchoHandler(BaseHTTPRequestHandler):
         return
 
 
-def test_crawler_http_client_non_ascii_url_and_headers_live_server(tmp_path: Path) -> None:
+def test_crawler_http_client_non_ascii_url_and_headers_live_server(tmp_path: Path, monkeypatch) -> None:
     """SafeHttpClient and BaseCrawler handle non-ASCII URLs, non-Latin-1 Referers/headers, and lone surrogates."""
+    for env_key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(env_key, raising=False)
     server = HTTPServer(("127.0.0.1", 0), _EchoHandler)
     port = server.server_port
     thread = threading.Thread(target=server.serve_forever, daemon=True)

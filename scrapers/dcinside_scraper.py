@@ -958,7 +958,7 @@ def main():
     parser.add_argument("--keywords", nargs="+", default=["BYD", "아토3", "씰", "T4K", "중국 전기차", "마사다"], help="Search keywords")
     parser.add_argument("--limit", type=int, default=5, help="Max posts per gallery/keyword")
     default_output = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "data",
         "dcinside_complaints.json",
     )

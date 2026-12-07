@@ -86,10 +86,11 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
         <ul className="flex table-scroll-container gap-1.5 list-none p-1.5 m-0 w-full max-w-full overflow-x-auto" role="list">
           {BRAND_PAGES.map((brand) => {
             const isActive = brand.key === currentBrand;
+            const visibleLabel = brand.badge ? `${brand.shortLabel} ${brand.badge}` : brand.shortLabel;
             const accessibleLabel =
               brand.shortLabel === brand.label
-                ? `${brand.label} 연식별 가이드${brand.badge ? ` (${brand.badge})` : ''}`
-                : `${brand.shortLabel} (${brand.label}) 연식별 가이드${brand.badge ? ` (${brand.badge})` : ''}`;
+                ? `${visibleLabel} 연식별 가이드`
+                : `${visibleLabel} 연식별 가이드 (${brand.label})`;
             return (
               <li key={brand.key} className="shrink-0 md:flex-1 min-w-[96px]">
                 <Link
@@ -154,7 +155,7 @@ export const OtherBrandsCrossNav = memo(function OtherBrandsCrossNav({
             <Link
               href={brand.href}
               prefetch={false}
-              aria-label={`${brand.label}${brand.badge ? ` (${brand.badge})` : ''} 연식별 결함 가이드 보기`}
+              aria-label={`${brand.label}${brand.badge ? ` ${brand.badge}` : ''} 가이드 보기 (연식별 결함)`}
               className="w-full group p-3 sm:p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:shadow-md transition flex flex-col justify-between gap-2 min-h-[72px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">

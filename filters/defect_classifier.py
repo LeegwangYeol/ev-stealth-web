@@ -357,7 +357,6 @@ _HEARSAY_QUOTATIVE_ENDINGS: Tuple[str, ...] = (
     "다더니", "다던데", "다길래", "다는데", "다고", "다며", "다면서",
     "다지만", "다니", "대서", "대",
     "라더니", "라던데", "라길래", "라는데", "라고", "라며", "라면서",
-    "던데", "더니", "길래",
 )
 
 
@@ -539,6 +538,15 @@ def _matches_negated_defect_term(negated_term: str, target_term: str) -> bool:
     return False
 
 
+_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
+    "없기는", "없다더니", "없다는데", "없다지만", "없다길래",
+    "없다던데", "없다니", "없대서", "없긴",
+    "없다고", "없다며", "없다면서", "없대",
+)
+_COPULA_AFFIRMATIVE_EXACT: Tuple[str, ...] = ("이다", "임", "이네", "이야")
+_COPULA_AFFIRMATIVE_PREFIXES: Tuple[str, ...] = (
+    "이에요", "예요", "입니다", "이네요", "이었", "이였", "이군요", "이구나",
+)
 _EOPDA_CONTRASTIVE_FOLLOWERS: Tuple[str, ...] = (
     "개뿔", "커녕", "무슨", "개뿔이", "들었는데", "하더니", "해서", "했으나", "봤는데",
 )
@@ -961,11 +969,11 @@ class DefectClassifier:
                         continue
                     has_causal_or_other_subject = any(
                         any(cm in prev for cm in _CAUSAL_CONSEQUENCE_MARKERS)
-                        or (
-                            prev.endswith(("이", "가"))
-                            and prev not in ("많이", "같이", "없이")
-                            and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
-                        )
+                        for prev in window[:j]
+                    ) or any(
+                        prev.endswith(("이", "가"))
+                        and prev not in ("많이", "같이", "없이")
+                        and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
                         for prev in window[1:j]
                     )
                     if has_causal_or_other_subject:
@@ -1003,11 +1011,9 @@ class DefectClassifier:
                 continue
 
             # Rhetorical and hearsay contrastive exclusions: '없기는 개뿔', '없기는커녕', '없다더니', '없다는데', ...
-            if w_strip.startswith((
-                "없기는", "없다더니", "없다는데", "없다지만", "없다길래",
-                "없다던데", "없다니", "없대서", "없긴",
-                "없다고", "없다며", "없다면서", "없대",
-            )):
+            if w_strip.startswith(_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES) or (
+                "없" in w_strip and _is_hearsay_token(w_strip)
+            ):
                 continue
             if w_strip == "없을" and j + 1 < len(window) and window[j + 1].startswith("줄"):
                 continue
@@ -1015,9 +1021,7 @@ class DefectClassifier:
                 continue
             if w_strip.startswith("없이") and j > 0 and window[j - 1] == "수":
                 continue
-            if w_strip.startswith("없") and j + 1 < len(window) and window[j + 1] in (
-                "개뿔", "커녕", "무슨", "개뿔이", "들었는데", "하더니", "해서", "했으나", "봤는데"
-            ):
+            if w_strip.startswith("없") and j + 1 < len(window) and window[j + 1] in _EOPDA_CONTRASTIVE_FOLLOWERS:
                 continue
 
             # Double-negation / persistent defect: '안 없어지고', '안없어지고', '안 없어져요', '없어지지 않고', '없어지지않고'
@@ -1051,8 +1055,18 @@ class DefectClassifier:
                 continue
 
             # 1. Any inflection of '없다' (standalone or attached, e.g. 없다, 단차없습니다, 결함없는)
-            if w_strip.startswith("없") or _RE_ATTACHED_EOPDA.search(w_strip):
+            if w_strip.startswith("없"):
                 return True
+            m_eopda = _RE_ATTACHED_EOPDA.search(w_strip)
+            if m_eopda is not None:
+                eop_tail = w_strip[m_eopda.start():]
+                if (
+                    not eop_tail.startswith(_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES)
+                    and not (
+                        j + 1 < len(window) and window[j + 1] in _EOPDA_CONTRASTIVE_FOLLOWERS
+                    )
+                ):
+                    return True
 
             # Perception verb negation (e.g. 안들림, 안보임, 안느껴짐, 안남, 안나요, 안나옴)
             # Exclude '안나감/안나가...' (won't move/accelerate) and hearsay forms.
@@ -1149,26 +1163,70 @@ class DefectClassifier:
         return False
 
     @staticmethod
-    def _is_trailing_negated_occurrence(tok: str, next_tok: str) -> bool:
+    def _is_uninflected_occurrence_noun(tok: str) -> bool:
+        """Return True if tok is an uninflected occurrence noun ('발생', '시작', '폭발') with optional particle."""
+        uninflected_roots = ("발생", "시작", "폭발")
+        return tok in uninflected_roots or any(
+            tok == root + particle
+            for root in uninflected_roots
+            for particle in ("이", "가", "은", "는", "도", "만")
+        )
+
+    @staticmethod
+    def _resolve_trailing_tokens(tokens: List[str], next_idx: int, tok: str) -> Tuple[str, str]:
+        """Advance past NPI adverbs for uninflected occurrence nouns and return (next_tok, after_next_tok)."""
+        if DefectClassifier._is_uninflected_occurrence_noun(tok):
+            while next_idx < len(tokens) and tokens[next_idx].lower() in _NPI_ADVERB_TOKENS:
+                next_idx += 1
+        next_tok = tokens[next_idx] if next_idx < len(tokens) else ""
+        after_next_tok = tokens[next_idx + 1] if next_idx + 1 < len(tokens) else ""
+        return next_tok, after_next_tok
+
+    @staticmethod
+    def _is_trailing_negated_occurrence(tok: str, next_tok: str, after_next_tok: str = "") -> bool:
         """Return True if an affirmative token/suffix is immediately negated by next_tok."""
         if not next_tok:
             return False
         if tok.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
             return True
-        uninflected_roots = ("발생", "시작", "폭발")
-        is_uninflected = tok in uninflected_roots or any(
-            tok == root + particle
-            for root in uninflected_roots
-            for particle in ("이", "가", "은", "는", "도", "만")
-        )
-        if is_uninflected and (
-            next_tok in ("안", "못")
-            or next_tok.startswith((
-                "않", "못하", "못함", "못해", "못했", "못되", "못됨", "못돼",
-                "안하", "안함", "안해", "안했", "안되", "안됨", "안돼", "안나",
-            ))
-        ):
-            return True
+        if DefectClassifier._is_uninflected_occurrence_noun(tok):
+            if (
+                next_tok in ("안", "못")
+                or next_tok.startswith((
+                    "않", "못하", "못함", "못해", "못했", "못되", "못됨", "못돼",
+                    "안하", "안함", "안해", "안했", "안되", "안됨", "안돼", "안나",
+                ))
+            ):
+                return True
+            if (
+                next_tok.startswith(("없", "아님", "아니"))
+                and not _is_hearsay_token(next_tok)
+                and not next_tok.startswith((
+                    "없기는", "없긴", "없어지", "없어져", "없어졌", "없어진",
+                    "아니라", "아니나",
+                ))
+                and "없는건아니" not in next_tok
+                and "없는게아니" not in next_tok
+                and not any(
+                    p in next_tok
+                    for p in (
+                        "없지않", "없진않", "없질않", "없지는않", "없지도않",
+                        "없지못", "없진못", "없질못", "없지는못", "없지도못",
+                    )
+                )
+                and not (
+                    next_tok.endswith(("없지", "없지는", "없진", "없지도", "없질"))
+                    and after_next_tok.startswith(("않", "못"))
+                )
+                and not (
+                    next_tok.endswith(("없는", "없는건", "없는게"))
+                    and (
+                        after_next_tok.startswith(("아니", "아님"))
+                        or after_next_tok in _DOUBLE_NEGATION_NOUNS
+                    )
+                )
+            ):
+                return True
         return False
 
     @staticmethod
@@ -1185,13 +1243,25 @@ class DefectClassifier:
             dw_idx = tok_lower.find(dw_lower)
             if dw_idx >= 0:
                 suffix = tok_lower[dw_idx + len(dw_lower):]
+                is_copula_aff = (
+                    suffix in _COPULA_AFFIRMATIVE_EXACT
+                    or suffix.startswith(_COPULA_AFFIRMATIVE_PREFIXES)
+                )
                 if (
-                    suffix.startswith(_ATTACHED_AFFIRMATIVE_SUFFIXES)
+                    (suffix.startswith(_ATTACHED_AFFIRMATIVE_SUFFIXES) or is_copula_aff)
                     and not _is_hearsay_token(suffix)
                     and not any(p in suffix for p in ("지않", "지못", "지안", "없"))
                 ):
-                    next_tok = tokens[after_start] if after_start < len(tokens) else ""
-                    if not DefectClassifier._is_trailing_negated_occurrence(suffix, next_tok):
+                    next_tok, after_next_tok = DefectClassifier._resolve_trailing_tokens(
+                        tokens, after_start, suffix
+                    )
+                    if not (
+                        is_copula_aff
+                        and next_tok.startswith(("아님", "아니"))
+                        and not _is_hearsay_token(next_tok)
+                    ) and not DefectClassifier._is_trailing_negated_occurrence(
+                        suffix, next_tok, after_next_tok
+                    ):
                         return True
 
         after_end = min(len(tokens), after_start + 3)
@@ -1221,8 +1291,10 @@ class DefectClassifier:
                 continue
             if "지않" in t or "지못" in t or "지안" in t:
                 continue
-            next_tok = tokens[tok_pos + 1] if tok_pos + 1 < len(tokens) else ""
-            if DefectClassifier._is_trailing_negated_occurrence(t, next_tok):
+            next_tok, after_next_tok = DefectClassifier._resolve_trailing_tokens(
+                tokens, tok_pos + 1, t
+            )
+            if DefectClassifier._is_trailing_negated_occurrence(t, next_tok, after_next_tok):
                 continue
             return True
         return False
@@ -1396,13 +1468,10 @@ class DefectClassifier:
                 if (
                     cand.startswith("없")
                     and not _is_hearsay_token(cand)
-                    and not cand.startswith((
-                        "없기는", "없다더니", "없다는데", "없다지만", "없다길래",
-                        "없다던데", "없다니", "없대서", "없긴", "없다고", "없다며", "없다면서", "없대",
-                        "없어지", "없어져", "없어졌", "없어진",
-                    ))
+                    and not cand.startswith(_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES)
+                    and not cand.startswith(("없어지", "없어져", "없어졌", "없어진"))
                     and not (cand == "없을" and cand_after.startswith("줄"))
-                    and not (cand_after in ("개뿔", "커녕", "무슨", "개뿔이"))
+                    and not (cand_after in _EOPDA_CONTRASTIVE_FOLLOWERS[:4])
                     and not any(p in cand for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
                     and not (
                         cand.endswith(("없지", "없지는", "없진", "없지도", "없질"))

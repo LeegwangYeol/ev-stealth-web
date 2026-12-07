@@ -195,6 +195,7 @@ class SentimentEngine:
     _POST_NEGATORS: Set[str] = {"없음", "아님", "불가"}
     _CLAUSE_DELIM_CHARS: Tuple[str, ...] = (".", ",", "!", "?", ";", ":")
     _ZERO_PCT_RE = re.compile(r"(?<!\d)0%")
+    _CCU_RE = re.compile(r"(?<![A-Za-z])CCU(?![A-Za-z])")
 
     def __init__(self, tokenizer: Optional[DomainTokenizer] = None):
         self.tokenizer = tokenizer or DomainTokenizer()
@@ -256,6 +257,15 @@ class SentimentEngine:
                         or cls._ZERO_PCT_RE.search(raw)
                         or cls._ZERO_PCT_RE.search(stem_compact)
                         or cls._ZERO_PCT_RE.search(raw_compact)
+                    ):
+                        matched = True
+                        break
+                elif kw == "CCU":
+                    if (
+                        cls._CCU_RE.search(stem)
+                        or cls._CCU_RE.search(raw)
+                        or cls._CCU_RE.search(stem_compact)
+                        or cls._CCU_RE.search(raw_compact)
                     ):
                         matched = True
                         break
@@ -351,20 +361,47 @@ class SentimentEngine:
                 continue
 
             # Expand unified negated_predicate tokens emitted by DomainTokenizer._unify_negations
+            pred_is_modifier = False
             if cat == "negated_predicate" and "_" in stem:
                 mod_stem, pred_stem = stem.split("_", 1)
                 raw_parts = raw.split(None, 1)
                 mod_raw = raw_parts[0] if raw_parts else mod_stem
                 pred_raw = raw_parts[1] if len(raw_parts) > 1 else pred_stem
 
-                updated_mult = self._update_intensifier(mod_raw, mod_stem, current_multiplier)
+                mod_raw_clean = mod_raw.strip().rstrip(".,!?;:")
+                mod_stem_clean = mod_stem.strip().rstrip(".,!?;:")
+                pred_raw_clean = pred_raw.strip().rstrip(".,!?;:")
+                pred_stem_clean = pred_stem.strip().rstrip(".,!?;:")
+
+                updated_mult = self._update_intensifier(mod_raw_clean, mod_stem_clean, current_multiplier)
                 if updated_mult is not None:
                     current_multiplier = updated_mult
-                if mod_raw in self.NEGATORS or mod_stem in self.NEGATORS:
+                if mod_raw_clean in self.NEGATORS or mod_stem_clean in self.NEGATORS:
                     negate_flag = True
                     negation_detected = True
 
-                base_pol = self._lookup_predicate_polarity(pred_stem.rstrip(".,!?;:"), pred_raw.rstrip(".,!?;:"))
+                base_pol = self._lookup_predicate_polarity(pred_stem_clean, pred_raw_clean)
+                if base_pol is None:
+                    if pred_raw_clean in self._POST_NEGATORS or pred_stem_clean in self._POST_NEGATORS:
+                        negation_detected = True
+                        if last_scored_delta is not None and not last_scored_was_negated:
+                            inverted = max(-1.0, min(1.0, last_scored_delta * -0.85))
+                            total_score = total_score - last_scored_delta + inverted
+                            last_scored_delta = inverted
+                            last_scored_was_negated = True
+                        negate_flag = False
+                        current_multiplier = 1.0
+                    else:
+                        pred_updated_mult = self._update_intensifier(
+                            pred_raw_clean, pred_stem_clean, current_multiplier
+                        )
+                        if pred_updated_mult is not None:
+                            current_multiplier = pred_updated_mult
+                            pred_is_modifier = True
+                        if pred_raw_clean in self.NEGATORS or pred_stem_clean in self.NEGATORS:
+                            negate_flag = True
+                            negation_detected = True
+                            pred_is_modifier = True
             elif raw_clean in self._POST_NEGATORS or stem_clean in self._POST_NEGATORS:
                 # Post-positioned Korean negator ('없음', '아님', '불가') applies backward to preceding scored clause
                 negation_detected = True
@@ -419,7 +456,7 @@ class SentimentEngine:
                     if applied_multiplier is None or abs(current_multiplier - 1.0) >= abs(applied_multiplier - 1.0):
                         applied_multiplier = current_multiplier
                 current_multiplier = 1.0
-            elif cat == "negated_predicate":
+            elif cat == "negated_predicate" and not pred_is_modifier:
                 negate_flag = False
                 current_multiplier = 1.0
                 last_scored_delta = None

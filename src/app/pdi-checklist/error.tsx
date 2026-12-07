@@ -83,7 +83,7 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
             type="button"
             onClick={handleRetry}
             aria-label="PDI 체크리스트 다시 시도"
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold shadow-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold shadow-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🔄</span> 다시 시도
           </button>
@@ -123,14 +123,14 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
           <Link
             href="/depreciation-calculator"
             prefetch={true}
-            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
           >
             <span aria-hidden="true">📉</span> 감가상각 시뮬레이터
           </Link>
           <Link
             href="/subsidy-tracker"
             prefetch={true}
-            className="hover:text-amber-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="hover:text-amber-800 transition inline-flex items-center gap-1 px-2 py-1 min-h-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-700"
           >
             <span aria-hidden="true">⚡</span> 보조금 실시간 소진율
           </Link>

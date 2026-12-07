@@ -113,7 +113,7 @@ export default function DepreciationCalculatorError({ error, reset }: Depreciati
           <Link
             href="/subsidy-tracker"
             prefetch={true}
-            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-3 py-1 min-h-[44px] min-w-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="hover:text-emerald-700 transition inline-flex items-center gap-1 px-3 py-1 min-h-[44px] min-w-[44px] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
           >
             <span aria-hidden="true">⚡</span> 보조금 추적기
           </Link>

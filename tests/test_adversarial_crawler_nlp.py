@@ -837,7 +837,9 @@ class TestRootScrapersAndSentimentAdversarial(unittest.TestCase):
         """Verify root SentimentEngine handles extreme profanity and sarcastic rants."""
         res_prof = self.sentiment_engine.classify("개씨발 ICCU 터져서 황천길")
         self.assertEqual(res_prof.intensity_multiplier, 2.0)
-        self.assertGreaterEqual(res_prof.dsi_score, 5.0)
+        # ICCU triggers safety DSI (9.6 * 0.35 = 3.36) without false-positive CCU functional match
+        self.assertGreaterEqual(res_prof.dsi_breakdown["safety"], 9.6)
+        self.assertGreaterEqual(res_prof.dsi_score, 3.3)
 
         res_sarcasm = self.sentiment_engine.classify("단차 예술이네 ㅋㅋㅋ")
         self.assertIn("차체 단차로 인한 풍절음 및 빗물 누수", res_sarcasm.detected_complaints)

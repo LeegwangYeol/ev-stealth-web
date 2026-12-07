@@ -355,7 +355,7 @@ const TrackerHeader = React.memo(function TrackerHeader({
           type="button"
           onClick={() => onSelectCriticalRegion(typeof crit.name_ko === 'string' ? crit.name_ko : '', critRegionId || critKey)}
           aria-label={`${critName} (${critRate.toFixed(1)}%) - 소진율 확인 및 보조금 계산기로 이동`}
-          className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-500/50 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+          className="px-2.5 py-1.5 min-h-[44px] min-w-[44px] inline-flex items-center rounded bg-rose-900 border border-rose-400 text-rose-200 hover:bg-rose-800 hover:text-white transition font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
           title={`${critName} 보조금 계산기로 이동`}
         >
           {critName} ({critRate.toFixed(1)}%)
