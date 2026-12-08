@@ -532,16 +532,16 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
                   : 'bg-slate-950 hover:bg-slate-800 border-slate-500 text-slate-300'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className={`text-xs px-2 py-0.5 rounded font-semibold border ${getBadgeStyle(key)}`}>
                   {statusEmoji && <span aria-hidden="true">{statusEmoji} </span>}
                   <span>{cleanStatusLabel}</span>
                 </span>
                 <span className={`text-[11px] font-medium ${isSelected ? 'text-slate-100 font-semibold' : 'text-slate-300'}`}>{(t?.min_percent ?? 0)}%~{(t?.max_percent ?? 100)}%</span>
-              </div>
-              <div className={`text-[11px] line-clamp-2 mt-2 leading-relaxed ${isSelected ? 'text-slate-100' : 'text-slate-300'}`}>
+              </span>
+              <span className={`block text-[11px] line-clamp-2 mt-2 leading-relaxed ${isSelected ? 'text-slate-100' : 'text-slate-300'}`}>
                 {t?.recommended_action || ''}
-              </div>
+              </span>
               <span className="sr-only">
                 {` — ${t?.label_ko || key} 경보 필터 ${isSelected ? '해제' : '적용'}`}
               </span>

@@ -174,6 +174,17 @@ _REGION_NAMES: Dict[str, str] = {
 }
 
 
+_SEVERITY_TIER_MAP: Dict[str, float] = {
+    "CRITICAL": 10.0,
+    "WARNING": 7.0,
+    "HIGH": 7.0,
+    "CAUTION": 4.0,
+    "MEDIUM": 4.0,
+    "INFO": 1.0,
+    "LOW": 1.0,
+}
+
+
 def _safe_sev(record: Any) -> float:
     """Safely extract and map defect severity score, mapping string tiers to numeric DSI values."""
     raw = _get_field(record, "severity_index")
@@ -182,18 +193,9 @@ def _safe_sev(record: Any) -> float:
     if raw is None:
         return 0.0
     if isinstance(raw, str):
-        tier_map = {
-            "CRITICAL": 10.0,
-            "WARNING": 7.0,
-            "HIGH": 7.0,
-            "CAUTION": 4.0,
-            "MEDIUM": 4.0,
-            "INFO": 1.0,
-            "LOW": 1.0,
-        }
         cleaned = raw.strip().upper()
-        if cleaned in tier_map:
-            return tier_map[cleaned]
+        if cleaned in _SEVERITY_TIER_MAP:
+            return _SEVERITY_TIER_MAP[cleaned]
     return _safe_float_val(raw, 0.0)
 
 
@@ -693,29 +695,38 @@ class ReportGenerator:
             cat = _first_non_blank(rec, "defect_category", "category").replace("\n", " ").replace("\r", " ").strip() or "기타"
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
+            parsed_dsi: Optional[float] = None
             dsi = _get_field(rec, "severity_index")
             if dsi is not None and not isinstance(dsi, bool) and not (isinstance(dsi, str) and not dsi.strip()):
-                try:
-                    dsi_val = dsi.strip().replace(",", "") if isinstance(dsi, str) else dsi
-                    f_dsi = float(dsi_val)
-                    if not (math.isnan(f_dsi) or math.isinf(f_dsi)):
-                        severity_scores.append(f_dsi)
-                except (ValueError, TypeError, OverflowError):
-                    pass
-            else:
+                if isinstance(dsi, str):
+                    dsi_upper = dsi.strip().upper()
+                    if dsi_upper in _SEVERITY_TIER_MAP:
+                        parsed_dsi = _SEVERITY_TIER_MAP[dsi_upper]
+                if parsed_dsi is None:
+                    try:
+                        dsi_val = dsi.strip().replace(",", "") if isinstance(dsi, str) else dsi
+                        f_dsi = float(dsi_val)
+                        if not (math.isnan(f_dsi) or math.isinf(f_dsi)):
+                            parsed_dsi = f_dsi
+                    except (ValueError, TypeError, OverflowError):
+                        pass
+
+            if parsed_dsi is None:
                 sev_raw = _get_field(rec, "severity")
                 if sev_raw is not None and not isinstance(sev_raw, bool) and not (isinstance(sev_raw, str) and not sev_raw.strip()):
                     sev_str = str(sev_raw).strip().upper()
-                    is_known_tier = sev_str in {"CRITICAL", "WARNING", "HIGH", "CAUTION", "MEDIUM", "INFO", "LOW"}
-                    if is_known_tier:
-                        severity_scores.append(_safe_sev(rec))
+                    if sev_str in _SEVERITY_TIER_MAP:
+                        parsed_dsi = _SEVERITY_TIER_MAP[sev_str]
                     else:
                         try:
                             f_sev = float(str(sev_raw).strip().replace(",", "") if isinstance(sev_raw, str) else sev_raw)
                             if not (math.isnan(f_sev) or math.isinf(f_sev)):
-                                severity_scores.append(f_sev)
+                                parsed_dsi = f_sev
                         except (ValueError, TypeError, OverflowError):
                             pass
+
+            if parsed_dsi is not None:
+                severity_scores.append(parsed_dsi)
 
         if severity_scores:
             n_scores = len(severity_scores)

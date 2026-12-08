@@ -384,6 +384,9 @@ _RE_HTML_SCRIPT_STYLE = re.compile(
     r"<(script|style)(?=[\s>/])[^>]*>(?:.*?(</\1\s*>)|.*$)", flags=re.DOTALL | re.IGNORECASE
 )
 _RE_OPEN_SCRIPT_STYLE = re.compile(r"<(script|style)(?=[\s>/])", flags=re.IGNORECASE)
+_RE_OPEN_COMMENT_OR_SCRIPT_STYLE = re.compile(
+    r"<!--|<(script|style)(?=[\s>/])", flags=re.IGNORECASE
+)
 _RE_CLOSE_SCRIPT_TAG = re.compile(r"</script\s*>", flags=re.IGNORECASE)
 _RE_CLOSE_STYLE_TAG = re.compile(r"</style\s*>", flags=re.IGNORECASE)
 _RE_HTML_BLOCK_TAGS = re.compile(
@@ -413,8 +416,9 @@ def _find_tag_end_linear(html_str: str, start: int) -> int:
     sq = html_str.find("'", start, gt_idx)
     if dq == -1 and sq == -1:
         return gt_idx
-    last_gt = gt_idx
     i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    if html_str.find("<", start, i) != -1:
+        return gt_idx
     quote = html_str[i]
     n = len(html_str)
     i += 1
@@ -424,14 +428,13 @@ def _find_tag_end_linear(html_str: str, start: int) -> int:
     while i < n:
         close_q = html_str.find(quote, i)
         if close_q == -1:
-            return last_gt
+            return gt_idx
         i = close_q + 1
         if cached_gt < i:
             cached_gt = html_str.find(">", i)
             if cached_gt == -1:
-                return last_gt
+                return gt_idx
         next_gt = cached_gt
-        last_gt = next_gt
         if dq != -1 and dq >= i:
             ndq = dq if dq < next_gt else -1
         elif dq == -1 and dq_until >= next_gt:
@@ -451,11 +454,15 @@ def _find_tag_end_linear(html_str: str, start: int) -> int:
             sq = nsq
             sq_until = next_gt
         if ndq == -1 and nsq == -1:
+            if html_str.find("<", i, next_gt) != -1:
+                return gt_idx
             return next_gt
-        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
-        quote = html_str[i]
-        i += 1
-    return last_gt
+        next_q = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        if html_str.find("<", i, next_q) != -1:
+            return gt_idx
+        quote = html_str[next_q]
+        i = next_q + 1
+    return gt_idx
 
 
 def _is_self_closing_tag_attrs(attrs: str) -> bool:
@@ -530,6 +537,50 @@ def _strip_script_and_style_blocks(html_str: str) -> str:
     return "".join(parts)
 
 
+def _strip_comments_and_scripts_and_styles(html_str: str) -> str:
+    """Remove HTML comments and <script>/<style> elements in a single left-to-right O(N) pass."""
+    if not html_str:
+        return html_str
+    lower = html_str.lower()
+    if "<!--" not in html_str and "<script" not in lower and "<style" not in lower:
+        return html_str
+    parts: List[str] = []
+    pos = 0
+    n = len(html_str)
+    while pos < n:
+        m = _RE_OPEN_COMMENT_OR_SCRIPT_STYLE.search(html_str, pos)
+        if not m:
+            parts.append(html_str[pos:])
+            break
+        tag_group = m.group(1)
+        if tag_group is None:
+            parts.append(html_str[pos:m.start()])
+            parts.append(" ")
+            m_comment = _RE_HTML_COMMENT.match(html_str, m.start())
+            if m_comment:
+                pos = m_comment.end()
+            else:
+                break
+        else:
+            gt_idx = _find_tag_end_linear(html_str, m.end())
+            if gt_idx == -1:
+                parts.append(html_str[pos:m.start()])
+                parts.append(" ")
+                break
+            parts.append(html_str[pos:m.start()])
+            parts.append(" ")
+            attrs = html_str[m.end() : gt_idx]
+            if _is_self_closing_tag_attrs(attrs):
+                pos = gt_idx + 1
+                continue
+            close_re = _RE_CLOSE_SCRIPT_TAG if tag_group.lower() == "script" else _RE_CLOSE_STYLE_TAG
+            close_m = close_re.search(html_str, gt_idx + 1)
+            if close_m is None:
+                break
+            pos = close_m.end()
+    return "".join(parts)
+
+
 def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
     """
     Strip HTML tags, scripts, styles, decode HTML entities, and normalize whitespace.
@@ -546,27 +597,9 @@ def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
 
     # Remove null bytes and carriage controls
     cleaned = _strip_lone_surrogates(raw_html.replace("\x00", " "))
-    # Remove HTML comments (HTML5 short comments '<!-->'/'<!--->', standard '<!--...-->', and trailing unclosed '<!--.*') in O(N) time
-    if "<!--" in cleaned:
-        comment_parts: List[str] = []
-        pos = 0
-        n = len(cleaned)
-        while pos < n:
-            c_start = cleaned.find("<!--", pos)
-            if c_start == -1:
-                comment_parts.append(cleaned[pos:])
-                break
-            comment_parts.append(cleaned[pos:c_start])
-            m_comment = _RE_HTML_COMMENT.match(cleaned, c_start)
-            if m_comment:
-                comment_parts.append(" ")
-                pos = m_comment.end()
-            else:
-                comment_parts.append(" ")
-                break
-        cleaned = "".join(comment_parts)
-    # Remove script and style elements safely (boundary-aware, self-closing-aware, O(N))
-    cleaned = _strip_script_and_style_blocks(cleaned)
+    # Remove HTML comments and script/style elements in a single left-to-right O(N) pass
+    # so '<script>'/'<style>' boundaries take precedence over '<!--' inside script/style bodies.
+    cleaned = _strip_comments_and_scripts_and_styles(cleaned)
     # Replace block level tags with newlines (bound scan to last '>' to prevent O(N^2) backtracking)
     last_gt = cleaned.rfind(">")
     if last_gt != -1:

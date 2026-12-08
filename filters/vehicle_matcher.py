@@ -155,7 +155,7 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     # -----------------------------------------------------------------
     # Tesla Models & Colloquialisms
     # -----------------------------------------------------------------
-    (re.compile(r"(모델\s*(?:3|쓰리|스리)\s*하이랜드|model\s*3\s*highland|(?<![a-zA-Z0-9])m3\s*(?:highland|하이랜드)|(?<![가-힣a-zA-Z0-9])하이랜드" + PARTICLE_LOOKAHEAD + r"|(?<![a-zA-Z0-9])highland(?![a-zA-Z0-9]))", re.IGNORECASE), "Model 3 Highland", BRAND_TESLA),
+    (re.compile(r"(모델\s*(?:3|쓰리|스리)\s*하이랜드|model\s*3\s*highland|(?:(?:테슬라\s*|tesla\s*)|(?<![a-zA-Z0-9]))m3\s*(?:highland|하이랜드)|(?<![가-힣a-zA-Z0-9])하이랜드" + PARTICLE_LOOKAHEAD + r"|(?<![a-zA-Z0-9])highland(?![a-zA-Z0-9]))", re.IGNORECASE), "Model 3 Highland", BRAND_TESLA),
     (re.compile(
         r"(모델\s*(?:3|쓰리|스리)(?![0-9])|model\s*3(?![0-9])|(?:테슬라\s*(?:모삼|모\s*3(?![0-9]))|(?<![가-힣a-zA-Z0-9])(?:모삼|모\s*3(?![0-9])))"
         r"|(?:테슬라\s*)?삼식이"
@@ -171,7 +171,7 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
         r")",
         re.IGNORECASE,
     ), "Model 3", BRAND_TESLA),
-    (re.compile(r"(모델\s*(?:y|와이)\s*(?:주니퍼|juniper)|model\s*y\s*(?:주니퍼|juniper)|my\s*(?:주니퍼|juniper)|(?<![가-힣a-zA-Z0-9])주니퍼(?!\s*(?:네트웍스|networks|라우터|router|스위치|switch))" + PARTICLE_LOOKAHEAD + r"|(?<![a-zA-Z0-9])juniper(?!\s*(?:networks|router|switch))(?![a-zA-Z0-9]))", re.IGNORECASE), "Model Y Juniper", BRAND_TESLA),
+    (re.compile(r"(모델\s*(?:y|와이)\s*(?:주니퍼|juniper)|model\s*y\s*(?:주니퍼|juniper)|(?:(?:테슬라\s*|tesla\s*)|(?<![a-zA-Z0-9]))my\s*(?:주니퍼|juniper)|(?<![가-힣a-zA-Z0-9])주니퍼(?!\s*(?:네트웍스|networks|라우터|router|스위치|switch))" + PARTICLE_LOOKAHEAD + r"|(?<![a-zA-Z0-9])juniper(?!\s*(?:networks|router|switch))(?![a-zA-Z0-9]))", re.IGNORECASE), "Model Y Juniper", BRAND_TESLA),
     (re.compile(
         r"(모델\s*y(?![a-zA-Z0-9])|model\s*y(?![a-zA-Z0-9])"
         r"|모델\s*와이(?=(?:단차|결함|고장|출고|인도|시승|오너|차주|주니퍼|롱레인지|롱레|스탠다드|스탠|퍼포먼스|퍼포|전비|충전|배터리|승차감|보증|리콜|누수|소음|잡소리|풍절음|먹통))"

@@ -2536,8 +2536,9 @@ def _find_tag_end(html_str: str, start: int) -> int:
     sq = html_str.find("'", start, gt_idx)
     if dq == -1 and sq == -1:
         return gt_idx
-    last_gt = gt_idx
     i = dq if sq == -1 else (sq if dq == -1 else (dq if dq < sq else sq))
+    if html_str.find("<", start, i) != -1:
+        return gt_idx
     quote = html_str[i]
     n = len(html_str)
     i += 1
@@ -2547,14 +2548,13 @@ def _find_tag_end(html_str: str, start: int) -> int:
     while i < n:
         close_q = html_str.find(quote, i)
         if close_q == -1:
-            return last_gt
+            return gt_idx
         i = close_q + 1
         if cached_gt < i:
             cached_gt = html_str.find(">", i)
             if cached_gt == -1:
-                return last_gt
+                return gt_idx
         next_gt = cached_gt
-        last_gt = next_gt
         if dq != -1 and dq >= i:
             ndq = dq if dq < next_gt else -1
         elif dq == -1 and dq_until >= next_gt:
@@ -2574,11 +2574,15 @@ def _find_tag_end(html_str: str, start: int) -> int:
             sq = nsq
             sq_until = next_gt
         if ndq == -1 and nsq == -1:
+            if html_str.find("<", i, next_gt) != -1:
+                return gt_idx
             return next_gt
-        i = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
-        quote = html_str[i]
-        i += 1
-    return last_gt
+        next_q = ndq if nsq == -1 else (nsq if ndq == -1 else (ndq if ndq < nsq else nsq))
+        if html_str.find("<", i, next_q) != -1:
+            return gt_idx
+        quote = html_str[next_q]
+        i = next_q + 1
+    return gt_idx
 
 
 def extract_all_balanced_tag_contents(

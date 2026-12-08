@@ -73,7 +73,7 @@ const CATEGORY_TAG_COLORS: Record<DefectCategoryKey, { bg: string; text: string;
 
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
   BATTERY_CHARGING: ['배터리', '충전', 'iccu', '화재', '열폭주', '방전', '인렛'],
-  DRIVING_POWERTRAIN: ['모터', '감속기', '구동계', '동력', '인버터', '출력'],
+  DRIVING_POWERTRAIN: ['모터', '감속기', 'iccu', '구동계', '동력', '인버터', '출력'],
   SOFTWARE_ELECTRONICS: ['소프트웨어', 'ota', 'bms', '인포테인먼트', '디스플레이', '통신'],
   BUILD_QUALITY: ['단차', '도장', '누수', '소음', '유격', '마감', '잡소리'],
   SERVICE_REPAIR_COST: ['수리비', '정비', '부품', '공임', '보증'],
@@ -221,99 +221,106 @@ const HeatmapRow = React.memo(function HeatmapRow({
       <td className="p-3 text-slate-700 text-xs whitespace-nowrap">
         {model.brand_name_ko}
       </td>
-      {heatmapYears.map((yr) => {
-        const evalData = evalMap?.get(yr);
-        if (!evalData) {
+      {heatmapYears.length === 0 ? (
+        <td className="p-2 text-center text-xs text-slate-600">
+          <span aria-hidden="true">-</span>
+          <span className="sr-only">{model.name} 연식별 데이터 없음</span>
+        </td>
+      ) : (
+        heatmapYears.map((yr) => {
+          const evalData = evalMap?.get(yr);
+          if (!evalData) {
+            return (
+              <td key={yr} className="p-2 text-center">
+                <div
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] mx-auto rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] text-slate-700 font-mono font-medium"
+                  title="해당 연식 데이터 없음"
+                >
+                  <span className="sr-only">{model.name} {yr}년식 데이터 없음</span>
+                  <span aria-hidden="true">-</span>
+                </div>
+              </td>
+            );
+          }
+
+          const safeDsi = Number.isFinite(evalData.dsi_score)
+            ? Math.min(100, Math.max(0, evalData.dsi_score)) + 0
+            : 0;
+          const primaryDefect = sanitizeAndMaskText(evalData.primary_defect) || '특이 결함 없음';
+          const rawQuote = sanitizeAndMaskText(evalData.raw_quote);
+
+          const cellColor =
+            evalData.verdict === 'AVOID'
+              ? 'bg-rose-700 hover:bg-rose-800 text-white shadow-rose-200'
+              : evalData.verdict === 'CAUTION'
+              ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-amber-200 font-bold'
+              : evalData.verdict === 'BUY_SAFE'
+              ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-emerald-200'
+              : 'bg-slate-600 hover:bg-slate-700 text-white shadow-slate-200';
+
+          const localizedVerdict =
+            evalData.verdict === 'AVOID'
+              ? '구매 회피 (AVOID)'
+              : evalData.verdict === 'CAUTION'
+              ? '주의 요망 (CAUTION)'
+              : evalData.verdict === 'BUY_SAFE'
+              ? '안심 추천 (BUY SAFE)'
+              : '정보 부족';
+
+          const isCellSelected = selectedYear === evalData.year;
+
           return (
             <td key={yr} className="p-2 text-center">
-              <div
-                className="w-11 h-11 min-w-[44px] min-h-[44px] mx-auto rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] text-slate-700 font-mono font-medium"
-                title="해당 연식 데이터 없음"
-              >
-                <span className="sr-only">{model.name} {yr}년식 데이터 없음</span>
-                <span aria-hidden="true">-</span>
-              </div>
-            </td>
-          );
-        }
-
-        const safeDsi = Number.isFinite(evalData.dsi_score)
-          ? Math.min(100, Math.max(0, evalData.dsi_score)) + 0
-          : 0;
-        const primaryDefect = sanitizeAndMaskText(evalData.primary_defect) || '특이 결함 없음';
-        const rawQuote = sanitizeAndMaskText(evalData.raw_quote);
-
-        const cellColor =
-          evalData.verdict === 'AVOID'
-            ? 'bg-rose-700 hover:bg-rose-800 text-white shadow-rose-200'
-            : evalData.verdict === 'CAUTION'
-            ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-amber-200 font-bold'
-            : evalData.verdict === 'BUY_SAFE'
-            ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-emerald-200'
-            : 'bg-slate-600 hover:bg-slate-700 text-white shadow-slate-200';
-
-        const localizedVerdict =
-          evalData.verdict === 'AVOID'
-            ? '구매 회피 (AVOID)'
-            : evalData.verdict === 'CAUTION'
-            ? '주의 요망 (CAUTION)'
-            : evalData.verdict === 'BUY_SAFE'
-            ? '안심 추천 (BUY SAFE)'
-            : '정보 부족';
-
-        const isCellSelected = selectedYear === evalData.year;
-
-        return (
-          <td key={yr} className="p-2 text-center">
-            <button
-              type="button"
-              onMouseEnter={() =>
-                onCellHover?.({
-                  modelName: model.name,
-                  year: evalData.year,
-                  verdict: evalData.verdict,
-                  dsi: safeDsi,
-                  primaryDefect,
-                })
-              }
-              onMouseLeave={() => onCellHover?.(null)}
-              onFocus={() =>
-                onCellHover?.({
-                  modelName: model.name,
-                  year: evalData.year,
-                  verdict: evalData.verdict,
-                  dsi: safeDsi,
-                  primaryDefect,
-                })
-              }
-              onBlur={() => onCellHover?.(null)}
-              onClick={(e) =>
-                onCellClick(
-                  {
+              <button
+                type="button"
+                onMouseEnter={() =>
+                  onCellHover?.({
                     modelName: model.name,
-                    brandName: model.brand_name_ko,
                     year: evalData.year,
                     verdict: evalData.verdict,
                     dsi: safeDsi,
                     primaryDefect,
-                    quote: rawQuote,
-                  },
-                  e.currentTarget
-                )
-              }
-              aria-expanded={isCellSelected}
-              aria-haspopup="dialog"
-              aria-label={`${model.name} ${evalData.year}년식 ${evalData.verdict} DSI ${safeDsi}점 (${localizedVerdict}), 주요 결함: ${primaryDefect}${isCellSelected ? ' (현재 선택됨)' : ''}`}
-              className={`w-11 h-11 min-w-[44px] min-h-[44px] mx-auto rounded-lg font-bold text-xs flex items-center justify-center shadow-sm cursor-pointer transition transform hover:scale-110 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${cellColor} ${
-                isCellSelected ? 'ring-2 ring-blue-500 ring-offset-2 scale-105' : ''
-              }`}
-              title={`${model.name} (${evalData.year}): ${evalData.verdict} - DSI ${safeDsi}`}
-            >
-              {safeDsi}
-            </button>
-          </td>
-        );
-      })}
+                  })
+                }
+                onMouseLeave={() => onCellHover?.(null)}
+                onFocus={() =>
+                  onCellHover?.({
+                    modelName: model.name,
+                    year: evalData.year,
+                    verdict: evalData.verdict,
+                    dsi: safeDsi,
+                    primaryDefect,
+                  })
+                }
+                onBlur={() => onCellHover?.(null)}
+                onClick={(e) =>
+                  onCellClick(
+                    {
+                      modelName: model.name,
+                      brandName: model.brand_name_ko,
+                      year: evalData.year,
+                      verdict: evalData.verdict,
+                      dsi: safeDsi,
+                      primaryDefect,
+                      quote: rawQuote,
+                    },
+                    e.currentTarget
+                  )
+                }
+                aria-expanded={isCellSelected}
+                aria-haspopup="dialog"
+                aria-label={`${model.name} ${evalData.year}년식 ${evalData.verdict} DSI ${safeDsi}점 (${localizedVerdict}), 주요 결함: ${primaryDefect}${isCellSelected ? ' (현재 선택됨)' : ''}`}
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] mx-auto rounded-lg font-bold text-xs flex items-center justify-center shadow-sm cursor-pointer transition transform hover:scale-110 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${cellColor} ${
+                  isCellSelected ? 'ring-2 ring-blue-500 ring-offset-2 scale-105' : ''
+                }`}
+                title={`${model.name} (${evalData.year}): ${evalData.verdict} - DSI ${safeDsi}`}
+              >
+                {safeDsi}
+              </button>
+            </td>
+          );
+        })
+      )}
     </tr>
   );
 });
@@ -362,7 +369,7 @@ const BrandRankingItem = React.memo(function BrandRankingItem({
       }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 mb-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           <span className="w-6 h-6 shrink-0 rounded-full bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center" aria-hidden="true">
             {idx + 1}
           </span>
@@ -372,27 +379,27 @@ const BrandRankingItem = React.memo(function BrandRankingItem({
           <span className="text-xs text-slate-700 font-normal">
             {brand?.country || ''} · {modelCount}개 모델
           </span>
-        </div>
-        <div className="flex items-center gap-3 text-xs sm:text-sm">
+        </span>
+        <span className="flex items-center gap-3 text-xs sm:text-sm">
           <span className="text-slate-700">
             치명 결함율: <strong className="text-rose-800">{criticalRate}%</strong>
           </span>
           <span className="font-black text-slate-900 text-sm sm:text-base">
             DSI {safeDsi}점
           </span>
-        </div>
+        </span>
       </div>
 
       {/* Pure CSS Bar */}
-      <div
+      <span
         aria-hidden="true"
-        className="w-full bg-slate-200 border border-slate-500 rounded-full h-3.5 overflow-hidden relative"
+        className="block w-full bg-slate-200 border border-slate-500 rounded-full h-3.5 overflow-hidden relative"
       >
-        <div
-          className={`h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${barColor}`}
+        <span
+          className={`block h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${barColor}`}
           style={{ width: dsiWidth }}
         />
-      </div>
+      </span>
     </button>
   );
 });
@@ -437,19 +444,19 @@ const CategoryShareCard = React.memo(function CategoryShareCard({
           : `${color.bg} ${color.border} hover:shadow-md`
       }`}
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <span className="flex items-center justify-between">
+        <span className="flex items-center gap-2">
           <span className={`w-3 h-3 rounded-full ${dotColor} inline-block shadow-sm`} aria-hidden="true" />
           <span id={`cat-title-${cat.code}`} className="font-bold text-sm text-slate-900">{cat.label_ko} ({sharePct}%)</span>
-        </div>
+        </span>
         <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${color.text} bg-white shadow-sm border ${color.border}`}>
           {sharePct}%
         </span>
-      </div>
-      <p id={`cat-desc-${cat.code}`} className="text-xs text-slate-700 mt-2 leading-relaxed">{cat.description || '세부 설명이 등록되지 않았습니다.'}</p>
-      <div id={`cat-cost-${cat.code}`} className="mt-3 pt-2 border-t border-slate-200/60 text-[11px] font-medium text-slate-700">
+      </span>
+      <span id={`cat-desc-${cat.code}`} className="block text-xs text-slate-700 mt-2 leading-relaxed">{cat.description || '세부 설명이 등록되지 않았습니다.'}</span>
+      <span id={`cat-cost-${cat.code}`} className="block mt-3 pt-2 border-t border-slate-200/60 text-[11px] font-medium text-slate-700">
         평균 예상 수리비: <strong className="text-slate-900">{cat.avg_repair_cost_range || '조사 중'}</strong>
-      </div>
+      </span>
     </button>
   );
 });

@@ -1116,7 +1116,7 @@ export default function DepreciationCalculatorClient({
               onChange={(e) => setSearchQuery(e.target.value.slice(0, 200))}
               placeholder="모델명, 제조사, 배터리 검색..."
               aria-describedby="vehicle-search-hint"
-              className="w-full px-3.5 py-2 pl-9 min-h-[44px] rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus:border-blue-500 bg-slate-50 placeholder-slate-600"
+              className="w-full px-3.5 py-2 pl-9 min-h-[44px] rounded-xl border border-slate-500 text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus:border-blue-500 bg-slate-50 placeholder-slate-600"
               aria-label="전기차 모델 검색"
             />
             <span id="vehicle-search-hint" className="sr-only">전기차 모델명, 브랜드, 배터리 종류로 필터링합니다.</span>
@@ -1458,7 +1458,7 @@ export default function DepreciationCalculatorClient({
                   className={`w-full px-3 py-2 min-h-[44px] rounded-lg border text-xs font-bold text-right pr-8 bg-white focus:outline-none focus-visible:ring-2 ${
                     hasPriceError
                       ? 'border-rose-500 focus-visible:ring-rose-500 text-rose-950'
-                      : 'border-slate-300 focus-visible:ring-blue-500 text-slate-900'
+                      : 'border-slate-500 focus-visible:ring-blue-500 text-slate-900'
                   }`}
                   aria-label="직접 입력 (원 단위)"
                 />
@@ -2347,7 +2347,7 @@ export default function DepreciationCalculatorClient({
                     className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
                       hasNationalSubsidyError
                         ? 'border-rose-500 focus-visible:ring-rose-400 text-rose-200'
-                        : 'border-slate-700 focus-visible:ring-blue-400'
+                        : 'border-slate-400 focus-visible:ring-blue-400'
                     }`}
                     aria-label="국비 보조금 (원)"
                   />
@@ -2383,7 +2383,7 @@ export default function DepreciationCalculatorClient({
                     className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
                       hasLocalSubsidyError
                         ? 'border-rose-500 focus-visible:ring-rose-400 text-rose-200'
-                        : 'border-slate-700 focus-visible:ring-blue-400'
+                        : 'border-slate-400 focus-visible:ring-blue-400'
                     }`}
                     aria-label="지방비 보조금 (원)"
                   />
@@ -2517,7 +2517,7 @@ export default function DepreciationCalculatorClient({
                 setIceDisplacementCc(Number.isFinite(val) && val >= 600 && val <= 8000 ? val : 1998);
               }}
               aria-describedby="ice-displacement-hint"
-              className="w-full sm:w-auto px-3 py-2 min-h-[44px] rounded-lg border border-slate-300 font-medium bg-white text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+              className="w-full sm:w-auto px-3 py-2 min-h-[44px] rounded-lg border border-slate-500 font-medium bg-white text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               aria-label="비교 내연기관 배기량 선택"
             >
               <option value={1598}>1,600cc 준중형 가솔린 (아반떼급)</option>

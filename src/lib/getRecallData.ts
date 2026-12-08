@@ -2165,117 +2165,120 @@ export function calculateRecallKPIs(customDb?: RecallDatabase): RecallKPIs {
   };
 }
 
-export function getRiskLevelBadgeStyle(riskLevel: RecallRiskLevel): {
+export function getRiskLevelBadgeStyle(riskLevel: RecallRiskLevel | string | null | undefined): {
   badgeClass: string;
   icon: string;
   labelKo: string;
 } {
-  switch (riskLevel) {
+  const normalized = typeof riskLevel === 'string' ? riskLevel.trim().toUpperCase() : '';
+  switch (normalized) {
     case 'FIRE_HAZARD':
       return {
-        badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
+        badgeClass: 'bg-rose-950 text-rose-200 border-rose-400',
         icon: '🔥',
         labelKo: '화재 위험',
       };
     case 'LOSS_OF_POWER':
       return {
-        badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+        badgeClass: 'bg-amber-950 text-amber-200 border-amber-400',
         icon: '⚡',
         labelKo: '동력 상실/ICCU',
       };
     case 'BRAKE_STEERING':
       return {
-        badgeClass: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
+        badgeClass: 'bg-orange-950 text-orange-200 border-orange-400',
         icon: '🛑',
         labelKo: '조향/제동',
       };
     case 'SOFTWARE_REGULATION':
       return {
-        badgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+        badgeClass: 'bg-blue-950 text-blue-200 border-blue-400',
         icon: '💻',
         labelKo: '소프트웨어/규정',
       };
     case 'STRUCTURAL_DEFECT':
       return {
-        badgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
+        badgeClass: 'bg-purple-950 text-purple-200 border-purple-400',
         icon: '🔩',
         labelKo: '차체/구조 결함',
       };
     default:
       return {
-        badgeClass: 'bg-slate-800 text-slate-200 border-slate-600',
+        badgeClass: 'bg-slate-950 text-slate-100 border-slate-400',
         icon: 'ℹ️',
         labelKo: '일반 리콜',
       };
   }
 }
 
-export function getFireStatusBadgeStyle(status: FireIncidentStatus): {
+export function getFireStatusBadgeStyle(status: FireIncidentStatus | string | null | undefined): {
   badgeClass: string;
   icon: string;
   labelKo: string;
 } {
-  switch (status) {
+  const normalized = typeof status === 'string' ? status.trim().toUpperCase() : '';
+  switch (normalized) {
     case 'CRITICAL_MONITORING':
       return {
-        badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
+        badgeClass: 'bg-rose-950 text-rose-200 border-rose-400',
         icon: '🚨',
         labelKo: '집중 모니터링',
       };
     case 'RECALLED_RESOLVED':
       return {
-        badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+        badgeClass: 'bg-amber-950 text-amber-200 border-amber-400',
         icon: '🔄',
         labelKo: '리콜 조치 완료',
       };
     case 'VERIFIED_SAFE':
       return {
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-950 text-emerald-200 border-emerald-400',
         icon: '✅',
         labelKo: '안전성 검증',
       };
     default:
       return {
-        badgeClass: 'bg-slate-800 text-slate-200 border-slate-600',
+        badgeClass: 'bg-slate-950 text-slate-100 border-slate-400',
         icon: 'ℹ️',
         labelKo: '상태 정보 없음',
       };
   }
 }
 
-export function getRemedyTypeBadgeStyle(remedyType: RemedyMethod): {
+export function getRemedyTypeBadgeStyle(remedyType: RemedyMethod | string | null | undefined): {
   badgeClass: string;
   icon: string;
   labelKo: string;
 } {
-  switch (remedyType) {
+  const normalized = typeof remedyType === 'string' ? remedyType.trim().toUpperCase() : '';
+  switch (normalized) {
     case 'HARDWARE_REPLACE':
       return {
-        badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
+        badgeClass: 'bg-rose-950 text-rose-200 border-rose-400',
         icon: '🔧',
         labelKo: '부품 교체',
       };
     case 'SOFTWARE_UPDATE_SERVICE':
       return {
-        badgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+        badgeClass: 'bg-blue-950 text-blue-200 border-blue-400',
         icon: '🛠️',
         labelKo: '센터 방문 SW',
       };
     case 'OTA_WIRELESS':
       return {
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-950 text-emerald-200 border-emerald-400',
         icon: '📡',
         labelKo: '무선(OTA) 업데이트',
       };
     case 'INSPECTION_ONLY':
       return {
-        badgeClass: 'bg-slate-800 text-slate-200 border-slate-600',
+        badgeClass: 'bg-slate-950 text-slate-100 border-slate-400',
         icon: '🔍',
         labelKo: '점검 후 조치',
       };
     default:
       return {
-        badgeClass: 'bg-slate-800 text-slate-200 border-slate-600',
+        badgeClass: 'bg-slate-950 text-slate-100 border-slate-400',
         icon: 'ℹ️',
         labelKo: '조치 방법 미정',
       };

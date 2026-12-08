@@ -164,6 +164,7 @@ class CommunityDataMiningOrchestrator:
         # 2. DC Inside Mining
         if "dcinside" in target_platforms:
             logger.info(">>> [2/4] Mining DC Inside Major/Minor Galleries...")
+            seen_dc_posts = set()
             for gall_id in list(GALLERIES.keys()):
                 for kw in target_keywords[:2]:
                     logger.info(f"Searching DC Inside [{gall_id}] for '{kw}' with polite jitter...")
@@ -172,10 +173,23 @@ class CommunityDataMiningOrchestrator:
                         try:
                             items = self.dc_scraper.search_gallery(gall_id, kw, max_pages=1)
                             for item in items[:limit_per_target]:
-                                if not item.get("post_id"):
+                                if not isinstance(item, dict):
                                     continue
+                                raw_post_id = item.get("post_id")
+                                post_id_str = (
+                                    str(raw_post_id).strip()
+                                    if raw_post_id is not None and not isinstance(raw_post_id, bool)
+                                    else ""
+                                )
+                                if not post_id_str:
+                                    continue
+                                target_gall = str(item.get("gallery_id") or gall_id).strip() or gall_id
+                                dedup_key = (target_gall, post_id_str)
+                                if dedup_key in seen_dc_posts:
+                                    continue
+                                seen_dc_posts.add(dedup_key)
                                 post_data = self.dc_scraper.fetch_post_detail(
-                                    item.get("gallery_id", gall_id), item["post_id"]
+                                    target_gall, raw_post_id
                                 )
                                 if post_data:
                                     gall_info = GALLERIES.get(gall_id, {})
@@ -202,8 +216,11 @@ class CommunityDataMiningOrchestrator:
                         matched_items = [
                             it
                             for it in topic_items
-                            if kw_lower in str(it.get("title") or "").lower()
-                            or kw_lower in str(it.get("company") or "").lower()
+                            if isinstance(it, dict)
+                            and (
+                                kw_lower in str(it.get("title") or "").lower()
+                                or kw_lower in str(it.get("company") or "").lower()
+                            )
                         ]
                         for item in matched_items[:limit_per_target]:
                             item_url = item.get("url")

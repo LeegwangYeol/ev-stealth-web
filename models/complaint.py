@@ -748,7 +748,9 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
         if dc_is_blank and raw_c is not None and not isinstance(raw_c, str):
             return False, f"Invalid type for category: {type(raw_c).__name__}"
         cat = raw_c if dc_is_blank else raw_dc
-        if isinstance(entry, Mapping) and "defect_category" in entry and (cat is None or not str(cat).strip()):
+        if ((isinstance(entry, Mapping) and "defect_category" in entry) or hasattr(entry, "defect_category")) and (
+            cat is None or not str(cat).strip()
+        ):
             return False, "Missing or empty defect_category"
         if cat is not None and str(cat).strip():
             s_cat_nfc = unicodedata.normalize("NFC", str(cat)).strip()

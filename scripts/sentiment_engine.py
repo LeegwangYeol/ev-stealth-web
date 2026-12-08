@@ -69,7 +69,7 @@ class SentimentEngine:
         # Super intensifiers (Extreme community emotion & rage)
         "존나": 1.9, "개": 1.8, "씹": 1.9, "극악": 2.0, "역대급": 1.8, "핵": 1.8,
         "개빡": 1.9, "노답": 1.8, "미쳤": 1.8, "시발": 1.9, "개판": 1.8, "폭망": 1.8,
-        "쓰레기": 1.9, "황천길": 2.0, "최악": 1.9, "절대": 1.6, "완전": 1.5,
+        "쓰레기": 1.9, "최악": 1.9, "절대": 1.6, "완전": 1.5,
         # Standard intensifiers
         "진짜": 1.4, "너무": 1.4, "매우": 1.4, "엄청": 1.4, "상당히": 1.3,
         "대단히": 1.3, "심각": 1.5, "극심": 1.6, "제대로": 1.3, "오지게": 1.5,
@@ -455,6 +455,9 @@ class SentimentEngine:
                 if current_multiplier != 1.0:
                     if applied_multiplier is None or abs(current_multiplier - 1.0) >= abs(applied_multiplier - 1.0):
                         applied_multiplier = current_multiplier
+                if raw_clean == "황천길" or stem_clean == "황천길":
+                    if applied_multiplier is None or abs(2.0 - 1.0) >= abs(applied_multiplier - 1.0):
+                        applied_multiplier = 2.0
                 current_multiplier = 1.0
             elif cat == "negated_predicate" and not pred_is_modifier:
                 negate_flag = False

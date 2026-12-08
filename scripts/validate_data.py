@@ -11,6 +11,8 @@ Verifies structure, completeness, parity, and conformance for:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import hashlib
 import json
 import logging
@@ -18,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -89,6 +92,59 @@ def _reject_json_constant(constant: str) -> Any:
     raise ValueError(f"Non-standard JSON constant: {constant}")
 
 
+def _resolve_leaf_target(path_obj: Path) -> Path:
+    """Resolve parent directory symlinks without dereferencing a leaf file symlink."""
+    if not path_obj.name or path_obj.name in (".", ".."):
+        return path_obj.resolve()
+    return path_obj.parent.resolve() / path_obj.name
+
+
+def _is_leaf_symlink(path_obj: Union[str, os.PathLike]) -> bool:
+    """Return True if path_obj or its leaf within resolved parent is a symlink."""
+    p = Path(path_obj)
+    if os.path.islink(p):
+        return True
+    try:
+        if p.name and p.name not in (".", ".."):
+            return os.path.islink(p.parent.resolve() / p.name)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return False
+
+
+def _read_regular_file_bytes(path_obj: Union[str, os.PathLike]) -> Tuple[bytes, os.stat_result]:
+    """Read raw bytes from a non-symlink regular file using O_NOFOLLOW."""
+    p = Path(path_obj)
+    if os.path.islink(p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {p}")
+    leaf_p = _resolve_leaf_target(p)
+    if os.path.islink(leaf_p):
+        raise OSError(errno.ELOOP, f"Refusing to follow symlink path: {leaf_p}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(str(leaf_p), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, f"Path is not a regular file: {leaf_p}")
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            return f.read(), st
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _load_json_regular_file(path_obj: Union[str, os.PathLike]) -> Any:
+    """Load JSON from a non-symlink regular file with UTF-8-SIG decoding."""
+    raw_bytes, _ = _read_regular_file_bytes(path_obj)
+    return json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=_reject_json_constant)
+
+
 def _parity_candidate_priority(fname: str, parsed: Any) -> int:
     """Score parsed JSON candidate so empty or structurally corrupt shells never overwrite healthy mirrors."""
     if parsed is None:
@@ -139,13 +195,15 @@ def validate_database(
     unique_vehicles_set: set = set()
 
     # 1. Validate Slang Dictionary
-    if not _safe_path_exists(slang_path):
+    if _is_leaf_symlink(slang_path) if isinstance(slang_path, (str, os.PathLike)) and slang_path else False:
+        errors.append(f"Refusing symlink slang dictionary path: {slang_path}")
+        slang_dict = {}
+    elif not _safe_path_exists(slang_path):
         errors.append(f"Slang dictionary file not found: {slang_path}")
         slang_dict = {}
     else:
         try:
-            with open(slang_path, "r", encoding="utf-8-sig") as f:
-                slang_dict = json.load(f, parse_constant=_reject_json_constant)
+            slang_dict = _load_json_regular_file(slang_path)
             if not isinstance(slang_dict, dict):
                 errors.append(f"Slang dictionary must be a JSON object, got {type(slang_dict).__name__}")
                 slang_dict = {}
@@ -157,13 +215,15 @@ def validate_database(
             slang_dict = {}
 
     # 2. Validate Complaints Database
+    if _is_leaf_symlink(complaints_path) if isinstance(complaints_path, (str, os.PathLike)) and complaints_path else False:
+        errors.append(f"Refusing symlink complaints database path: {complaints_path}")
+        return False, errors, stats
     if not _safe_path_exists(complaints_path):
         errors.append(f"Complaints database file not found: {complaints_path}")
         return False, errors, stats
 
     try:
-        with open(complaints_path, "r", encoding="utf-8-sig") as f:
-            records = json.load(f, parse_constant=_reject_json_constant)
+        records = _load_json_regular_file(complaints_path)
     except Exception as e:
         errors.append(f"Failed to parse complaints database JSON: {e}")
         return False, errors, stats
@@ -301,14 +361,16 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
         "popular_models_count": 0,
         "nationwide_depletion_rate": 0.0,
     }
+    if isinstance(file_path, (str, os.PathLike)) and file_path and _is_leaf_symlink(file_path):
+        errors.append(f"Refusing symlink subsidy data file: {file_path}")
+        return False, errors, stats
     if not _safe_path_exists(file_path):
         errors.append(f"Subsidy data file not found: {file_path}")
         return False, errors, stats
     path = Path(file_path)
 
     try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        data = _load_json_regular_file(path)
     except Exception as exc:
         errors.append(f"Failed to parse subsidy JSON from {path}: {exc}")
         return False, errors, stats
@@ -616,14 +678,16 @@ def validate_models_matrix(file_path: Union[str, Path]) -> Tuple[bool, List[str]
         "manufacturers": [],
     }
     manufacturers_set: set = set()
+    if isinstance(file_path, (str, os.PathLike)) and file_path and _is_leaf_symlink(file_path):
+        errors.append(f"Refusing symlink models matrix file: {file_path}")
+        return False, errors, stats
     if not _safe_path_exists(file_path):
         errors.append(f"Models matrix file not found: {file_path}")
         return False, errors, stats
     path = Path(file_path)
 
     try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        data = _load_json_regular_file(path)
     except Exception as exc:
         errors.append(f"Failed to parse models matrix JSON from {path}: {exc}")
         return False, errors, stats
@@ -714,14 +778,16 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
     }
     sources_set: set = set()
     categories_set: set = set()
+    if isinstance(file_path, (str, os.PathLike)) and file_path and _is_leaf_symlink(file_path):
+        errors.append(f"Refusing symlink daily reports file: {file_path}")
+        return False, errors, stats
     if not _safe_path_exists(file_path):
         errors.append(f"Daily reports file not found: {file_path}")
         return False, errors, stats
     path = Path(file_path)
 
     try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f, parse_constant=_reject_json_constant)
+        data = _load_json_regular_file(path)
     except Exception as exc:
         errors.append(f"Failed to parse daily reports JSON from {path}: {exc}")
         return False, errors, stats
@@ -853,7 +919,6 @@ def validate_data_parity(
     if errors:
         return False, errors, stats
 
-    import contextlib
     if repair:
         from tracker.atomic_writer import FileLock, get_lock_path
         repair_lock = FileLock(get_lock_path(Path(root_dir) / ".parity_repair"), timeout=15.0, stale_timeout=60.0)
@@ -884,100 +949,129 @@ def validate_data_parity(
             best_candidate: Optional[Tuple[int, float, Path, str]] = None
             invalid_struct_errors: List[str] = []
 
-            for label, d in dirs_to_check:
-                fp = d / fname
-                if fp.is_file() and fp.stat().st_size > 0:
-                    try:
-                        content = fp.read_bytes()
-                        parsed = json.loads(
-                            content.decode("utf-8-sig"),
-                            parse_constant=_reject_json_constant,
+            with contextlib.ExitStack() as target_lock_stack:
+                file_can_repair = can_repair
+                if can_repair:
+                    canonical_target_locks = sorted({str(get_lock_path(d / fname)) for _, d in dirs_to_check})
+                    for tlp in canonical_target_locks:
+                        tlk = target_lock_stack.enter_context(
+                            FileLock(tlp, timeout=15.0, stale_timeout=60.0)
                         )
-                        h = hashlib.sha256(content).hexdigest()
-                        hashes[label] = h
-                        prio = _parity_candidate_priority(fname, parsed)
-                        if prio >= 0:
-                            score = (prio, fp.stat().st_mtime)
-                            if best_candidate is None or score > (best_candidate[0], best_candidate[1]):
-                                best_candidate = (score[0], score[1], fp, h)
-                        else:
-                            invalid_struct_errors.append(
-                                f"Invalid or empty structure for '{fname}' in {label} ({fp})"
-                            )
-                    except Exception as exc:
-                        errors.append(f"Failed to read/validate {label} ({fp}): {exc}")
-                else:
-                    if not fp.exists():
-                        errors.append(f"File '{fname}' missing from {label} ({fp})")
-                    elif not fp.is_file():
-                        errors.append(f"Path '{fname}' in {label} is not a regular file ({fp})")
-                    else:
-                        errors.append(f"File '{fname}' is empty (0 bytes) in {label} ({fp})")
+                        if not getattr(tlk, "acquired", True):
+                            errors.append(f"Timed out acquiring target lock for '{fname}' ({tlp}); skipping repair.")
+                            file_can_repair = False
+                            break
 
-            if best_candidate is not None:
-                authoritative_path = best_candidate[2]
-                auth_hash = best_candidate[3]
-            elif invalid_struct_errors:
-                errors.extend(invalid_struct_errors)
-
-            # Automatic mirror repair if requested and authoritative file exists
-            if can_repair and authoritative_path is not None and auth_hash is not None:
-                try:
-                    auth_stat = authoritative_path.stat()
-                except OSError:
-                    auth_stat = None
                 for label, d in dirs_to_check:
                     fp = d / fname
-                    if not fp.exists() or hashes.get(label) != auth_hash:
-                        tmp_repair = None
+                    if _is_leaf_symlink(fp):
+                        errors.append(f"Refusing symlink path for '{fname}' in {label} ({fp})")
+                        continue
+                    if fp.is_file():
                         try:
-                            d.mkdir(parents=True, exist_ok=True)
-                            tmp_repair = d / f".tmp_repair_{fname}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
-                            with open(authoritative_path, "rb") as sf, open(tmp_repair, "wb") as df:
-                                shutil.copyfileobj(sf, df)
-                                df.flush()
-                                os.fsync(df.fileno())
-                            os.chmod(tmp_repair, 0o644)
-                            os.replace(tmp_repair, fp)
-                            tmp_repair = None
-                            dir_fd = -1
-                            try:
-                                dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                                dir_fd = os.open(str(d), dir_flags)
-                                os.fsync(dir_fd)
-                            except OSError:
-                                pass
-                            finally:
-                                if dir_fd >= 0:
+                            content, fp_stat = _read_regular_file_bytes(fp)
+                            if fp_stat.st_size <= 0:
+                                errors.append(f"File '{fname}' is empty (0 bytes) in {label} ({fp})")
+                                continue
+                            parsed = json.loads(
+                                content.decode("utf-8-sig"),
+                                parse_constant=_reject_json_constant,
+                            )
+                            h = hashlib.sha256(content).hexdigest()
+                            hashes[label] = h
+                            prio = _parity_candidate_priority(fname, parsed)
+                            if prio >= 0:
+                                score = (prio, fp_stat.st_mtime)
+                                if best_candidate is None or score > (best_candidate[0], best_candidate[1]):
+                                    best_candidate = (score[0], score[1], fp, h)
+                            else:
+                                invalid_struct_errors.append(
+                                    f"Invalid or empty structure for '{fname}' in {label} ({fp})"
+                                )
+                        except Exception as exc:
+                            errors.append(f"Failed to read/validate {label} ({fp}): {exc}")
+                    else:
+                        if not fp.exists():
+                            errors.append(f"File '{fname}' missing from {label} ({fp})")
+                        else:
+                            errors.append(f"Path '{fname}' in {label} is not a regular file ({fp})")
+
+                if best_candidate is not None:
+                    authoritative_path = best_candidate[2]
+                    auth_hash = best_candidate[3]
+                elif invalid_struct_errors:
+                    errors.extend(invalid_struct_errors)
+
+                # Automatic mirror repair if requested and authoritative file exists
+                if file_can_repair and authoritative_path is not None and auth_hash is not None:
+                    try:
+                        auth_bytes, auth_stat = _read_regular_file_bytes(authoritative_path)
+                    except OSError as auth_exc:
+                        errors.append(f"Failed to read authoritative source for '{fname}' ({authoritative_path}): {auth_exc}")
+                        auth_bytes = None
+                        auth_stat = None
+                    if auth_bytes is not None:
+                        for label, d in dirs_to_check:
+                            fp = d / fname
+                            if _is_leaf_symlink(fp):
+                                continue
+                            if not fp.exists() or hashes.get(label) != auth_hash:
+                                tmp_repair = None
+                                try:
+                                    d.mkdir(parents=True, exist_ok=True)
+                                    with tempfile.NamedTemporaryFile(
+                                        "wb",
+                                        dir=str(d),
+                                        delete=False,
+                                        prefix=f".tmp_repair_{fname}_",
+                                    ) as df:
+                                        tmp_repair = Path(df.name)
+                                        df.write(auth_bytes)
+                                        df.flush()
+                                        os.fsync(df.fileno())
+                                    os.chmod(tmp_repair, 0o644)
+                                    if _is_leaf_symlink(fp):
+                                        raise OSError(errno.ELOOP, f"Refusing to overwrite symlink path: {fp}")
+                                    os.replace(tmp_repair, fp)
+                                    tmp_repair = None
+                                    dir_fd = -1
                                     try:
-                                        os.close(dir_fd)
+                                        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                                        dir_fd = os.open(str(d), dir_flags)
+                                        os.fsync(dir_fd)
                                     except OSError:
                                         pass
-                            if auth_stat is not None:
-                                try:
-                                    os.utime(fp, (auth_stat.st_atime, auth_stat.st_mtime))
-                                except OSError:
-                                    pass
-                            hashes[label] = auth_hash
-                            # Clear matching errors for this repaired file
-                            errors = [
-                                e for e in errors
-                                if not (
-                                    f"'{fname}' missing from {label}" in e
-                                    or f"'{fname}' is empty (0 bytes) in {label}" in e
-                                    or f"SHA-256 mismatch for '{fname}'" in e
-                                    or f"Failed to read/validate {label} ({fp})" in e
-                                )
-                            ]
-                            logger.info("Repaired parity for %s in %s", fname, label)
-                        except Exception as re_exc:
-                            errors.append(f"Failed to repair parity for '{fname}' in {label}: {re_exc}")
-                        finally:
-                            if tmp_repair and tmp_repair.exists():
-                                try:
-                                    tmp_repair.unlink(missing_ok=True)
-                                except OSError:
-                                    pass
+                                    finally:
+                                        if dir_fd >= 0:
+                                            try:
+                                                os.close(dir_fd)
+                                            except OSError:
+                                                pass
+                                    if auth_stat is not None:
+                                        try:
+                                            os.utime(fp, (auth_stat.st_atime, auth_stat.st_mtime))
+                                        except OSError:
+                                            pass
+                                    hashes[label] = auth_hash
+                                    # Clear matching errors for this repaired file
+                                    errors = [
+                                        e for e in errors
+                                        if not (
+                                            f"'{fname}' missing from {label}" in e
+                                            or f"'{fname}' is empty (0 bytes) in {label}" in e
+                                            or f"SHA-256 mismatch for '{fname}'" in e
+                                            or f"Failed to read/validate {label} ({fp})" in e
+                                        )
+                                    ]
+                                    logger.info("Repaired parity for %s in %s", fname, label)
+                                except Exception as re_exc:
+                                    errors.append(f"Failed to repair parity for '{fname}' in {label}: {re_exc}")
+                                finally:
+                                    if tmp_repair and tmp_repair.exists():
+                                        try:
+                                            tmp_repair.unlink(missing_ok=True)
+                                        except OSError:
+                                            pass
 
             stats["checked_files"][fname] = hashes
             unique_hashes = set(hashes.values())
@@ -1102,10 +1196,9 @@ def validate_all_datasets(
             v2 = False
             all_errors.extend(strict_subsidy_errors)
 
-        if v5 and reports_file.is_file():
+        if v5 and reports_file.is_file() and not _is_leaf_symlink(reports_file):
             try:
-                with open(reports_file, "r", encoding="utf-8-sig") as rf:
-                    rep_payload = json.load(rf, parse_constant=_reject_json_constant)
+                rep_payload = _load_json_regular_file(reports_file)
                 rep_list = rep_payload.get("reports", []) if isinstance(rep_payload, dict) else []
                 rep_stats = rep_payload.get("statistics", {}) if isinstance(rep_payload, dict) else {}
                 strict_rep_errors: List[str] = []

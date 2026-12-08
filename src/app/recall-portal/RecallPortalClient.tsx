@@ -123,11 +123,23 @@ function resolveBrand(inputBrand: string, availableBrands: string[]): string | u
   if (!inputBrand || typeof inputBrand !== 'string' || !Array.isArray(availableBrands)) {
     return undefined;
   }
-  const normalized = inputBrand.trim().normalize('NFC').toLowerCase().slice(0, 100);
+  const trimmed = inputBrand.trim().normalize('NFC').slice(0, 100);
+  const normalized = trimmed.toLowerCase();
   if (!normalized) return undefined;
 
   const direct = availableBrands.find((b) => b && typeof b === 'string' && b.normalize('NFC').toLowerCase() === normalized);
   if (direct) return direct;
+
+  if (typeof normalizeManufacturer === 'function') {
+    const canonical = normalizeManufacturer(trimmed);
+    if (canonical) {
+      const canonicalLower = canonical.normalize('NFC').toLowerCase();
+      const canonicalMatch = availableBrands.find(
+        (b) => b && typeof b === 'string' && b.normalize('NFC').toLowerCase() === canonicalLower
+      );
+      if (canonicalMatch) return canonicalMatch;
+    }
+  }
 
   const synonym = Object.prototype.hasOwnProperty.call(BRAND_SYNONYMS, normalized)
     ? BRAND_SYNONYMS[normalized]
@@ -1288,15 +1300,15 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                           : 'bg-slate-900 hover:bg-blue-900/40 border-slate-500 hover:border-blue-700'
                       }`}
                     >
-                      <div className="text-xs font-bold text-white group-hover:text-blue-300 truncate">
+                      <span className="block text-xs font-bold text-white group-hover:text-blue-300 truncate">
                         {displayModelName}
-                      </div>
-                      <div className="text-[10px] text-slate-300 truncate mt-0.5">
+                      </span>
+                      <span className="block text-[10px] text-slate-300 truncate mt-0.5">
                         {displayBrand}
-                      </div>
-                      <div className="text-[10px] font-mono text-blue-300 truncate mt-1">
+                      </span>
+                      <span className="block text-[10px] font-mono text-blue-300 truncate mt-1">
                         {displayPrefix}
-                      </div>
+                      </span>
                     </button>
                   );
                 })}

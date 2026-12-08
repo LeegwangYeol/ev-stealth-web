@@ -486,8 +486,8 @@ class CategoryMetrics:
             depletion_rate=dep_rate,
             delivery_rate=deliv_rate,
             status=status,
-            max_local_subsidy_krw=max(0, _safe_int(_first_not_none(data, "max_local_subsidy_krw", "local_subsidy_krw", default=0))),
-            max_total_subsidy_krw=max(0, _safe_int(_first_not_none(data, "max_total_subsidy_krw", "total_subsidy_krw", default=0))),
+            max_local_subsidy_krw=max(0, _safe_int(_first_not_none(data, "max_local_subsidy_krw", "local_subsidy_krw", "max_local_subsidy", "local_subsidy", default=0))),
+            max_total_subsidy_krw=max(0, _safe_int(_first_not_none(data, "max_total_subsidy_krw", "total_subsidy_krw", "max_total_subsidy", "total_subsidy", default=0))),
             total_budget_krw=max(0, _safe_int(_first_not_none(data, "total_budget_krw", "total_budget", default=0))),
             remaining_budget_krw=max(0, _safe_int(_first_not_none(data, "remaining_budget_krw", "remaining_budget", default=0))),
         )

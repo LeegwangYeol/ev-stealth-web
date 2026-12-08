@@ -552,6 +552,19 @@ _EOPDA_CONTRASTIVE_FOLLOWERS: Tuple[str, ...] = (
 )
 _QUOTATIVE_ENDINGS: Tuple[str, ...] = ("다고", "라고", "냐고", "자고")
 _DOUBLE_NEGATION_NOUNS: Tuple[str, ...] = ("건", "게", "것", "것은", "것이", "것도", "편", "편은")
+_SIMHAN_NOMINALIZED_TOKENS: Tuple[str, ...] = tuple("심한" + n for n in _DOUBLE_NEGATION_NOUNS)
+
+
+def _skip_npi_adverbs(tokens: List[str], pos: int) -> int:
+    """Advance pos past any NPI adverb tokens."""
+    while pos < len(tokens) and str(tokens[pos] or "").strip().lower() in _NPI_ADVERB_TOKENS:
+        pos += 1
+    return pos
+
+
+def _is_copula_neg_tail(tail: str) -> bool:
+    """Return True if tail is a Korean copula negator ('아님', '아니...', '아냐...', '아닙니다')."""
+    return tail == "아님" or tail.startswith(("아니", "아냐", "아닙니다"))
 
 
 def _double_negation_span_end(tokens: List[str], idx: int) -> Optional[int]:
@@ -559,44 +572,61 @@ def _double_negation_span_end(tokens: List[str], idx: int) -> Optional[int]:
     tok = str(tokens[idx] or "").strip()
     if not tok:
         return None
-    if "없는건아니" in tok or "없는게아니" in tok:
+    if any(
+        p in tok
+        for p in (
+            "없는건아니", "없는게아니", "없는건아님", "없는게아님",
+            "없는건아냐", "없는게아냐", "없는건아닙니다", "없는게아닙니다",
+        )
+    ):
         return idx
-    if tok.startswith("안") and ("는건아니" in tok or "는게아니" in tok):
+    if tok.startswith("안") and any(
+        p in tok
+        for p in (
+            "는건아니", "는게아니", "는건아님", "는게아님",
+            "는건아냐", "는게아냐", "는건아닙니다", "는게아닙니다",
+        )
+    ):
         return idx
     if tok.endswith(("없는", "없는건", "없는게")) or (
         tok.startswith("안") and tok.endswith(("는", "는건", "는게"))
     ):
         if tok.endswith(("없는", "는")):
             if idx + 2 < len(tokens) and str(tokens[idx + 1] or "").strip() in _DOUBLE_NEGATION_NOUNS:
-                tail = str(tokens[idx + 2] or "").strip()
-                if tail == "아님" or tail.startswith(("아니", "아냐")):
-                    return idx + 2
+                tail_idx = _skip_npi_adverbs(tokens, idx + 2)
+                if tail_idx < len(tokens) and _is_copula_neg_tail(str(tokens[tail_idx] or "").strip()):
+                    return tail_idx
             if idx + 1 < len(tokens):
                 nxt = str(tokens[idx + 1] or "").strip()
-                if nxt.startswith(("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐")):
+                if nxt.startswith(("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐", "건아닙니다", "게아닙니다")):
                     return idx + 1
         else:
-            if idx + 1 < len(tokens):
-                tail = str(tokens[idx + 1] or "").strip()
-                if tail == "아님" or tail.startswith(("아니", "아냐")):
-                    return idx + 1
+            tail_idx = _skip_npi_adverbs(tokens, idx + 1)
+            if tail_idx < len(tokens) and _is_copula_neg_tail(str(tokens[tail_idx] or "").strip()):
+                return tail_idx
     elif tok == "안" and idx + 1 < len(tokens):
         nxt = str(tokens[idx + 1] or "").strip()
-        if "는건아니" in nxt or "는게아니" in nxt:
+        if any(
+            p in nxt
+            for p in (
+                "는건아니", "는게아니", "는건아님", "는게아님",
+                "는건아냐", "는게아냐", "는건아닙니다", "는게아닙니다",
+            )
+        ):
             return idx + 1
         if nxt.endswith("는"):
             if idx + 3 < len(tokens) and str(tokens[idx + 2] or "").strip() in _DOUBLE_NEGATION_NOUNS:
-                tail = str(tokens[idx + 3] or "").strip()
-                if tail == "아님" or tail.startswith(("아니", "아냐")):
-                    return idx + 3
+                tail_idx = _skip_npi_adverbs(tokens, idx + 3)
+                if tail_idx < len(tokens) and _is_copula_neg_tail(str(tokens[tail_idx] or "").strip()):
+                    return tail_idx
             if idx + 2 < len(tokens) and str(tokens[idx + 2] or "").strip().startswith(
-                ("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐")
+                ("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐", "건아닙니다", "게아닙니다")
             ):
                 return idx + 2
         elif nxt.endswith(("는건", "는게")) and idx + 2 < len(tokens):
-            tail = str(tokens[idx + 2] or "").strip()
-            if tail == "아님" or tail.startswith(("아니", "아냐")):
-                return idx + 2
+            tail_idx = _skip_npi_adverbs(tokens, idx + 2)
+            if tail_idx < len(tokens) and _is_copula_neg_tail(str(tokens[tail_idx] or "").strip()):
+                return tail_idx
     return None
 
 
@@ -1174,19 +1204,53 @@ class DefectClassifier:
 
     @staticmethod
     def _resolve_trailing_tokens(tokens: List[str], next_idx: int, tok: str) -> Tuple[str, str]:
-        """Advance past NPI adverbs for uninflected occurrence nouns and return (next_tok, after_next_tok)."""
-        if DefectClassifier._is_uninflected_occurrence_noun(tok):
-            while next_idx < len(tokens) and tokens[next_idx].lower() in _NPI_ADVERB_TOKENS:
-                next_idx += 1
+        """Advance past NPI adverbs for occurrence tokens and return (next_tok, after_next_tok)."""
+        if DefectClassifier._is_uninflected_occurrence_noun(tok) or tok in _SIMHAN_NOMINALIZED_TOKENS:
+            next_idx = _skip_npi_adverbs(tokens, next_idx)
         next_tok = tokens[next_idx] if next_idx < len(tokens) else ""
-        after_next_tok = tokens[next_idx + 1] if next_idx + 1 < len(tokens) else ""
+        after_idx = next_idx + 1
+        if tok == "심한" and next_tok in _DOUBLE_NEGATION_NOUNS:
+            after_idx = _skip_npi_adverbs(tokens, after_idx)
+        after_next_tok = tokens[after_idx] if after_idx < len(tokens) else ""
         return next_tok, after_next_tok
+
+    @staticmethod
+    def _is_copula_negator_token(tok: str) -> bool:
+        """Return True if tok is a genuine copula negator ('아님', '아니...', '아닙니다') excluding hearsay/contrastive."""
+        return (
+            bool(tok)
+            and _is_copula_neg_tail(tok)
+            and not _is_hearsay_token(tok)
+            and not tok.startswith(("아니라", "아니나"))
+        )
 
     @staticmethod
     def _is_trailing_negated_occurrence(tok: str, next_tok: str, after_next_tok: str = "") -> bool:
         """Return True if an affirmative token/suffix is immediately negated by next_tok."""
+        if (
+            tok.startswith("심한")
+            and any(
+                p in tok
+                for p in ("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐", "건아닙니다", "게아닙니다")
+            )
+            and not _is_hearsay_token(tok)
+            and "아니라" not in tok
+            and "아니나" not in tok
+        ):
+            return True
         if not next_tok:
             return False
+        if tok in _SIMHAN_NOMINALIZED_TOKENS and DefectClassifier._is_copula_negator_token(next_tok):
+            return True
+        if tok == "심한" and (
+            (next_tok in _DOUBLE_NEGATION_NOUNS and DefectClassifier._is_copula_negator_token(after_next_tok))
+            or (
+                next_tok.startswith(("건아니", "게아니", "건아님", "게아님", "건아냐", "게아냐", "건아닙니다", "게아닙니다"))
+                and not _is_hearsay_token(next_tok)
+                and not next_tok.startswith(("건아니라", "게아니라", "건아니나", "게아니나"))
+            )
+        ):
+            return True
         if tok.endswith(("지", "질", "진", "지는", "지도")) and next_tok.startswith(("않", "못", "안")):
             return True
         if DefectClassifier._is_uninflected_occurrence_noun(tok):
@@ -1421,6 +1485,8 @@ class DefectClassifier:
                 continue
             if _is_hearsay_token(tok):
                 continue
+            if _double_negation_span_end(clause_tokens, idx) is not None:
+                continue
             if "지않" in tok or "지안" in tok or tok.endswith(("안함", "아님")):
                 return True
             nw_pos = tok.find(neg_word)
@@ -1473,6 +1539,7 @@ class DefectClassifier:
                     and not (cand == "없을" and cand_after.startswith("줄"))
                     and not (cand_after in _EOPDA_CONTRASTIVE_FOLLOWERS[:4])
                     and not any(p in cand for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
+                    and _double_negation_span_end(clause_tokens, check_pos) is None
                     and not (
                         cand.endswith(("없지", "없지는", "없진", "없지도", "없질"))
                         and cand_after.startswith(("않", "못"))

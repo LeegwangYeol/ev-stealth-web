@@ -454,7 +454,28 @@ BASE_AUTOMOTIVE_LEXICON: List[Tuple[str, str, float, str]] = [
     ("이중주차불가", "parking", 1.8, "아파트 이중주차 불가"),
     ("이중주차", "parking", 1.5, "이중주차"),
     ("연석충돌", "parking", 2.0, "자동주차 연석 충돌"),
+    ("바퀴달린 알리", "general_derogatory", 2.0, "바퀴달린 알리"),
+    ("통신 튕김", "charging_protocol", 2.0, "통신 튕김"),
+    ("통신 에러", "charging_protocol", 2.0, "통신 에러"),
+    ("물림 현상", "charging_lock", 1.8, "물림 현상"),
+    ("출력 저하", "hill_climbing_power", 2.0, "출력 저하"),
+    ("3D 어라운드뷰 왜곡", "parking_camera", 1.8, "3D 어라운드뷰 왜곡"),
+    ("어라운드뷰 왜곡", "parking_camera", 1.8, "어라운드뷰 왜곡"),
+    ("어안렌즈 굴절", "parking_camera", 1.8, "어안렌즈 굴절"),
+    ("프레임 드랍", "parking_camera", 1.8, "프레임 드랍"),
+    ("어지럼증 뷰", "parking_camera", 1.8, "어지럼증 뷰"),
+    ("와이퍼 채터링", "rain_driving_body", 1.5, "와이퍼 채터링"),
+    ("채터링 소음", "rain_driving_body", 1.5, "채터링 소음"),
+    ("하부 부식", "rain_driving_body", 1.8, "하부 부식"),
+    ("서브프레임 부식", "rain_driving_body", 1.8, "서브프레임 부식"),
+    ("N단 중립주차 불가", "parking", 1.8, "N단 중립주차 불가"),
+    ("연석 충돌", "parking", 2.0, "연석 충돌"),
+    ("갈지자 자율주행", "rain_driving_adas", 2.2, "갈지자 자율주행"),
 ]
+
+_BIEUP_FINAL_SYLLABLES = "".join(
+    chr(code) for code in range(0xAC00, 0xD7A4) if (code - 0xAC00) % 28 == 17
+)
 
 
 class DomainTokenizer:
@@ -471,7 +492,7 @@ class DomainTokenizer:
 
     # Korean Verb / Adjective Endings (Eomi) Regex Pattern
     EOMI_REGEX = re.compile(
-        r'^(.*?)(하다|되다|나다|먹다|터지다|나오다|당하다|됐다|났다|터졌다|밀렸다|끊겼다|망했다|빠졌다|탔다|걸렸다|꽂혔다|깎였다|털렸다|긁혔다|죽었다|박았다|멈췄다|가다|갔다|오다|왔다|치다|쳤다|보이다|들다|하는데|되는데|나는데|터지는데|밀리는데|끊기는데|당하는데|습니다|ㅂ니다|세요|어요|아요|더군요|네요|거든|잖아|구요|는데|으니|니까|려고|면서|더라|았다|었다|였다|으면|려면)$'
+        rf'^(.*?)(하다|되다|나다|먹다|터지다|나오다|당하다|됐다|났다|터졌다|밀렸다|끊겼다|망했다|빠졌다|탔다|걸렸다|꽂혔다|깎였다|털렸다|긁혔다|죽었다|박았다|멈췄다|가다|갔다|오다|왔다|치다|쳤다|보이다|들다|하는데|되는데|나는데|터지는데|밀리는데|끊기는데|당하는데|합니다|됩니다|납니다|습니다|[{_BIEUP_FINAL_SYLLABLES}ㅂ]니다|세요|어요|아요|더군요|네요|거든|잖아|구요|는데|으니|니까|려고|면서|더라|았다|었다|였다|으면|려면|됨|함)$'
     )
 
     # Text Normalization Cleaner: preserves Korean, alphanumeric, whitespace, key units
@@ -585,7 +606,7 @@ class DomainTokenizer:
                         allow_trie_match = False
                     else:
                         tail_match = self._NON_WS_REGEX.match(normalized, next_idx)
-                        tail_str = tail_match.group(0) if tail_match else ""
+                        tail_str = tail_match.group(0).rstrip(".,!?;:") if tail_match else ""
                         if not tail_str or self.strip_affixes("가나" + tail_str) != "가나":
                             allow_trie_match = False
                 if allow_trie_match:
@@ -605,8 +626,9 @@ class DomainTokenizer:
                 raw_word = match.group(0)
                 i += len(raw_word)
 
-                # Strip affixes (Josa / Eomi)
-                stem = self.strip_affixes(raw_word)
+                # Strip affixes (Josa / Eomi) after trimming trailing clause punctuation
+                word_clean = raw_word.rstrip(".,!?;:")
+                stem = self.strip_affixes(word_clean) if word_clean else raw_word
 
                 # Re-check stripped stem in Trie
                 stem_trie_match = self.trie.search_longest_prefix(stem, 0)

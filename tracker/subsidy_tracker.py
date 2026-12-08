@@ -10,6 +10,7 @@ import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from enum import Enum
+import errno
 from fractions import Fraction
 import http.client
 import ipaddress
@@ -20,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
@@ -30,6 +32,7 @@ import urllib.request
 
 from tracker.atomic_writer import (
     FileLock,
+    _resolve_leaf_target,
     atomic_write_json,
     atomic_write_json_multiple,
     cleanup_stale_lock_files,
@@ -314,6 +317,8 @@ class _SafeEndpointRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.HTTPError(
                 resolved_url, 403, f"SSRF Blocked: Unsafe redirect target ({reason})", headers, fp
             )
+        if isinstance(resolved_url, str):
+            resolved_url = _ascii_encode_url(resolved_url)
         new_req = super().redirect_request(req, fp, code, msg, headers, resolved_url)
         if new_req is not None:
             strip_credentials = True
@@ -352,8 +357,36 @@ class _SafeEndpointRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new_req
 
 try:
-    from utils.http_client import robust_decode
+    from utils.http_client import _ascii_encode_url, robust_decode
 except ImportError:
+    def _ascii_encode_url(url: str) -> str:
+        """IDNA-encode non-ASCII hosts and UTF-8 percent-encode non-ASCII path/query/fragment."""
+        if not url:
+            return url
+        try:
+            parsed = urllib.parse.urlsplit(url)
+        except Exception:
+            return urllib.parse.quote(url, safe="%/:@!$&'()*+,;=~-._[]?#", errors="replace")
+        host = parsed.hostname or ""
+        if host and not host.isascii():
+            try:
+                ascii_host = host.encode("idna").decode("ascii")
+            except UnicodeError:
+                ascii_host = host
+            if ":" in ascii_host and not ascii_host.startswith("["):
+                ascii_host = f"[{ascii_host}]"
+            try:
+                port = parsed.port
+            except ValueError:
+                port = None
+            netloc = f"{ascii_host}:{port}" if port is not None else ascii_host
+        else:
+            netloc = parsed.netloc
+        path = urllib.parse.quote(parsed.path, safe="%/:@!$&'()*+,;=~-._", errors="replace")
+        query = urllib.parse.quote(parsed.query, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
+        fragment = urllib.parse.quote(parsed.fragment, safe="%/:@!$&'()*+,;=~-._?", errors="replace")
+        return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, fragment))
+
     try:
         from scrapers.common_utils import robust_decode
     except ImportError:
@@ -1433,6 +1466,7 @@ class SubsidyTracker:
         if not is_safe:
             logger.warning("Refusing unsafe endpoint URL %s: %s", self.endpoint_url, reason)
             return None
+        clean_url = _ascii_encode_url(clean_url)
 
         logger.info("Attempting live poll from %s (timeout=%.1fs)...", clean_url, self.timeout_seconds)
         try:
@@ -1679,29 +1713,61 @@ class SubsidyTracker:
         - Gracefully discards invalid payload in memory and returns None (triggering fresh baseline computation).
         """
         target_path = Path(cache_path) if cache_path else self.cache_fallback_path
-        if not target_path:
+        if not target_path or "\x00" in str(target_path):
             return None
         try:
-            if not target_path.exists() or not target_path.is_file():
+            if os.path.islink(target_path):
+                logger.warning("Refusing to load symlink cache path %s", target_path)
+                return None
+            leaf_path = _resolve_leaf_target(target_path)
+            if os.path.islink(leaf_path):
+                logger.warning("Refusing to load symlink cache path %s", leaf_path)
+                return None
+            if not leaf_path.exists() or not leaf_path.is_file():
                 return None
         except OSError:
             return None
 
-        if is_corrupted_or_quarantined_filename(target_path):
+        if is_corrupted_or_quarantined_filename(target_path) or is_corrupted_or_quarantined_filename(leaf_path):
             logger.warning("Ignoring quarantined/corrupted cache path %s", target_path)
             return None
 
         should_validate = self.validate_cache if validate is None else bool(validate)
         should_quarantine = self.quarantine_corrupted if quarantine is None else quarantine
 
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = -1
+        try:
+            fd = os.open(str(leaf_path), flags)
+        except FileNotFoundError:
+            return None
+        except OSError as err:
+            if err.errno == errno.ELOOP:
+                logger.warning("Refusing to follow symlink cache path %s", leaf_path)
+                return None
+            logger.warning("Failed to open cache %s: %s", target_path, err)
+            return None
+
         try:
             logger.info("Loading cached snapshot from %s", target_path)
-            file_size = target_path.stat().st_size
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                logger.warning("Refusing non-regular cache file %s", target_path)
+                return None
+            file_size = st.st_size
             if file_size > MAX_CACHE_BYTES:
                 raise ValueError(
                     f"Cache file exceeds maximum allowed size ({file_size} > {MAX_CACHE_BYTES}): {target_path}"
                 )
-            raw_bytes = target_path.read_bytes()
+            with os.fdopen(fd, "rb") as f:
+                fd = -1
+                raw_bytes = f.read(MAX_CACHE_BYTES + 1)
+            if len(raw_bytes) > MAX_CACHE_BYTES:
+                raise ValueError(
+                    f"Cache file exceeds maximum allowed size ({len(raw_bytes)} > {MAX_CACHE_BYTES}): {target_path}"
+                )
             if not raw_bytes or not raw_bytes.strip():
                 raise ValueError(f"Cache file is empty (0 bytes): {target_path}")
 
@@ -1810,6 +1876,12 @@ class SubsidyTracker:
             if should_quarantine:
                 self.quarantine_corrupted_cache(target_path)
             return None
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     def _normalize_payload_collections(self, payload: SubsidyPayload) -> None:
         """Ensure trajectory sorting/dedup, non-empty baseline collections, and metadata counts."""
@@ -1888,12 +1960,18 @@ class SubsidyTracker:
         payload = None
         if self.cache_fallback_path:
             try:
-                if self.cache_fallback_path.exists() and self.cache_fallback_path.is_file():
-                    payload = self.load_cached_payload(
-                        cache_path=self.cache_fallback_path,
-                        validate=True,
-                        quarantine=should_quarantine,
-                    )
+                if os.path.islink(self.cache_fallback_path):
+                    logger.warning("Refusing symlink cache fallback path: %s", self.cache_fallback_path)
+                else:
+                    leaf_fallback = _resolve_leaf_target(self.cache_fallback_path)
+                    if os.path.islink(leaf_fallback):
+                        logger.warning("Refusing symlink cache fallback path: %s", leaf_fallback)
+                    elif leaf_fallback.exists() and leaf_fallback.is_file():
+                        payload = self.load_cached_payload(
+                            cache_path=self.cache_fallback_path,
+                            validate=True,
+                            quarantine=should_quarantine,
+                        )
             except OSError as err:
                 logger.warning("Cache fallback path inspection error: %s", err)
                 payload = None

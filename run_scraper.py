@@ -776,12 +776,24 @@ class ScraperPipeline:
             return
         temp_file: Optional[Path] = None
         try:
-            from tracker.atomic_writer import _json_default, sanitize_nan_inf
+            from tracker.atomic_writer import _json_default, _resolve_leaf_target, sanitize_nan_inf
 
             cache_file = self._get_harvest_cache_path()
-            temp_file = cache_file.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+            if os.path.islink(cache_file):
+                raise OSError(errno.ELOOP, f"Refusing to follow symlink harvest cache path: {cache_file}")
+            leaf_cache = _resolve_leaf_target(cache_file)
+            if os.path.islink(leaf_cache):
+                raise OSError(errno.ELOOP, f"Refusing to follow symlink harvest cache path: {leaf_cache}")
             clean_posts = sanitize_nan_inf(posts)
-            with open(temp_file, "w", encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=str(leaf_cache.parent),
+                delete=False,
+                prefix=".tmp_harvest_",
+                suffix=".json",
+            ) as f:
+                temp_file = Path(f.name)
                 json.dump(clean_posts, f, ensure_ascii=False, allow_nan=False, default=_json_default)
                 f.flush()
                 os.fsync(f.fileno())
@@ -789,13 +801,13 @@ class ScraperPipeline:
                 os.chmod(temp_file, 0o644)
             except OSError:
                 pass
-            os.replace(temp_file, cache_file)
+            os.replace(temp_file, leaf_cache)
             temp_file = None
             if os.name != "nt":
                 dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                 dir_fd = -1
                 try:
-                    dir_fd = os.open(str(cache_file.parent), dir_flags)
+                    dir_fd = os.open(str(leaf_cache.parent), dir_flags)
                     os.fsync(dir_fd)
                 except OSError:
                     pass
@@ -835,9 +847,10 @@ class ScraperPipeline:
                 continue
             for s_name in seed_filenames:
                 s_file = s_dir / s_name
-                if s_file.is_file():
+                if s_file.is_file() and not os.path.islink(s_file):
                     try:
-                        with open(s_file, "r", encoding="utf-8-sig") as f:
+                        f, _ = _open_regular_file_nofollow(s_file, binary=False)
+                        with f:
                             data = json.load(f, parse_constant=_reject_json_constant)
                         if isinstance(data, list):
                             for item in data:
@@ -869,8 +882,9 @@ class ScraperPipeline:
             return []
         try:
             cache_file = self._get_harvest_cache_path()
-            if cache_file.is_file():
-                with open(cache_file, "r", encoding="utf-8-sig") as f:
+            if cache_file.is_file() and not os.path.islink(cache_file):
+                f, _ = _open_regular_file_nofollow(cache_file, binary=False)
+                with f:
                     data = json.load(f, parse_constant=_reject_json_constant)
                 if isinstance(data, list) and len(data) > 0:
                     return data
