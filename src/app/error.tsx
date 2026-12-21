@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface ErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface ErrorProps {
  */
 export default function ErrorBoundary({ error, reset }: ErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     // Log exception for telemetry and diagnostic tracking
@@ -26,6 +28,7 @@ export default function ErrorBoundary({ error, reset }: ErrorProps) {
     try {
       if (typeof reset === 'function') {
         startTransition(() => {
+          router.refresh();
           reset();
         });
       } else if (typeof window !== 'undefined') {
@@ -53,7 +56,7 @@ export default function ErrorBoundary({ error, reset }: ErrorProps) {
       aria-atomic="true"
       aria-labelledby="root-error-heading"
       aria-describedby="root-error-description"
-      className="min-h-[70vh] flex items-center justify-center px-4 py-16 outline-none focus:outline-none"
+      className="min-h-[70vh] flex items-center justify-center px-4 py-16 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
     >
       <div className="max-w-lg w-full bg-white rounded-3xl p-8 sm:p-10 shadow-xl border border-slate-200 text-center space-y-6">
         <div

@@ -123,14 +123,31 @@ class TestCycle19FrontendRemediations(unittest.TestCase):
         self.assertIn("Number.isFinite(a.avg_dsi)", content)
 
     def test_06_admin_dashboard_defensive_null_guards(self):
-        """Verify AdminDashboardClient guards r.source before calling toLowerCase()."""
+        """Verify AdminDashboardClient guards source fields before calling toLowerCase()."""
         admin_file = APP_DIR / "secret-admin-reports" / "AdminDashboardClient.tsx"
         self.assertTrue(admin_file.is_file(), f"Missing admin file: {admin_file}")
 
         content = admin_file.read_text(encoding="utf-8")
-        self.assertIn("(r.source || '').toLowerCase()", content)
-        self.assertIn("(report.source || '').toLowerCase()", content)
-        self.assertIn("(source || '').toLowerCase()", content)
+        # Ensure no unguarded .source.toLowerCase() or bare source.toLowerCase() calls exist
+        self.assertIsNone(
+            re.search(r"(?<!\?)\bsource\.toLowerCase\(\)", content),
+            "Found unguarded source.toLowerCase() call in AdminDashboardClient.tsx",
+        )
+        self.assertTrue(
+            "(r.source || '').toLowerCase()" in content
+            or "typeof r.source === 'string' ? r.source : ''" in content,
+            "AdminDashboardClient.tsx must guard r.source before normalization",
+        )
+        self.assertTrue(
+            "(report.source || '').toLowerCase()" in content
+            or "report._canonicalSource" in content,
+            "AdminDashboardClient.tsx must guard report.source or use _canonicalSource",
+        )
+        self.assertTrue(
+            "(source || '').toLowerCase()" in content
+            or "(source || '').trim().toLowerCase()" in content,
+            "AdminDashboardClient.tsx must guard source before calling toLowerCase()",
+        )
         self.assertIn("report.source || 'N/A'", content)
 
 

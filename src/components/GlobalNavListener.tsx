@@ -103,6 +103,22 @@ export const GlobalNavListener = memo(function GlobalNavListener() {
       });
     }
 
+    // Sync --header-height CSS variable with actual header height for sticky sub-bars
+    const syncHeaderHeight = () => {
+      const targetHeader = header ?? document.querySelector('header');
+      if (!targetHeader) return;
+      const height = Math.ceil(targetHeader.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty('--header-height', `${height}px`);
+      }
+    };
+    syncHeaderHeight();
+    let headerObserver: ResizeObserver | null = null;
+    if (header && typeof ResizeObserver !== 'undefined') {
+      headerObserver = new ResizeObserver(syncHeaderHeight);
+      headerObserver.observe(header);
+    }
+
     const initialDrawer = document.getElementById('mobile-nav-drawer') as HTMLDetailsElement | null;
 
     const getDrawer = (): HTMLDetailsElement | null => {
@@ -234,6 +250,7 @@ export const GlobalNavListener = memo(function GlobalNavListener() {
     };
 
     const handleResize = () => {
+      syncHeaderHeight();
       const drawer = getDrawer();
       if (window.innerWidth >= 768 && drawer && drawer.hasAttribute('open')) {
         drawer.removeAttribute('open');
@@ -256,6 +273,10 @@ export const GlobalNavListener = memo(function GlobalNavListener() {
     window.addEventListener('popstate', handlePopState);
 
     return () => {
+      if (headerObserver) {
+        headerObserver.disconnect();
+        headerObserver = null;
+      }
       if (skipLinkRafId !== null) {
         cancelAnimationFrame(skipLinkRafId);
         skipLinkRafId = null;

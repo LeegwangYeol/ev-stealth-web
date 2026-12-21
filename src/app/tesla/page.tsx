@@ -284,7 +284,7 @@ export default function TeslaPage() {
 
       {/* 테슬라 연식별 판정 요약 표 (WCAG AA Compliance: table headers, caption, overflow container) */}
       <section aria-labelledby="heading-tesla-summary" className="space-y-3">
-        <h2 id="heading-tesla-summary" className="text-xl sm:text-2xl font-bold text-slate-900">
+        <h2 id="heading-tesla-summary" className="text-xl sm:text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           테슬라 주요 차종 연식별 판정 요약 표
         </h2>
         <div
@@ -297,7 +297,7 @@ export default function TeslaPage() {
             <span>← 좌우로 밀어서 전체 모델 비교</span>
             <span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span>
           </div>
-          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm" aria-label="테슬라 주요 모델별 주의 및 추천 연식 요약 표">
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm">
             <caption className="sr-only">테슬라 모델 3 및 모델 Y 연식별 회피 연식, 주의 연식, 추천 연식, 주요 고질병 및 리콜 출처 요약 표</caption>
             <thead className="bg-slate-900 text-slate-100 uppercase text-[11px] sm:text-xs tracking-wider">
               <tr>
@@ -393,7 +393,7 @@ export default function TeslaPage() {
       
       {/* Model 3 Guide */}
       <section className="space-y-4" aria-labelledby="heading-tesla-model3">
-        <h2 id="heading-tesla-model3" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-tesla-model3" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           모델 3 (Model 3)
         </h2>
 
@@ -450,7 +450,7 @@ export default function TeslaPage() {
 
       {/* Model Y Guide */}
       <section className="space-y-4 pt-6 border-t border-slate-200" aria-labelledby="heading-tesla-modely">
-        <h2 id="heading-tesla-modely" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-tesla-modely" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           모델 Y (Model Y)
         </h2>
 
@@ -508,7 +508,7 @@ export default function TeslaPage() {
       {/* Contextual CTA Cross-Links to Interactive Intelligence Tools */}
       <section aria-labelledby="heading-tesla-tools" className="pt-8 border-t border-slate-200 space-y-6">
         <div className="space-y-1">
-          <h2 id="heading-tesla-tools" className="text-2xl font-bold text-slate-900">
+          <h2 id="heading-tesla-tools" className="text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
             테슬라 전기차 데이터 인텔리전스 및 진단 도구
           </h2>
           <p className="text-sm text-slate-600">

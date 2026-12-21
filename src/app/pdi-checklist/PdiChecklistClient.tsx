@@ -640,43 +640,41 @@ export default function PdiChecklistClient() {
               호갱 당하지 않는 방법! 탁송 차량을 인수증에 서명하기 전에 반드시 아래 결함 항목들을 체크하세요.
             </p>
           </div>
-          {mounted && (
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto print:hidden">
-              <button
-                onClick={() => {
-                  if (typeof window !== 'undefined' && typeof window.print === 'function') {
-                    window.print();
-                  }
-                }}
-                type="button"
-                className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-              >
-                <svg className="w-4 h-4" width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-4 0v5H8v-5m6-3h2m-6 0h.01" />
-                </svg>
-                인쇄 / PDF 저장
-              </button>
-              <button
-                onClick={toggleAllItems}
-                type="button"
-                aria-pressed={isAllChecked}
-                className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
-                  isAllChecked
-                    ? 'bg-blue-50 text-blue-700 border-blue-600 hover:bg-blue-100'
-                    : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
-                }`}
-              >
-                {isAllChecked ? '전체 해제' : '전체 선택'}
-              </button>
-              <button
-                onClick={resetChecklist}
-                type="button"
-                className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-500 hover:border-slate-600 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-              >
-                체크리스트 초기화
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto print:hidden">
+            <button
+              onClick={() => {
+                if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                  window.print();
+                }
+              }}
+              type="button"
+              className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <svg className="w-4 h-4" width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-4 0v5H8v-5m6-3h2m-6 0h.01" />
+              </svg>
+              인쇄 / PDF 저장
+            </button>
+            <button
+              onClick={toggleAllItems}
+              type="button"
+              aria-pressed={isAllChecked}
+              className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
+                isAllChecked
+                  ? 'bg-blue-50 text-blue-700 border-blue-600 hover:bg-blue-100'
+                  : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
+              }`}
+            >
+              {isAllChecked ? '전체 해제' : '전체 선택'}
+            </button>
+            <button
+              onClick={resetChecklist}
+              type="button"
+              className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-500 hover:border-slate-600 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              체크리스트 초기화
+            </button>
+          </div>
         </div>
         {/* Print-only inspection meta box for physical delivery inspection */}
         <div className="hidden print:block print:my-4 print:p-4 print:border-2 print:border-black print:rounded-lg print:text-xs print:text-black print:break-inside-avoid">
@@ -725,7 +723,10 @@ export default function PdiChecklistClient() {
         </div>
       </header>
 
-      <div className="sticky top-16 sm:top-[68px] bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden">
+      <div
+        style={{ top: 'var(--header-height, 68px)' }}
+        className="sticky top-16 sm:top-[68px] bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden"
+      >
         <div className="flex justify-between items-center">
           <span className="font-semibold text-slate-800">검수 진행률 ({checkedCount}/{items.length})</span>
           <span className={`font-bold ${isAllChecked ? 'text-emerald-700' : 'text-blue-700'}`}>{progress}%</span>
@@ -810,6 +811,7 @@ export default function PdiChecklistClient() {
         role="tabpanel"
         aria-labelledby={`pdi-tab-${Math.max(0, allCategories.indexOf(selectedCategory))}`}
         tabIndex={0}
+        style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 12rem)' }}
         className="space-y-6 scroll-mt-56 sm:scroll-mt-60 print:space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-2xl"
       >
         {categories.map((category, idx) => {
@@ -824,6 +826,7 @@ export default function PdiChecklistClient() {
             <fieldset
               key={category}
               aria-labelledby={headingId}
+              style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 12rem)' }}
               className={`${isCategoryActive ? 'block' : 'hidden print:block'} scroll-mt-56 sm:scroll-mt-60 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
             >
               <legend className="sr-only">{category} 신차 출고 전 점검(PDI) 항목</legend>
@@ -875,7 +878,7 @@ export default function PdiChecklistClient() {
       {progress === 100 && (
         <section
           aria-labelledby="pdi-completion-title"
-          className="bg-emerald-50 border border-emerald-300 text-emerald-950 p-6 rounded-2xl text-center shadow-sm animate-pulse motion-reduce:animate-none print:bg-white print:border-black print:text-black print:animate-none"
+          className="bg-emerald-50 border border-emerald-300 text-emerald-950 p-6 rounded-2xl text-center shadow-sm print:bg-white print:border-black print:text-black"
         >
           <h2 id="pdi-completion-title" className="text-2xl font-bold mb-2 text-emerald-900">🎉 검수 완료!</h2>
           <p className="text-emerald-800 font-medium">모든 항목을 확인하셨습니다. 이상이 없다면 안심하고 인수증에 서명하세요.</p>

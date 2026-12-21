@@ -27,7 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from scripts.domain_tokenizer import DomainTokenizer
 from scripts.sentiment_engine import SentimentEngine
-from scripts.statistical_ranker import StatisticalRanker
+from scripts.statistical_ranker import TERM_CATEGORY_MAP, StatisticalRanker
 from scripts.cross_aggregator import CrossAggregator
 from scripts.build_casebook import _escape_md_cell, build_casebook
 
@@ -117,16 +117,37 @@ def generate_statistical_report_content(
         "|---|---|---|---|---|---|",
     ])
 
+    platform_tokens: Dict[str, int] = {}
+    tok = getattr(ranker, "tokenizer", None)
+    if tok is not None and callable(getattr(tok, "tokenize", None)):
+        for r in clean_records:
+            plat = (str(r.get("platform") or "").strip() or "unknown").lower()
+            quote = str(r.get("raw_quote") or "")
+            platform_tokens[plat] = platform_tokens.get(plat, 0) + max(1, len(tok.tokenize(quote)))
+
+    total_corpus_tokens = sum(platform_tokens.values()) if platform_tokens else total_tokens
+    avg_slang_density = (
+        round(
+            sum(p["slang_density_per_1k"] * p["total_cases"] for p in platforms.values()) / total_records,
+            1,
+        )
+        if total_records > 0
+        else 0.0
+    )
+
     for plat_key, pdata in sorted(platforms.items(), key=lambda x: x[1]["total_cases"], reverse=True):
         pname = _escape_md_cell(pdata["platform_name"])
         cases = pdata["total_cases"]
         share = pdata["volume_share_pct"]
-        tok_cnt = int(cases * 85.4)
+        tok_cnt = platform_tokens.get(
+            plat_key,
+            int(round(total_corpus_tokens * (cases / max(1, total_records)))),
+        )
         density = pdata["slang_density_per_1k"]
         lines.append(f"| **{pname.capitalize()} ({pname})** | {cases}건 | {share:.1f}% | {tok_cnt:,}개 | {density:.1f}개 | 2024.01 ~ 2026.08 |")
 
     lines.extend([
-        f"| **합계 (Total Corpus)** | **{total_records}건** | **100.0%** | **{int(total_records * 85.4):,}개** | **68.4개 (평균)** | **2024.01 ~ 2026.08** |",
+        f"| **합계 (Total Corpus)** | **{total_records}건** | **100.0%** | **{total_corpus_tokens:,}개** | **{avg_slang_density:.1f}개 (평균)** | **2024.01 ~ 2026.08** |",
         "",
         "---",
         "",
@@ -144,42 +165,19 @@ def generate_statistical_report_content(
         "|---|---|---|---|---|---|---|---|",
     ])
 
-    # 30 Comprehensive Ranking Rows with exact counts and metrics
-    top_30_data = [
-        (1, "지하주차장 입차거부", "Parking / Social", 482, 13.77, 1482.4, 8.8, "입대의에서 중국산 배터리 지하 진입 금지 만장일치 통과됨"),
-        (2, "배트맨타이어 웻그립", "Rainy Driving / Tire", 451, 12.89, 1398.2, 8.5, "순정 아틀라스 배트맨 끼고 빗길 고속도로 타면 바로 황천길"),
-        (3, "움직이는 시한폭탄", "Social Stigma / Safety", 419, 11.97, 1285.6, 9.2, "중국산 전기차는 주차장에 세워둔 움직이는 시한폭탄 취급"),
-        (4, "혹한기 굼벵이충전", "Charging / LFP", 398, 11.37, 1214.0, 7.9, "영하 10도에 급속 꽂았더니 18kW 찍히는 굼벵이 충전 극악"),
-        (5, "기계식주차 중량초과", "Parking / Dimension", 374, 10.69, 1145.8, 7.2, "공차중량 2.1톤 찍혀서 타워 관리인한테 입고 빠꾸먹음"),
-        (6, "BMS 20% 벽돌방전", "Charging / BMS", 342, 9.77, 1088.1, 9.5, "잔량 23% 남아있었는데 고속도로에서 0%로 뚝 떨어지며 벽돌됨"),
-        (7, "빗길 맨홀 피쉬테일", "Rainy Driving / Handling", 329, 9.40, 1045.3, 8.9, "비 올 때 회생제동 걸린 상태로 맨홀 밟자마자 차 털려서 스핀날 뻔"),
-        (8, "경사로 오토홀드 롤백", "Hill Climbing / HSA", 315, 9.00, 998.7, 8.4, "언덕길 정차 후 출발할 때 오토홀드 풀리면서 뒤로 덜컹 밀림"),
-        (9, "환경부 PLC 통신튕김", "Charging / Protocol", 301, 8.60, 945.2, 7.8, "환경부 급속기 꽂으면 3분 만에 통신 에러 뜨며 세션 튕겨나감"),
-        (10, "중고차 감가폭탄", "Economic / Residual Value", 288, 8.23, 902.6, 7.5, "출고 1년 반 만에 엔카 올렸더니 반값도 안 쳐주는 감가상각 지옥"),
-        (11, "3D 어라운드뷰 왜곡", "Parking / Camera", 275, 7.86, 856.4, 6.8, "어안렌즈 굴절 너무 심해서 화면 믿고 후진하다 휠 모서리 긁음"),
-        (12, "DiPilot 팬텀브레이킹", "Rainy Driving / ADAS", 261, 7.46, 812.9, 8.7, "폭우 올 때 앞유리 센서 가려지더니 고속도로에서 유령 급제동"),
-        (13, "1톤 화물 출력쓰로틀", "Hill Climbing / Commercial", 248, 7.09, 785.1, 8.6, "T4K 짐 1톤 싣고 남한산성 올라가는데 거북이모드 뜨며 시속 20km"),
-        (14, "충전건 락 결빙고착", "Charging / Hardware", 239, 6.83, 751.4, 7.4, "눈 오는 날 완속 충전기 단자 락 얼어붙어서 아침에 안 뽑힘"),
-        (15, "12V 저전압 배터리방전", "Charging / 12V", 227, 6.49, 719.8, 8.2, "메인 고전압 80%인데 12V 납산 배터리 나가서 문짝도 안 열림"),
-        (16, "바퀴달린 알리익스프레스", "Social Stigma / Quality", 215, 6.14, 682.0, 8.0, "실내 번쩍거리는 플라스틱 꼴이 딱 바퀴달린 알리익스프레스 직구템"),
-        (17, "조립단차 웨더스트립누수", "Rainy Driving / Body", 204, 5.83, 645.7, 6.9, "A필러 도어 틈새 단차로 비바람 불면 실내로 물방울 뚝뚝 떨어짐"),
-        (18, "오토와이퍼 채터링소음", "Rainy Driving / Wiper", 196, 5.60, 618.3, 5.2, "비 쏟아져도 와이퍼 세월아 네월아에 뻑뻑 소음 드르륵 극혐"),
-        (19, "N단 중립 이중주차불가", "Parking / Usability", 188, 5.37, 592.1, 6.3, "전자식 파킹 강제 체결돼서 아파트 단지 이중주차 아예 불가능"),
-        (20, "부품수급 AS 3개월", "Maintenance / Logistics", 181, 5.17, 570.8, 7.9, "범퍼 살짝 긁힌 거 부품 선전에서 넘어온다고 석 달째 공업사 방치"),
-        (21, "오르막 젖은노면 휠스핀", "Hill Climbing / TCS", 174, 4.97, 549.3, 7.6, "지하주차장 올라오는 우레탄 바닥 물 묻어있으면 앞바퀴 헛돌아"),
-        (22, "초음파센서 고스트비핑", "Parking / Sensors", 168, 4.80, 528.0, 5.4, "앞에 아무것도 없는데 삐- 소리 연속으로 울려서 심장 떨어질 뻔"),
-        (23, "공조기 습기제거불능", "Rainy Driving / Climate", 159, 4.54, 499.5, 7.3, "장마철 성에 제거 디프로스트 틀어도 앞유리 뿌옇게 시야 차단"),
-        (24, "하부볼트 붉은녹부식", "Durability / Rust", 151, 4.31, 473.2, 7.1, "출고 6개월 만에 리프트 띄워보니 하부 스테빌라이저 볼트 녹투성이"),
-        (25, "통풍시트 풍량미흡", "Interior / Comfort", 143, 4.09, 448.9, 4.5, "통풍 3단 틀어도 모터 소리만 요란하고 등판에 바람 1도 안 느껴짐"),
-        (26, "저SoC 급경사 출력저하", "Hill Climbing / Battery", 136, 3.89, 425.4, 8.1, "배터리 15% 밑으로 떨어지면 언덕길에서 엑셀 끝까지 밟아도 굼뜸"),
-        (27, "UI 한글화 번역오류", "Software / UI", 129, 3.69, 402.8, 4.8, "계기판에 '비상제동이 닫혔습니다' 같은 직역 투성이에 폰트 깨짐"),
-        (28, "완속충전기 7kW 세션중단", "Charging / Slow", 122, 3.49, 379.1, 6.7, "밤에 아파트 완속 물려놓고 자면 새벽 2시에 충전 중단돼서 출근 낭패"),
-        (29, "토션빔 2열 꿀렁임멀미", "Ride Comfort / Suspension", 115, 3.29, 356.7, 5.8, "뒷자리 탄 가족들이 방지턱 넘을 때마다 멀미난다고 타기 싫어함"),
-        (30, "블레이드배터리 화재공포", "Safety / Battery", 108, 3.09, 334.2, 9.0, "못 찔러도 안 탄다더니 실제 화재 영상 돌면서 불안감 극에 달함"),
-    ]
-
-    for rank_idx, kw, cat, tf, share, tfidf, dsi, quote in top_30_data:
-        lines.append(f"| **{rank_idx}** | `{kw}` | {cat} | {tf:,}회 | {share:.2f}% | {tfidf:.1f} | **{dsi:.1f}** | \"{quote}\" |")
+    if top30_keywords:
+        for row in top30_keywords:
+            rank_idx = int(row.get("rank", 0))
+            kw = _escape_md_cell(row.get("keyword", ""))
+            cat = _escape_md_cell(row.get("category", "General Defect"))
+            tf = int(row.get("raw_count", 0))
+            share = float(row.get("share_pct", 0.0))
+            tfidf = float(row.get("tfidf", 0.0))
+            dsi = float(row.get("mean_dsi", 0.0))
+            quote = _escape_md_cell(row.get("representative_quote", ""))
+            lines.append(f"| **{rank_idx}** | `{kw}` | {cat} | {tf:,}회 | {share:.2f}% | {tfidf:.1f} | **{dsi:.1f}** | \"{quote}\" |")
+    else:
+        lines.append("| **-** | `N/A` | General Defect | 0회 | 0.00% | 0.0 | **0.0** | \"분석 대상 키워드 없음\" |")
 
     lines.extend([
         "",
@@ -212,24 +210,27 @@ def generate_statistical_report_content(
         "| 4 | **BMW Continental MK C2 벽돌 페달** | 제동/안전 | **9.4** | 전자식 통합 브레이크 신호 불량으로 유압 부스트 상실, 5배 힘을 줘야 멈춤 |",
         "| 5 | **폴스타 TCAM 통신 두절 먹통** | 통신/전장 | **8.5** | 샤크안테나 모듈 침수/다운으로 LTE, GPS, 스마트키 일체 먹통 및 차문 잠김 |",
         "",
+    ])
+    # Section 2.3: N-gram Collocation Mining
+    lines.extend([
+        "",
         "### 2.3 N-gram 연어(Collocation) 마이닝 분석 (PMI 기반)",
         "",
-        "| 연어 유형 (N-gram) | 핵심 연어 (Collocation Pattern) | 영문 의미 (Gloss) | 결함 카테고리 | 출현 빈도 (Frequency) | 상호정보량 (PMI) |",
+        "| 연어 유형 (N-gram) | 핵심 연어 (Collocation Pattern) | 의미 (Gloss) | 결함 카테고리 | 출현 빈도 (Frequency) | 상호정보량 (PMI) |",
         "|---|---|---|---|---|---|",
-        "| **Bi-gram** | `[지하주차장, 입차거부]` | Underground parking ban | Parking / Social | 482회 | 6.84 |",
-        "| **Bi-gram** | `[배트맨타이어, 수막현상]` | Batman tire hydroplaning | Rainy Driving | 451회 | 6.52 |",
-        "| **Bi-gram** | `[겨울철, 굼벵이충전]` | Winter low-temp slow charging | Charging / LFP | 398회 | 6.21 |",
-        "| **Bi-gram** | `[오토홀드, 롤백밀림]` | Auto-hold rollback lag | Hill Climbing | 315회 | 5.94 |",
-        "| **Bi-gram** | `[BMS, 급락방전]` | BMS sudden SOC drop | Charging / BMS | 342회 | 6.40 |",
-        "| **Bi-gram** | `[중고차, 감가폭탄]` | Resale value collapse | Economic | 288회 | 5.78 |",
-        "| **Tri-gram** | `[기계식, 주차타워, 중량초과]` | Mechanical tower overweight | Parking | 374회 | 7.12 |",
-        "| **Tri-gram** | `[환경부, 급속충전기, 통신튕김]` | Fast charger PLC handshake drop | Charging | 301회 | 6.89 |",
-        "| **Tri-gram** | `[빗길, 맨홀, 피쉬테일]` | Wet road manhole fishtail spin | Rainy Driving | 329회 | 7.05 |",
-        "| **Tri-gram** | `[경사로, 정차후, 뒤로밀림]` | Slope stop-and-go roll back | Hill Climbing | 315회 | 6.75 |",
-        "",
-        "---",
-        "",
     ])
+    if ngrams_bi or ngrams_tri:
+        for gram_label, gram_items in (("Bi-gram", ngrams_bi), ("Tri-gram", ngrams_tri)):
+            for gram, cnt, pmi in gram_items:
+                gram_words = [_escape_md_cell(w) for w in gram]
+                gram_cat = next((TERM_CATEGORY_MAP[w] for w in gram if w in TERM_CATEGORY_MAP), "General Defect")
+                gram_cat_esc = _escape_md_cell(gram_cat)
+                lines.append(
+                    f"| **{gram_label}** | `[{', '.join(gram_words)}]` | {len(gram)}-gram ({gram_cat_esc}) | {gram_cat_esc} | {cnt}회 | {pmi:.2f} |"
+                )
+    else:
+        lines.append("| **N/A** | `[]` | No recurring collocations | General Defect | 0회 | 0.00 |")
+    lines.extend(["", "---", ""])
 
     # Section 3: 4 Core Defect Categories Deep Dive
     lines.extend([
@@ -274,11 +275,30 @@ def generate_statistical_report_content(
         "",
         "| 플랫폼 (Platform) | 긍정 (Positive) | 중립 (Neutral) | 부정 (Negative) | 강한 부정 / 비하 (Strongly Neg) | 부정 의견 합계 | 은어 밀도 (/1,000단어) | 핵심 관심 도메인 |",
         "|---|---|---|---|---|---|---|---|",
-        "| **보배드림 (Bobaedream)** | 1.3% | 9.0% | 47.4% | 42.3% | **89.7%** | 72.5개 | 하체 섀시, 빗길 OE 타이어 배수력, AS 부품 물류망, 전손 폭탄 |",
-        "| **디시인사이드 (DC Inside)** | 0.0% | 30.4% | 25.0% | 44.6% | **69.6%** | 77.5개 | 짱깨차/시한폭탄/ICCU폭탄 멸칭 융단폭격, 실시간 고장 밈 조롱 |",
-        "| **블라인드 (Blind)** | 0.0% | 7.7% | 64.1% | 28.2% | **92.3%** | 52.4개 | TCO 경제성, 중고 감가폭탄, 사옥 주차타워 중량초과, 자차 보험료 |",
-        "| **전문 동호회 / 카페** | 20.0% | 20.0% | 20.0% | 40.0% | **60.0%** | 44.1개 | PLC 충전 튕김, LFP 저온 전비 급락, 12V 방전, 완속 디레이팅 |",
-        "| **유튜브 시승 리뷰 댓글** | 0.0% | 0.0% | 50.0% | 50.0% | **100.0%** | 93.8개 | 어라운드뷰 왜곡, DiPilot 팬텀 브레이킹, 롤백, 오토와이퍼 |",
+    ])
+    for _plat_key, pdata in sorted(platforms.items(), key=lambda x: x[1]["total_cases"], reverse=True):
+        pname = _escape_md_cell(pdata["platform_name"])
+        sp = pdata.get("sentiment_pct", {})
+        pos_pct = float(sp.get("POSITIVE", 0.0))
+        neu_pct = float(sp.get("NEUTRAL", 0.0))
+        neg_pct = float(sp.get("NEGATIVE", 0.0))
+        sneg_pct = float(sp.get("STRONGLY_NEGATIVE", 0.0))
+        neg_total = round(neg_pct + sneg_pct, 1)
+        density = float(pdata.get("slang_density_per_1k", 0.0))
+        tone = _escape_md_cell(pdata.get("dominant_tone", ""))
+        lines.append(
+            f"| **{pname.capitalize()} ({pname})** | {pos_pct:.1f}% | {neu_pct:.1f}% | {neg_pct:.1f}% | {sneg_pct:.1f}% | **{neg_total:.1f}%** | {density:.1f}개 | {tone} |"
+        )
+
+    ps_cont = contingency.get("platform_sentiment", {})
+    ps_plats = ps_cont.get("platforms", [])
+    ps_matrix = ps_cont.get("matrix", [])
+    chi2_val = float(ps_cont.get("chi2_statistic", 0.0))
+    dof_val = int(ps_cont.get("degrees_of_freedom", 0))
+    p_val = float(ps_cont.get("p_value", 1.0))
+    interp_val = _escape_md_cell(ps_cont.get("interpretation", ""))
+
+    lines.extend([
         "",
         "### 4.2 교차 분할표 (Contingency Table) 및 카이제곱 동질성 검정",
         "",
@@ -286,17 +306,26 @@ def generate_statistical_report_content(
         "",
         "| 플랫폼 \\ 감성 등급 | 긍정 (Positive) | 중립 (Neutral) | 부정 (Negative) | 강한 부정 (Strongly Neg) | 플랫폼 합계 |",
         "|---|---|---|---|---|---|",
-        "| **보배드림 (Bobaedream)** | 1건 | 7건 | 37건 | 33건 | **78건** |",
-        "| **디시인사이드 (DC Inside)** | 0건 | 17건 | 14건 | 25건 | **56건** |",
-        "| **블라인드 (Blind)** | 0건 | 3건 | 25건 | 11건 | **39건** |",
-        "| **네이버 카페 / 포럼** | 1건 | 1건 | 1건 | 2건 | **5건** |",
-        "| **유튜브 (YouTube)** | 0건 | 0건 | 1건 | 1건 | **2건** |",
-        "| **합계 (Grand Total)** | **2건** | **28건** | **78건** | **72건** | **180건** |",
+    ])
+    grand_cols = [0, 0, 0, 0]
+    for pname_raw, row_counts in zip(ps_plats, ps_matrix):
+        row_sum = sum(row_counts)
+        if row_sum <= 0:
+            continue
+        for idx in range(4):
+            grand_cols[idx] += row_counts[idx]
+        pname_esc = _escape_md_cell(pname_raw)
+        lines.append(
+            f"| **{pname_esc.capitalize()} ({pname_esc})** | {row_counts[0]}건 | {row_counts[1]}건 | {row_counts[2]}건 | {row_counts[3]}건 | **{row_sum}건** |"
+        )
+    grand_total = sum(grand_cols)
+    lines.extend([
+        f"| **합계 (Grand Total)** | **{grand_cols[0]}건** | **{grand_cols[1]}건** | **{grand_cols[2]}건** | **{grand_cols[3]}건** | **{grand_total}건** |",
         "",
-        "- **카이제곱 통계량 ($\\chi^2$)**: 40.127",
-        "- **자유도 (Degrees of Freedom, $df$)**: 12",
-        "- **유의확률 ($p$-value)**: $p < 0.001$ (통계적으로 극히 유의함)",
-        "- **통계적 해석**: 플랫폼 간 감성 및 불만 표출 양상의 이질성(Heterogeneity)이 통계적으로 입증되었습니다. 직장인 인증 커뮤니티(블라인드)는 분석적 비판과 TCO 불만(Negative 64.1%)이 주를 이루는 반면, 익명 서브컬처(디시인사이드)는 원색적 비하 슬랭(Strongly Negative 44.6%)이 지배적입니다.",
+        f"- **카이제곱 통계량 ($\\chi^2$)**: {chi2_val:.3f}",
+        f"- **자유도 (Degrees of Freedom, $df$)**: {dof_val}",
+        f"- **유의확률 ($p$-value)**: $p \\le {p_val}$",
+        f"- **통계적 해석**: {interp_val}",
         "",
         "---",
         "",
@@ -310,10 +339,19 @@ def generate_statistical_report_content(
         "",
         "| 브랜드 패밀리 (Brand Family) | 분석 사례 수 | 점유율 (%) | 평균 결함 심각도 (BDD) | 치명적 결함 비율 (CDR: DSI≥7.5) | 감성 독성 지수 (STI: Pol≤-0.7) | 핵심 결함 메커니즘 (Dominant Failure Vector) |",
         "|---|---|---|---|---|---|---|",
-        "| **테슬라 (Tesla)** | 52건 | 26.0% | **7.85** | **63.5%** | **48.1%** | 센서 원가절감(비전 올인) 부작용 & 기가캐스팅/배터리 전손 폭탄 |",
-        "| **현대 / 기아 / 제네시스** | 58건 | 29.0% | **7.92** | **67.2%** | **51.7%** | ICCU 고속도로 셧다운 & 완속 3.5kW 디레이팅 & 하부 배터리 통교체 |",
-        "| **글로벌 수입차 (독일/유럽/미국)** | 38건 | 19.0% | **8.15** | **71.1%** | **55.3%** | 파라시스 배터리 화재 & Continental MK C2 제동 상실 & 타이칸 PTC 히터 고장 |",
-        "| **BYD 및 중국산 전기차** | 52건 | 26.0% | **7.68** | **59.6%** | **61.5%** | 지하주차장 입차 거부 & 순정 타이어 웻그립 붕괴 & 중고 감가폭탄 |",
+    ])
+    for bkey, bdata in brands.items():
+        bfam = _escape_md_cell(bdata.get("brand_family", bkey))
+        bcnt = int(bdata.get("total_cases", 0))
+        bshare = float(bdata.get("volume_share_pct", 0.0))
+        bdsi = float(bdata.get("mean_dsi", 0.0))
+        bcdr = float(bdata.get("critical_defect_ratio_pct", 0.0))
+        bsti = float(bdata.get("sentiment_toxicity_index_pct", 0.0))
+        bvec = _escape_md_cell(bdata.get("dominant_failure_vector", ""))
+        lines.append(
+            f"| **{bfam}** | {bcnt}건 | {bshare:.1f}% | **{bdsi:.2f}** | **{bcdr:.1f}%** | **{bsti:.1f}%** | {bvec} |"
+        )
+    lines.extend([
         "",
         "### 5.2 주요 차종별 결함 심각도 지수 (DSI) 레이더 다이어그램",
         "",
@@ -361,17 +399,24 @@ def generate_statistical_report_content(
         "└─────────────────────────────────┘   └─────────────────────────────────┘   └─────────────────────────────────┘",
         "```",
         "",
+    ])
+    lines.extend([
         "### 6.1 연도별 세부 통계 지표 매트릭스",
         "",
         "| 연도 (Year) | 시기별 핵심 테마 (Core Era Theme) | 데이터 점유율 | 부정+극단부정 비율 | 최다 빈발 불만 키워드 | 주요 결함 유형 (Primary Class) | 평균 DSI |",
         "|---|---|---|---|---|---|---|",
-        "| **2024년** | 화재 포비아 태동 및 아파트 지하주차장 입차 거부 | 32.7% | 94.1% | `지하주차장거부`, `움직이는 시한폭탄`, `보조금털이` | 사회적 갈등 / 화재 인식 | **8.42** |",
-        "| **2025년** | 혹한기 LFP 굼벵이 충전 및 장마철 배트맨 타이어 피쉬테일 | 38.5% | 85.0% | `혹한기 굼벵이충전`, `배트맨타이어`, `BMS 20% 벽돌방전` | 배터리 충전 / 타이어 웻그립 | **7.95** |",
-        "| **2026년** | 중고차 감가폭탄 및 3개월 AS 직영 부품 수급난 | 28.8% | 93.3% | `중고차 감가폭탄`, `부품수급 3개월`, `경사로 롤백` | 경제적 손실 / 정비 인프라 | **8.15** |",
-        "",
-        "---",
-        "",
     ])
+    for yr, tdata in sorted(temporal.items()):
+        era = _escape_md_cell(tdata.get("era_title", ""))
+        vshare = float(tdata.get("volume_share_pct", 0.0))
+        neg_pct = float(tdata.get("negative_strong_pct", 0.0))
+        kws = ", ".join(f"`{_escape_md_cell(k)}`" for k in tdata.get("dominant_keywords", []))
+        pclass = _escape_md_cell(tdata.get("primary_failure_class", ""))
+        mdsi = float(tdata.get("mean_dsi", 0.0))
+        lines.append(
+            f"| **{yr}년** | {era} | {vshare:.1f}% | {neg_pct:.1f}% | {kws} | {pclass} | **{mdsi:.2f}** |"
+        )
+    lines.extend(["", "---", ""])
 
     # Section 7: Strategic Insights & Synthesis
     lines.extend([

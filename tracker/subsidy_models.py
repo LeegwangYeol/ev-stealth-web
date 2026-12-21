@@ -1218,11 +1218,11 @@ class PopularModelEntry:
             name_ko=str(data.get("name_ko") or data.get("name") or data.get("model_name") or ""),
             manufacturer=str(data.get("manufacturer") or data.get("brand") or data.get("maker") or ""),
             battery_type=str(data.get("battery_type") or ""),
-            battery_capacity_kwh=max(0.0, _safe_float(_first_not_none(data, "battery_capacity_kwh", "capacity_kwh", default=0.0))),
-            rated_range_km=max(0, _safe_int(_first_not_none(data, "rated_range_km", "range_km", default=0))),
-            base_price_krw=max(0, _safe_int(_first_not_none(data, "base_price_krw", "price_krw", "price", default=0))),
+            battery_capacity_kwh=max(0.0, _safe_float(_first_not_none(data, "battery_capacity_kwh", "capacity_kwh", "capacity", default=0.0))),
+            rated_range_km=max(0, _safe_int(_first_not_none(data, "rated_range_km", "range_km", "range", default=0))),
+            base_price_krw=max(0, _safe_int(_first_not_none(data, "base_price_krw", "price_krw", "base_price", "price", default=0))),
             price_subsidy_ratio=max(0.0, min(1.0, _safe_float(data.get("price_subsidy_ratio"), default=1.0))),
-            national_subsidy_krw=max(0, _safe_int(_first_not_none(data, "national_subsidy_krw", "national_subsidy", default=0))),
+            national_subsidy_krw=max(0, _safe_int(_first_not_none(data, "national_subsidy_krw", "national_subsidy", "subsidy", default=0))),
             regional_subsidy_samples=reg_samples,
         )
 

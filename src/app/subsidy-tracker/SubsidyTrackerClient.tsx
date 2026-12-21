@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useRef, useEffect, useDeferredValue, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useDeferredValue, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -333,7 +333,7 @@ const TrackerHeader = React.memo(function TrackerHeader({
   const criticalRegionButtons = useMemo(() => {
     const seenCritKeys = new Set<string>();
     return criticalRegions.map((crit, idx) => {
-      const critCat = crit.categories?.[selectedCategory] || crit.categories?.passenger;
+      const critCat = crit.categories?.[selectedCategory];
       const critAnn = toSafeNonNeg(critCat?.announced_units);
       const critApp = toSafeNonNeg(critCat?.applied_units);
       const critRate = isValidNonNeg(critCat?.depletion_rate)
@@ -526,7 +526,7 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onSelectAlertFilter(key)}
-              className={`p-3 min-h-[44px] rounded-xl border text-left transition flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 ${
+              className={`p-3 min-h-[44px] rounded-xl border text-left transition flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 ${
                 isSelected
                   ? 'ring-2 ring-amber-400 ' + getBadgeStyle(key)
                   : 'bg-slate-950 hover:bg-slate-800 border-slate-500 text-slate-300'
@@ -539,7 +539,7 @@ const AlertLegendSection = React.memo(function AlertLegendSection({
                 </span>
                 <span className={`text-[11px] font-medium ${isSelected ? 'text-slate-100 font-semibold' : 'text-slate-300'}`}>{(t?.min_percent ?? 0)}%~{(t?.max_percent ?? 100)}%</span>
               </span>
-              <span className={`block text-[11px] line-clamp-2 mt-2 leading-relaxed ${isSelected ? 'text-slate-100' : 'text-slate-300'}`}>
+              <span className={`block text-[11px] mt-2 leading-relaxed ${isSelected ? 'text-slate-100' : 'text-slate-300'}`}>
                 {t?.recommended_action || ''}
               </span>
               <span className="sr-only">
@@ -702,7 +702,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
   const criticalRegions = useMemo(() => {
     return regions.filter((r) => {
       if (!r || typeof r !== 'object') return false;
-      const cat = r.categories?.[selectedCategory] || r.categories?.passenger;
+      const cat = r.categories?.[selectedCategory];
       if (!cat) return false;
       const ann = toSafeNonNeg(cat.announced_units);
       const app = toSafeNonNeg(cat.applied_units);
@@ -1306,12 +1306,9 @@ const RegionCard = React.memo(function RegionCard({
   // Performance optimization: Lazy render sub-municipalities once opened.
   // Preserves container element in DOM with hidden={!isExpanded} so aria-controls never breaks.
   const [hasBeenExpanded, setHasBeenExpanded] = useState(isExpanded);
-
-  useEffect(() => {
-    if (isExpanded && !hasBeenExpanded) {
-      setHasBeenExpanded(true);
-    }
-  }, [isExpanded, hasBeenExpanded]);
+  if (isExpanded && !hasBeenExpanded) {
+    setHasBeenExpanded(true);
+  }
 
   // Memoized sub-municipalities list
   const shouldRenderMunis = isExpanded || hasBeenExpanded;
@@ -1504,6 +1501,8 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
 }: SubsidyCalculatorProps) {
   const [isCustomMsrp, setIsCustomMsrp] = useState(false);
   const [customMsrpInput, setCustomMsrpInput] = useState<string>('');
+  const customMsrpInputRef = useRef<HTMLInputElement>(null);
+  const pendingMsrpCaretDigitsRef = useRef<number | null>(null);
   const [calcOptions, setCalcOptions] = useState<SubsidyCalculatorOptions>({
     isYouthFirstTimeBuyer: false,
     isSmallBusinessOrTaxi: false,
@@ -1540,7 +1539,14 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
   }, [onSelectRegionId]);
 
   const handleCustomMsrpChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setCustomMsrpInput(normalizeMsrpDigits(e.target.value));
+    const input = e.currentTarget;
+    const selStart = input.selectionStart;
+    if (selStart !== null) {
+      pendingMsrpCaretDigitsRef.current = input.value.slice(0, selStart).replace(/[^0-9]/g, '').length;
+    } else {
+      pendingMsrpCaretDigitsRef.current = null;
+    }
+    setCustomMsrpInput(normalizeMsrpDigits(input.value));
   }, []);
 
   const handleCustomMsrpKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1553,9 +1559,11 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
 
     if (e.key === 'Backspace' && start > 1 && val[start - 1] === ',') {
       e.preventDefault();
+      pendingMsrpCaretDigitsRef.current = val.slice(0, start - 2).replace(/[^0-9]/g, '').length;
       setCustomMsrpInput(normalizeMsrpDigits(val.slice(0, start - 2) + val.slice(start)));
     } else if (e.key === 'Delete' && start < val.length - 1 && val[start] === ',') {
       e.preventDefault();
+      pendingMsrpCaretDigitsRef.current = val.slice(0, start).replace(/[^0-9]/g, '').length;
       setCustomMsrpInput(normalizeMsrpDigits(val.slice(0, start) + val.slice(start + 2)));
     }
   }, []);
@@ -1711,6 +1719,32 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
     return cleaned ? parseInt(cleaned, 10) : NaN;
   }, [customMsrpInput]);
 
+  const formattedCustomMsrp = useMemo(
+    () => (customMsrpInput && Number.isFinite(parsedCustomMsrp) ? parsedCustomMsrp.toLocaleString('ko-KR') : ''),
+    [customMsrpInput, parsedCustomMsrp]
+  );
+
+  useLayoutEffect(() => {
+    const targetDigits = pendingMsrpCaretDigitsRef.current;
+    if (targetDigits === null) return;
+    pendingMsrpCaretDigitsRef.current = null;
+    const input = customMsrpInputRef.current;
+    if (!input || document.activeElement !== input) return;
+    let nextPos = 0;
+    if (targetDigits > 0) {
+      let seen = 0;
+      while (nextPos < formattedCustomMsrp.length && seen < targetDigits) {
+        if (formattedCustomMsrp[nextPos] >= '0' && formattedCustomMsrp[nextPos] <= '9') {
+          seen++;
+        }
+        nextPos++;
+      }
+    }
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(nextPos, nextPos);
+    }
+  }, [formattedCustomMsrp]);
+
   const hasInvalidCustomMsrp =
     isCustomMsrp && customMsrpInput !== '' && (!Number.isFinite(parsedCustomMsrp) || parsedCustomMsrp <= 0);
 
@@ -1749,7 +1783,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
           <span aria-hidden="true">💡</span> 실시간 인터랙티브 시뮬레이터
         </div>
         <h2 id="calculator-heading" className="text-2xl sm:text-3xl font-extrabold text-white">
-          ⚡ 실시간 전기차 보조금 &amp; 체감 실구매가 계산기
+          <span aria-hidden="true">⚡</span> 실시간 전기차 보조금 &amp; 체감 실구매가 계산기
         </h2>
         <p className="text-slate-300 text-sm leading-relaxed">
           원하는 전기차 모델과 거주 지자체를 선택하면 2026년 <strong>5,500만/8,500만 원 슬라이딩 가격상한제</strong>, 배터리 계수, 지자체 매칭률 및 특별 가산금을 자동 계산하여 <strong>실제 내 지갑에서 나가는 체감가</strong>를 즉시 산출합니다.
@@ -1885,13 +1919,14 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
                 </label>
                 <div className="relative">
                   <input
+                    ref={customMsrpInputRef}
                     id="custom-msrp-input"
                     type="text"
                     inputMode="numeric"
                     aria-label="직접 차량 출고가 입력"
                     aria-invalid={hasInvalidCustomMsrp}
                     aria-describedby="custom-msrp-hint"
-                    value={customMsrpInput && Number.isFinite(parsedCustomMsrp) ? parsedCustomMsrp.toLocaleString('ko-KR') : ''}
+                    value={formattedCustomMsrp}
                     onChange={handleCustomMsrpChange}
                     onKeyDown={handleCustomMsrpKeyDown}
                     placeholder="원 단위 출고가 입력 (예: 54,900,000)"

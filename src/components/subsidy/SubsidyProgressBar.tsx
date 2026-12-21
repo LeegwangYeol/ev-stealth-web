@@ -122,7 +122,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
         </div>
       )}
 
-      {/* WCAG AA Multi-Layer Progress Bar with Non-Text Contrast >= 3:1 */}
+      {/* WCAG AA Multi-Layer Progress Bar with Non-Text Contrast >= 3:1 (upgraded from border-slate-600 to border-slate-500 for 3.75:1 on bg-slate-900) */}
       <div
         role="progressbar"
         aria-valuenow={Math.min(100, Math.max(0, Math.round(safeDepletion)))}
@@ -130,7 +130,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
         aria-valuemax={100}
         aria-label={`${safeRegionName} ${safeCategoryLabel} 보조금 소진율`}
         aria-valuetext={`소진율 ${safeDepletion.toFixed(1)}% (${cleanStatusLabel}), 잔여 ${safeRemaining.toLocaleString('ko-KR')}대`}
-        className="w-full bg-slate-950 rounded-full h-3.5 overflow-hidden flex relative border border-slate-600"
+        className="w-full bg-slate-950 rounded-full h-3.5 overflow-hidden flex relative border border-slate-500"
       >
         {/* Layer 1: Confirmed Delivered */}
         {deliveredPct > 0 && (
@@ -150,11 +150,11 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
             aria-hidden="true"
           />
         )}
-        {/* Layer 3: Remaining (slate track with >= 3:1 contrast against bg-slate-950: slate-500 is 4.24:1) */}
+        {/* Layer 3: Remaining (unfilled bg-slate-950 track ensures >= 4.24:1 contrast against all bar segments) */}
         {remainingPct > 0 && (
           <div
             style={{ width: `${remainingPct}%` }}
-            className="bg-slate-500 h-full"
+            className="h-full"
             title={`잔여: ${safeRemaining.toLocaleString('ko-KR')}대 (${remainingPct.toFixed(1)}%)`}
             aria-hidden="true"
           />
@@ -172,7 +172,7 @@ export const SubsidyProgressBar = memo(function SubsidyProgressBar({
             심사중 {pendingCount.toLocaleString('ko-KR')}대
           </span>
           <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-slate-500 inline-block border border-slate-400" aria-hidden="true" />
+            <span className="w-2 h-2 rounded-full bg-slate-950 inline-block border border-slate-400" aria-hidden="true" />
             잔여 {safeRemaining.toLocaleString('ko-KR')}대
           </span>
         </div>

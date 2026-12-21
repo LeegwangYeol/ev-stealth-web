@@ -26,9 +26,11 @@ import tempfile
 from typing import Any, Dict, Iterable, List, Optional, Union
 
 from models.complaint import (
+    DEFECT_CATEGORY_KO_MAP,
     ComplaintRecord,
     DailyReportPayload,
     DailyReportStatistics,
+    normalize_category,
 )
 
 
@@ -159,10 +161,34 @@ def format_daily_report_payload(
     if complaints is None or not isinstance(complaints, Iterable) or isinstance(complaints, (str, bytes, bytearray)):
         complaints = []
 
+    target_date_str = ""
+    gen_str = str(generated_at).strip() if generated_at is not None else ""
+    if gen_str:
+        if len(gen_str) >= 10 and gen_str[4] in ("-", "/") and gen_str[7] in ("-", "/"):
+            candidate = gen_str[:10].replace("/", "-")
+            try:
+                target_date_str = datetime.strptime(candidate, "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+        if not target_date_str:
+            try:
+                target_date_str = datetime.fromisoformat(gen_str.replace("Z", "+00:00")).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+    if not target_date_str:
+        target_date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    _ko_cat_map: Dict[str, str] = {
+        **DEFECT_CATEGORY_KO_MAP,
+        "COLD_WEATHER": "저온/동절기",
+    }
+
     report_dicts: List[Dict[str, Any]] = []
     total_negativity: float = 0.0
     critical_count = 0
     category_counts: Counter[str] = Counter()
+    dated_records = 0
+    today_matches = 0
 
     for item in complaints:
         if isinstance(item, ComplaintRecord):
@@ -170,9 +196,12 @@ def format_daily_report_payload(
             if not item.is_authentic_defect:
                 continue
             record_dict = item.to_admin_report_dict()
-            neg_score = _safe_float(item.negativity_score, 0.5)
+            neg_score = max(0.0, min(1.0, _safe_float(item.negativity_score, 0.5)))
+            if neg_score == 0.0:
+                neg_score = 0.0
             is_critical = str(item.severity_tier or "").strip().upper() == "CRITICAL" or _safe_float(getattr(item, "severity_index", 0.0), 0.0) >= 8.0
             category = item.defect_category
+            extracted_date = _extract_record_date(record_dict)
         elif isinstance(item, (dict, Mapping)):
             # Check is_authentic_defect if provided
             raw_auth = item.get("is_authentic_defect", True)
@@ -183,18 +212,89 @@ def format_daily_report_payload(
             if not is_auth:
                 continue
             record_dict = dict(item)
-            # Ensure required aliases
-            if "sentiment_score" not in record_dict and "negativity_score" in record_dict:
-                record_dict["sentiment_score"] = record_dict["negativity_score"]
-            if "slang_tags" not in record_dict and "slang_terms_detected" in record_dict:
-                record_dict["slang_tags"] = record_dict["slang_terms_detected"]
-            if "raw_quote" not in record_dict and "verbatim_quote" in record_dict:
-                record_dict["raw_quote"] = record_dict["verbatim_quote"]
+
+            def _non_empty_str(val: Any) -> str:
+                if val is None or isinstance(val, bool):
+                    return ""
+                s_val = str(val).strip()
+                return "" if (not s_val or s_val == "None") else s_val
+
+            # Normalize required daily_reports.json string fields & aliases
+            src_val = _non_empty_str(record_dict.get("source")) or _non_empty_str(record_dict.get("platform")) or "community"
+            record_dict["source"] = src_val
+
+            url_val = _non_empty_str(record_dict.get("url")) or _non_empty_str(record_dict.get("post_url"))
+            record_dict["url"] = url_val
+            if url_val and not _non_empty_str(record_dict.get("post_url")):
+                record_dict["post_url"] = url_val
+
+            title_val = _non_empty_str(record_dict.get("title")) or _non_empty_str(record_dict.get("post_title")) or "Untitled Defect Report"
+            record_dict["title"] = title_val
+
+            model_val = _non_empty_str(record_dict.get("vehicle_model")) or _non_empty_str(record_dict.get("target_vehicle")) or "전기차"
+            record_dict["vehicle_model"] = model_val
+
+            vq_val = _non_empty_str(record_dict.get("verbatim_quote"))
+            rq_val = _non_empty_str(record_dict.get("raw_quote"))
+            quote_val = vq_val or rq_val
+            record_dict["verbatim_quote"] = quote_val
+            record_dict["raw_quote"] = rq_val or quote_val
+
+            extracted_date = _extract_record_date(record_dict)
+            if not _non_empty_str(record_dict.get("date")):
+                record_dict["date"] = extracted_date or target_date_str
+
+            raw_cat_str = _non_empty_str(record_dict.get("defect_category")) or _non_empty_str(record_dict.get("category"))
+            if not raw_cat_str:
+                category = "BUILD_QUALITY"
+            elif raw_cat_str.upper() == "COLD_WEATHER":
+                category = "COLD_WEATHER"
+            elif raw_cat_str.upper() in _ko_cat_map:
+                category = raw_cat_str.upper()
+            else:
+                norm_cat = normalize_category(raw_cat_str, default="")
+                category = norm_cat if norm_cat else raw_cat_str
+            record_dict["defect_category"] = category
+
+            ko_val = _non_empty_str(record_dict.get("defect_category_ko"))
+            if not ko_val:
+                ko_val = _ko_cat_map.get(category.upper(), "기타 결함")
+            record_dict["defect_category_ko"] = ko_val
+
+            if not _non_empty_str(record_dict.get("summary")):
+                record_dict["summary"] = f"[{model_val}] {ko_val}: {title_val}"
+
+            # Ensure deterministic ID if missing/blank
+            raw_id = record_dict.get("id")
+            if raw_id is None or isinstance(raw_id, bool) or not str(raw_id).strip():
+                raw_pid = record_dict.get("post_id")
+                if raw_pid is not None and not isinstance(raw_pid, bool) and str(raw_pid).strip():
+                    record_dict["id"] = str(raw_pid).strip()
+                else:
+                    basis = f"{src_val}|{url_val}|{title_val}|{quote_val[:80]}"
+                    record_dict["id"] = f"defect_{hashlib.sha256(basis.encode('utf-8')).hexdigest()[:10]}"
+
+            # Coerce slang_tags to list[str]
+            raw_tags = record_dict.get("slang_tags")
+            if raw_tags is None:
+                raw_tags = record_dict.get("slang_terms_detected")
+            if raw_tags is None:
+                raw_tags = record_dict.get("slang_terms")
+            if isinstance(raw_tags, (list, tuple, set)):
+                record_dict["slang_tags"] = [
+                    str(t).strip() for t in raw_tags if t is not None and not isinstance(t, bool) and str(t).strip()
+                ]
+            elif isinstance(raw_tags, str):
+                record_dict["slang_tags"] = [s.strip() for s in raw_tags.split(",") if s.strip()]
+            else:
+                record_dict["slang_tags"] = []
 
             raw_neg = record_dict.get("negativity_score")
             if raw_neg is None:
                 raw_neg = record_dict.get("sentiment_score")
-            neg_score = _safe_float(raw_neg, 0.5)
+            neg_score = max(0.0, min(1.0, _safe_float(raw_neg, 0.5)))
+            if neg_score == 0.0:
+                neg_score = 0.0
             record_dict["negativity_score"] = neg_score
             record_dict["sentiment_score"] = neg_score
 
@@ -217,16 +317,26 @@ def format_daily_report_payload(
                     else:
                         cleaned_dsi[k] = v
                 record_dict["dsi_breakdown"] = cleaned_dsi
-            raw_sev = str(record_dict.get("severity") or record_dict.get("severity_tier") or "").strip().upper()
-            is_critical = (raw_sev == "CRITICAL" or sev_idx >= 8.0)
-            raw_cat = record_dict.get("defect_category")
-            cat_str = str(raw_cat).strip() if raw_cat is not None else ""
-            if not cat_str or cat_str == "None":
-                raw_cat_alias = record_dict.get("category")
-                cat_str = str(raw_cat_alias).strip() if raw_cat_alias is not None else ""
-            category = cat_str if cat_str and cat_str != "None" else "BUILD_QUALITY"
+            raw_sev = _non_empty_str(record_dict.get("severity")) or _non_empty_str(record_dict.get("severity_tier"))
+            if raw_sev:
+                sev_upper = raw_sev.upper()
+            elif sev_idx >= 8.0:
+                sev_upper = "CRITICAL"
+            elif sev_idx >= 6.0:
+                sev_upper = "HIGH"
+            elif sev_idx >= 4.0:
+                sev_upper = "MEDIUM"
+            else:
+                sev_upper = "LOW"
+            record_dict["severity"] = sev_upper
+            is_critical = (sev_upper == "CRITICAL" or sev_idx >= 8.0)
         else:
             continue
+
+        if extracted_date:
+            dated_records += 1
+            if extracted_date == target_date_str:
+                today_matches += 1
 
         report_dicts.append(record_dict)
         total_negativity += neg_score
@@ -258,33 +368,6 @@ def format_daily_report_payload(
         avg_negativity_score=avg_neg_rounded,
         critical_defect_count=critical_count,
     )
-
-    # Accurately compute total_complaints_today based on generated_at date
-    target_date_str = ""
-    gen_str = str(generated_at).strip() if generated_at is not None else ""
-    if gen_str:
-        if len(gen_str) >= 10 and gen_str[4] in ("-", "/") and gen_str[7] in ("-", "/"):
-            candidate = gen_str[:10].replace("/", "-")
-            try:
-                target_date_str = datetime.strptime(candidate, "%Y-%m-%d").strftime("%Y-%m-%d")
-            except ValueError:
-                pass
-        if not target_date_str:
-            try:
-                target_date_str = datetime.fromisoformat(gen_str.replace("Z", "+00:00")).strftime("%Y-%m-%d")
-            except Exception:
-                pass
-    if not target_date_str:
-        target_date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-    dated_records = 0
-    today_matches = 0
-    for r in report_dicts:
-        r_date = _extract_record_date(r)
-        if r_date:
-            dated_records += 1
-            if r_date == target_date_str:
-                today_matches += 1
 
     if dated_records == 0 and total_filtered > 0:
         total_today = total_filtered

@@ -295,6 +295,7 @@ def sync_defect_reports(
     """
     from tracker.atomic_writer import (
         FileLock,
+        _resolve_leaf_target,
         cleanup_stale_lock_files,
         durable_fsync,
         get_lock_path,
@@ -402,13 +403,13 @@ def sync_defect_reports(
         if (_CURRENT_DIR.parent / "ev-stealth-web" / "data").exists():
             public_reports_paths.append(_CURRENT_DIR.parent / "ev-stealth-web" / "data" / "daily_reports.json")
 
-    # Deduplicate public paths preserving order
+    # Deduplicate public paths preserving order (without dereferencing leaf symlinks)
     seen_pub = set()
     deduped_public: List[Path] = []
     for p in public_reports_paths:
         try:
-            r_str = str(p.resolve())
-        except (OSError, RuntimeError):
+            r_str = str(_resolve_leaf_target(p))
+        except (OSError, RuntimeError, ValueError):
             r_str = str(p.absolute())
         if r_str not in seen_pub:
             seen_pub.add(r_str)
@@ -512,7 +513,7 @@ def sync_defect_reports(
         seen_known: Set[str] = set()
         for kp in raw_known_paths:
             try:
-                kp_key = str(kp.resolve())
+                kp_key = str(_resolve_leaf_target(kp))
             except (OSError, RuntimeError, ValueError):
                 kp_key = str(kp.absolute())
             if kp_key not in seen_known:
@@ -1147,19 +1148,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     destinations.append(MIRROR_PRIMARY_OUTPUT)
                     destinations.extend(EXTERNAL_SYNC_TARGETS)
 
-            # Deduplicate destinations while preserving order
+            from tracker.atomic_writer import FileLock, _resolve_leaf_target, cleanup_stale_lock_files
+
+            # Deduplicate destinations while preserving order (without dereferencing leaf symlinks)
             unique_destinations: List[Path] = []
             seen_paths: Set[str] = set()
             for dst in destinations:
                 try:
-                    resolved_str = str(dst.resolve())
-                except (OSError, RuntimeError):
+                    resolved_str = str(_resolve_leaf_target(dst))
+                except (OSError, RuntimeError, ValueError):
                     resolved_str = str(dst.absolute())
                 if resolved_str not in seen_paths:
                     seen_paths.add(resolved_str)
                     unique_destinations.append(dst)
-
-            from tracker.atomic_writer import FileLock, cleanup_stale_lock_files
 
             subsidy_lock_path = args.output.parent / ".subsidy_sync.lock"
             if args.output.parent.is_dir():

@@ -316,7 +316,7 @@ export default function BydPage() {
 
       {/* BYD 연식별 판정 요약 표 (WCAG AA Compliance: table headers, caption, overflow container) */}
       <section aria-labelledby="heading-byd-summary" className="space-y-3">
-        <h2 id="heading-byd-summary" className="text-xl sm:text-2xl font-bold text-slate-900">
+        <h2 id="heading-byd-summary" className="text-xl sm:text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           BYD 주요 차종 연식별 판정 요약 표
         </h2>
         <div
@@ -329,7 +329,7 @@ export default function BydPage() {
             <span>← 좌우로 밀어서 전체 모델 비교</span>
             <span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span>
           </div>
-          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm" aria-label="BYD 주요 모델별 주의 및 추천 연식 요약 표">
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm">
             <caption className="sr-only">BYD 전기차 모델별 주의 연식, 추천 연식, 주요 결함 및 공식 리콜 출처 비교 요약 표</caption>
             <thead className="bg-slate-900 text-slate-100 uppercase text-[11px] sm:text-xs tracking-wider">
               <tr>
@@ -479,7 +479,7 @@ export default function BydPage() {
       </section>
       
       <section className="space-y-4" aria-labelledby="heading-byd-dolphin">
-        <h2 id="heading-byd-dolphin" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-byd-dolphin" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           돌핀 (Dolphin)
         </h2>
 
@@ -524,7 +524,7 @@ export default function BydPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-byd-sealion">
-        <h2 id="heading-byd-sealion" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-byd-sealion" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           시라이언 07 (Sealion 07)
         </h2>
 
@@ -569,7 +569,7 @@ export default function BydPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-byd-seal">
-        <h2 id="heading-byd-seal" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-byd-seal" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           씰 (Seal)
         </h2>
 
@@ -612,7 +612,7 @@ export default function BydPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-byd-atto3">
-        <h2 id="heading-byd-atto3" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-byd-atto3" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           아토 3 (Atto 3)
         </h2>
 
@@ -656,7 +656,7 @@ export default function BydPage() {
       {/* Contextual CTA Cross-Links to Interactive Intelligence Tools */}
       <section aria-labelledby="heading-byd-tools" className="pt-8 border-t border-slate-200 space-y-6">
         <div className="space-y-1">
-          <h2 id="heading-byd-tools" className="text-2xl font-bold text-slate-900">
+          <h2 id="heading-byd-tools" className="text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
             BYD 전기차 내구성 및 실시간 분석 도구
           </h2>
           <p className="text-sm text-slate-600">

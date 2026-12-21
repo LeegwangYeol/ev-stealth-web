@@ -181,6 +181,21 @@ NEGATIVE_LEXICON: Dict[str, float] = {
     "심각": -0.85,
     "개판": -0.85,
     "개뿔": -0.70,
+    "소음": -0.80,
+    "이음": -0.80,
+    "떨림": -0.80,
+    "흔들림": -0.80,
+    "진동": -0.80,
+    "경고등": -0.80,
+    "오작동": -0.80,
+    "방전": -0.85,
+    "에러": -0.75,
+    "버그": -0.70,
+    "블랙아웃": -0.85,
+    "멈춤": -0.85,
+    "불통": -0.75,
+    "튕김": -0.75,
+    "꺼짐": -0.80,
 }
 
 # Pre-compiled regular expressions for tokenization, boundary matching and ReDoS avoidance
@@ -476,7 +491,7 @@ _CLAUSE_LINKING_PREDICATE_ENDINGS: Tuple[str, ...] = (
     "는데", "은데", "한데", "닌데", "던데", "건데", "인데",
     "는데도", "은데도", "는데요", "은데요", "한데요",
     "지만", "지만도", "으나", "면서", "더니", "니까", "아니라",
-    "없고", "않고", "아니고", "나고", "되고", "하고", "뜨고", "들고",
+    "없고", "않고", "아니고", "나고", "났고", "되고", "됐고", "이고", "하고", "뜨고", "들고",
     "지고", "려고", "다고", "라고", "냐고", "자고", "말고", "빼고", "그리고",
 )
 _POSITIVE_CLAUSE_LINKING_ENDINGS: Tuple[str, ...] = (
@@ -517,7 +532,7 @@ _DEFECT_NEGATABLE_JI_EXACT_STEMS: Tuple[str, ...] = ("있", "들리", "보이", 
 _DEFECT_NEGATABLE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("심하", "심각하", "발생하", "나타나", "고장나", "문제되")
 _ATTACHED_AFFIRMATIVE_SUFFIXES: Tuple[str, ...] = (
     "있음", "있고", "있다", "있어", "있는데", "있네요", "있습니다", "있어요",
-    "났음", "났다", "났는데", "났어", "났어요", "났네요", "났습니다", "나서", "나고", "나네요", "납니다",
+    "났음", "났다", "났는데", "났어", "났어요", "났네요", "났습니다", "났고", "나서", "나고", "나네요", "납니다",
     "들림", "들려", "들려요", "들린다", "들리네", "들리네요", "들립니다", "들리고", "들려서", "들리는데", "들렸",
     "보임", "보여", "보여요", "보인다", "보이네", "보이네요", "보입니다", "보이고", "보여서", "보이는데", "보였",
     "느껴짐", "느껴져", "느껴져요", "느껴진다", "느껴지네", "느껴지네요", "느껴집니다", "느껴지고", "느껴져서", "느껴지는데", "느껴졌",
@@ -543,7 +558,7 @@ _EOPDA_HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
     "없다던데", "없다니", "없대서", "없긴",
     "없다고", "없다며", "없다면서", "없대",
 )
-_COPULA_AFFIRMATIVE_EXACT: Tuple[str, ...] = ("이다", "임", "이네", "이야")
+_COPULA_AFFIRMATIVE_EXACT: Tuple[str, ...] = ("이다", "임", "이네", "이야", "이고")
 _COPULA_AFFIRMATIVE_PREFIXES: Tuple[str, ...] = (
     "이에요", "예요", "입니다", "이네요", "이었", "이였", "이군요", "이구나",
 )
@@ -816,7 +831,7 @@ class DefectClassifier:
 
         defect_keywords = [
             "고장", "결함", "오작동", "버그", "불량", "하자", "긁", "안 닦",
-            "튕김", "에러", "불통", "누수", "화재", "멈춤", "물이 흥건", "물 고이",
+            "튕김", "에러", "불통", "누수", "화재", "멈춤", "블랙아웃", "물이 흥건", "물 고이",
             "물 차", "물 새", "워터파크", "동력 상실", "경고등",
             "소음", "잡소리", "이음", "떨림", "흔들림", "진동", "단차",
             "iccu", "bms", "피시테일", "피쉬테일", "fishtail", "도어캐치", "스펀지 브레이크", "열폭주",
@@ -878,14 +893,34 @@ class DefectClassifier:
             }
 
         # Split into sentences or clauses using pre-compiled regex and mid-clause concessives
-        clauses = RE_CLAUSE_SPLIT.split(text_str, maxsplit=500)[:500]
-        expanded_clauses = self._expand_clauses(clauses)
+        raw_split = re.split(r"([,;.\n]+)", text_str, maxsplit=500)
+        clauses = raw_split[0::2][:500]
+        delims = raw_split[1::2][:499]
+        expanded_clauses: List[str] = []
+        preceded_by_comma: List[bool] = []
+        for c_idx, raw_c in enumerate(clauses):
+            sub_clauses = self._expand_clauses([raw_c])
+            if not sub_clauses:
+                continue
+            is_comma_bound = (
+                c_idx > 0
+                and (c_idx - 1) < len(delims)
+                and delims[c_idx - 1].strip() == ","
+            )
+            for s_idx, sub_c in enumerate(sub_clauses):
+                if len(expanded_clauses) >= 1000:
+                    break
+                expanded_clauses.append(sub_c)
+                preceded_by_comma.append(is_comma_bound and s_idx == 0)
+            if len(expanded_clauses) >= 1000:
+                break
 
         is_sarcastic = self._detect_sarcasm(text_str, _pre_sanitized=True)
 
         # Evaluate negation per clause so negators do not bleed across clause boundaries,
         # and only mark a defect globally negated if it is never affirmed in any clause.
         clause_negated_list: List[Set[str]] = []
+        clause_affirmed_list: List[Set[str]] = []
         all_negated: List[str] = []
         seen_negated: Set[str] = set()
         all_affirmed: Set[str] = set()
@@ -908,7 +943,8 @@ class DefectClassifier:
                 c_neg, c_aff = self._detect_negated_defects_in_clause(clause_tokens, text_str=clause)
                 clause_cache[clause] = (c_neg, c_aff)
             evaluated_clauses.append(clause)
-            clause_negated_list.append(c_neg)
+            clause_negated_list.append(set(c_neg))
+            clause_affirmed_list.append(set(c_aff))
             for dw in c_neg:
                 if dw not in seen_negated:
                     seen_negated.add(dw)
@@ -918,6 +954,62 @@ class DefectClassifier:
         if len(evaluated_clauses) < len(expanded_clauses):
             truncated = True
         expanded_clauses = evaluated_clauses
+        preceded_by_comma = preceded_by_comma[: len(evaluated_clauses)]
+
+        # Propagate trailing negation backward across comma-separated bare defect noun enumerations
+        # (e.g. '방전이나 버그, 진동, 블랙아웃, 멈춤 전혀 없어요').
+        noun_particles = ("이나", "이랑", "이", "가", "은", "는", "도", "만", "나", "랑", "와", "과")
+        for idx in range(len(evaluated_clauses) - 1, 0, -1):
+            if not (
+                preceded_by_comma[idx]
+                and clause_negated_list[idx]
+                and not clause_affirmed_list[idx]
+                and not clause_negated_list[idx - 1]
+                and not clause_affirmed_list[idx - 1]
+            ):
+                continue
+            prev_clause = evaluated_clauses[idx - 1].strip()
+            if not prev_clause:
+                continue
+            if (
+                any(conc in prev_clause for conc in self.concessives)
+                or _RE_ATTACHED_CONCESSIVE.search(prev_clause) is not None
+            ):
+                continue
+            prev_tokens = RE_TOKENS.findall(prev_clause)
+            if not prev_tokens:
+                continue
+            last_tok_low = prev_tokens[-1].lower()
+            bare_last = last_tok_low
+            for p_sfx in noun_particles:
+                if bare_last.endswith(p_sfx) and len(bare_last) > len(p_sfx):
+                    bare_last = bare_last[: -len(p_sfx)]
+                    break
+            if not any(
+                bare_last == dw.lower() or bare_last.endswith(dw.lower())
+                for dw in _SINGLE_PART_DEFECT_TERMS
+            ):
+                continue
+            prev_low = prev_clause.lower()
+            for dw in _SINGLE_PART_DEFECT_TERMS:
+                dw_low = dw.lower()
+                if dw_low not in prev_low:
+                    continue
+                if dw_low == "하자" and _RE_DEFECT_HAJA.search(prev_low) is None:
+                    continue
+                if dw_low == "고장" and _RE_DEFECT_GOJANG.search(prev_low) is None:
+                    continue
+                if dw_low == "전손" and _RE_JEONSON.search(prev_low) is None:
+                    continue
+                if dw_low == "티캠" and _RE_TCAM_KO.search(prev_low) is None:
+                    continue
+                if dw_low == "이음" and _RE_DEFECT_IEUM.search(prev_low) is None:
+                    continue
+                clause_negated_list[idx - 1].add(dw)
+                if dw not in seen_negated:
+                    seen_negated.add(dw)
+                    all_negated.append(dw)
+
         evaluated_text = " ".join(evaluated_clauses) if truncated else text_str
 
         negated_defects = [dw for dw in all_negated if dw not in all_affirmed]
@@ -997,12 +1089,29 @@ class DefectClassifier:
                     nxt = window[j + 1]
                     if any(nxt.startswith(pp) for pp in _POSITIVE_PREDICATE_PREFIXES):
                         continue
+                    is_acoustic_defect = bool(
+                        allow_emission_negation
+                        and (
+                            (
+                                window
+                                and any(
+                                    ac in window[0].lower()
+                                    for ac in (
+                                        "소음", "잡소리", "풍절음", "이음", "고주파음",
+                                        "귀신소리", "고래소리", "밥솥", "밥솥소리", "찌걱찌걱", "모터이음",
+                                    )
+                                )
+                            )
+                            or nxt.startswith(("들리", "들려", "들렸", "들림", "들음", "들린", "들립"))
+                        )
+                    )
                     has_causal_or_other_subject = any(
                         any(cm in prev for cm in _CAUSAL_CONSEQUENCE_MARKERS)
                         for prev in window[:j]
                     ) or any(
                         prev.endswith(("이", "가"))
                         and prev not in ("많이", "같이", "없이")
+                        and not (is_acoustic_defect and prev in ("소리가", "소리도"))
                         and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
                         for prev in window[1:j]
                     )
@@ -1454,7 +1563,12 @@ class DefectClassifier:
                     for k in range(1, m)
                 ):
                     if self._has_affirmative_occurrence(
-                        tokens, tokens_lower[i + m - 1], parts_lower[-1], i + m, affirmative_occurrences
+                        tokens,
+                        tokens_lower[i + m - 1],
+                        parts_lower[-1],
+                        i + m,
+                        affirmative_occurrences,
+                        check_attached=True,
                     ):
                         saw_affirmed = True
                         continue
@@ -1476,77 +1590,100 @@ class DefectClassifier:
 
     @staticmethod
     def _is_negative_word_negated_in_clause(neg_word: str, clause_tokens: List[str]) -> bool:
-        """Return True if a negative lexicon word (e.g. '심각', '후회', '사고') is locally negated."""
+        """Return True if a negative lexicon word (e.g. '심각', '후회', '사고') is locally negated across all occurrences."""
         if not clause_tokens:
             return False
         n_toks = len(clause_tokens)
+        saw_negated = False
+        saw_unnegated = False
         for idx, tok in enumerate(clause_tokens):
             if neg_word not in tok:
+                continue
+            if neg_word == "하자" and _RE_DEFECT_HAJA.search(tok) is None:
+                continue
+            if neg_word == "고장" and _RE_DEFECT_GOJANG.search(tok) is None:
+                continue
+            if neg_word == "이음" and _RE_DEFECT_IEUM.search(tok) is None:
                 continue
             if _is_hearsay_token(tok):
                 continue
             if _double_negation_span_end(clause_tokens, idx) is not None:
+                saw_unnegated = True
                 continue
-            if "지않" in tok or "지안" in tok or tok.endswith(("안함", "아님")):
-                return True
-            nw_pos = tok.find(neg_word)
-            if nw_pos >= 0:
-                suf = tok[nw_pos + len(neg_word):]
-                if (
-                    (suf.startswith("없") or _RE_ATTACHED_EOPDA.search(suf))
-                    and not suf.startswith(("없어지", "없어져", "없어졌", "없어진"))
-                    and not any(p in suf for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
-                ):
-                    nxt_after = clause_tokens[idx + 1] if idx + 1 < n_toks else ""
-                    if not (
-                        suf.endswith(("없지", "없지는", "없진", "없지도", "없질"))
-                        and nxt_after.startswith(("않", "못"))
+            tok_negated = False
+            if (
+                idx >= 3
+                and clause_tokens[idx - 1] in (*_DOUBLE_NEGATION_NOUNS, "거")
+                and clause_tokens[idx - 2].startswith("없")
+                and neg_word in clause_tokens[idx - 3]
+            ):
+                tok_negated = True
+            if not tok_negated and ("지않" in tok or "지안" in tok or tok.endswith(("안함", "아님"))):
+                tok_negated = True
+            if not tok_negated:
+                nw_pos = tok.find(neg_word)
+                if nw_pos >= 0:
+                    suf = tok[nw_pos + len(neg_word):]
+                    if (
+                        (suf.startswith("없") or _RE_ATTACHED_EOPDA.search(suf))
+                        and not suf.startswith(("없어지", "없어져", "없어졌", "없어진"))
+                        and not any(p in suf for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
                     ):
-                        return True
-            if idx > 0 and clause_tokens[idx - 1] == "안":
-                return True
-            if idx + 1 < n_toks:
+                        nxt_after = clause_tokens[idx + 1] if idx + 1 < n_toks else ""
+                        if not (
+                            suf.endswith(("없지", "없지는", "없진", "없지도", "없질"))
+                            and nxt_after.startswith(("않", "못"))
+                        ):
+                            tok_negated = True
+            if not tok_negated and idx > 0 and clause_tokens[idx - 1] == "안":
+                tok_negated = True
+            if not tok_negated and idx + 1 < n_toks:
                 nxt = clause_tokens[idx + 1]
                 if nxt == "아님" or nxt.startswith("아니"):
-                    return True
-                if tok.endswith(("지", "질", "진", "지는", "지도")) and (
+                    tok_negated = True
+                elif tok.endswith(("지", "질", "진", "지는", "지도")) and (
                     nxt in ("안", "아님") or nxt.startswith(("않", "아니"))
                 ):
-                    return True
-                if (
+                    tok_negated = True
+                elif (
                     idx + 2 < n_toks
                     and nxt in _DOUBLE_NEGATION_NOUNS
                     and (clause_tokens[idx + 2] == "아님" or clause_tokens[idx + 2].startswith("아니"))
                 ):
-                    return True
-                if (
+                    tok_negated = True
+                elif (
                     idx + 2 < n_toks
                     and nxt == "안"
                     and not tok.endswith(("해서", "하고", "하니", "니까", "는데", "은데", "지만", "이라"))
                     and clause_tokens[idx + 2].startswith(("하", "해", "함", "했", "합", "되", "됨", "돼", "됐"))
                 ):
-                    return True
-                check_pos = idx + 1
-                if nxt in _NPI_ADVERB_TOKENS and idx + 2 < n_toks:
-                    check_pos = idx + 2
-                cand = clause_tokens[check_pos]
-                cand_after = clause_tokens[check_pos + 1] if check_pos + 1 < n_toks else ""
-                if (
-                    cand.startswith("없")
-                    and not _is_hearsay_token(cand)
-                    and not cand.startswith(_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES)
-                    and not cand.startswith(("없어지", "없어져", "없어졌", "없어진"))
-                    and not (cand == "없을" and cand_after.startswith("줄"))
-                    and not (cand_after in _EOPDA_CONTRASTIVE_FOLLOWERS[:4])
-                    and not any(p in cand for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
-                    and _double_negation_span_end(clause_tokens, check_pos) is None
-                    and not (
-                        cand.endswith(("없지", "없지는", "없진", "없지도", "없질"))
-                        and cand_after.startswith(("않", "못"))
-                    )
-                ):
-                    return True
-        return False
+                    tok_negated = True
+                else:
+                    check_pos = idx + 1
+                    if nxt in _NPI_ADVERB_TOKENS and idx + 2 < n_toks:
+                        check_pos = idx + 2
+                    cand = clause_tokens[check_pos]
+                    cand_after = clause_tokens[check_pos + 1] if check_pos + 1 < n_toks else ""
+                    if (
+                        cand.startswith("없")
+                        and not _is_hearsay_token(cand)
+                        and not cand.startswith(_EOPDA_HEARSAY_CONTRASTIVE_PREFIXES)
+                        and not cand.startswith(("없어지", "없어져", "없어졌", "없어진"))
+                        and not (cand == "없을" and cand_after.startswith("줄"))
+                        and not (cand_after in _EOPDA_CONTRASTIVE_FOLLOWERS[:4])
+                        and not any(p in cand for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
+                        and _double_negation_span_end(clause_tokens, check_pos) is None
+                        and not (
+                            cand.endswith(("없지", "없지는", "없진", "없지도", "없질"))
+                            and cand_after.startswith(("않", "못"))
+                        )
+                    ):
+                        tok_negated = True
+            if tok_negated:
+                saw_negated = True
+            else:
+                saw_unnegated = True
+        return saw_negated and not saw_unnegated
 
     @staticmethod
     def _is_positive_negated_in_clause(pos_word: str, clause_tokens: List[str]) -> bool:
@@ -1752,6 +1889,8 @@ class DefectClassifier:
                             continue
                         if neg_word == "고장" and _RE_DEFECT_GOJANG.search(clause) is None:
                             continue
+                        if neg_word == "이음" and _RE_DEFECT_IEUM.search(clause) is None:
+                            continue
                         matched_clause_negs.append(neg_word)
                         base_val = NEGATIVE_LEXICON[neg_word]
                         is_negated_word = any(
@@ -1920,12 +2059,15 @@ class DefectClassifier:
             category_scores: Dict[str, float] = {cat: 0.0 for cat in CANONICAL_CATEGORIES}
             suppress_software_meoktong = False
             suppress_build_noise = False
+            suppress_build_leak = False
 
             # 1. High-precision compound defect rules using pre-sorted phrases with span subsumption
             for cat, phrases in _SORTED_COMPOUND_RULES.items():
                 covered_starts: List[int] = []
                 covered_ends: List[int] = []
                 for phrase in phrases:
+                    if cat == "BUILD_QUALITY" and phrase == "누수" and suppress_build_leak:
+                        continue
                     spans = _find_compound_match_spans(phrase, text_lower)
                     if not spans:
                         continue
@@ -1934,7 +2076,10 @@ class DefectClassifier:
                     if exclude_negated and self._is_phrase_negated(phrase, neg_list):
                         continue
                     category_scores[cat] += 12.0
-                    if cat == "DRIVING_POWERTRAIN":
+                    if cat == "BATTERY_CHARGING":
+                        if phrase == "냉각수 누수":
+                            suppress_build_leak = True
+                    elif cat == "DRIVING_POWERTRAIN":
                         if any(term in phrase for term in ("브레이크", "페달", "제동", "조향", "오토홀드", "가속", "동력", "구동")):
                             suppress_software_meoktong = True
                         if any(term in phrase for term in ("감속기", "모터", "인버터")):
@@ -1953,6 +2098,8 @@ class DefectClassifier:
                     continue
                 if entry.term in ("잡소리", "소음", "찌걱") and suppress_build_noise:
                     continue
+                if entry.term == "누수" and suppress_build_leak:
+                    continue
                 category_scores[entry.defect_category] += entry.severity_weight * 2.5
 
             # 3. Category keyword map with word boundary and suppression awareness
@@ -1961,6 +2108,8 @@ class DefectClassifier:
                     if kw == "먹통" and suppress_software_meoktong:
                         continue
                     if kw in ("소음", "잡소리") and suppress_build_noise:
+                        continue
+                    if kw == "누수" and cat == "BUILD_QUALITY" and suppress_build_leak:
                         continue
                     if exclude_negated and self._is_phrase_negated(kw, neg_list):
                         continue
@@ -2031,8 +2180,18 @@ class DefectClassifier:
             max_sev = max(e.severity_weight for e in cat_slang)
             confidence += 0.25 * (max_sev / 5.0)
 
-        # 3. Operational symptom predicate
+        # 3. Operational symptom predicate (including concrete physical defect nouns)
         has_symptom = _has_symptom_predicate(text_str)
+        if not has_symptom:
+            concrete_symptoms = (
+                "소음", "이음", "떨림", "흔들림", "진동",
+                "오작동", "방전", "에러", "버그", "블랙아웃", "불통", "튕김",
+            )
+            for cs in concrete_symptoms:
+                matched = (_RE_DEFECT_IEUM.search(text_lower) is not None) if cs == "이음" else (cs in text_lower)
+                if matched and not any(_matches_negated_defect_term(dw, cs) for dw in negated_defects):
+                    has_symptom = True
+                    break
         if has_symptom:
             confidence += 0.20
 

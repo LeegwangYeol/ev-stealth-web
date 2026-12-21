@@ -236,6 +236,22 @@ def clean_title_text(raw_title: Optional[str]) -> str:
     return _strip_lone_surrogates(text)
 
 
+def _is_unconditionally_blocked(html_content: Optional[str]) -> Tuple[bool, str]:
+    """Check only unconditional WAF/HTTP block signals (Cloudflare challenge and HTTP error titles)."""
+    if not html_content or not isinstance(html_content, str) or not html_content.strip():
+        return True, "empty_content"
+    if (
+        "<title>Just a moment...</title>" in html_content
+        or "cf-browser-verification" in html_content
+        or "__cf_chl_" in html_content
+        or "challenges.cloudflare.com" in html_content
+    ):
+        return True, "cloudflare_challenge"
+    if _RE_ACCESS_ERROR_TITLE.search(html_content):
+        return True, "access_denied"
+    return False, ""
+
+
 def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
     """
     Check if BobaeDream HTML indicates the post is deleted, non-existent,
@@ -670,10 +686,12 @@ class BobaeDreamCrawler(BaseCrawler):
         if not html_content or not isinstance(html_content, str):
             return []
 
-        # Check for Cloudflare challenge or bot block on list page
-        is_blocked, reason = is_deleted_or_restricted(html_content)
-        if is_blocked and reason in ("cloudflare_challenge", "abnormal_access_blocked", "ip_blocked", "captcha_challenge"):
-            logger.warning(f"BobaeDream list page blocked by anti-scraping: {reason}")
+        # Check unconditional block signals up front; defer heuristic body-text block checks
+        # until after item extraction so post titles quoting block phrases do not trip WAF detection.
+        is_uncond_blocked, uncond_reason = _is_unconditionally_blocked(html_content)
+        if is_uncond_blocked:
+            if uncond_reason == "cloudflare_challenge":
+                logger.warning(f"BobaeDream list page blocked by anti-scraping: {uncond_reason}")
             return []
 
         scan_html = _mask_comments_and_scripts(html_content)
@@ -747,6 +765,18 @@ class BobaeDreamCrawler(BaseCrawler):
                 item = _collect_item(full_href_raw, post_no, extracted_code, raw_title)
                 if item:
                     items.append(item)
+
+        if not items:
+            is_blocked, reason = is_deleted_or_restricted(html_content)
+            if is_blocked and reason in (
+                "cloudflare_challenge",
+                "abnormal_access_blocked",
+                "ip_blocked",
+                "captcha_challenge",
+                "access_denied",
+            ):
+                logger.warning(f"BobaeDream list page blocked by anti-scraping: {reason}")
+                return []
 
         return items
 
@@ -1285,20 +1315,25 @@ class BobaeDreamCrawler(BaseCrawler):
                 logger.warning(f"Failed to fetch list for {board_code} page {page} (status: {status})")
                 break
 
-            is_blocked, block_reason = is_deleted_or_restricted(text)
-            if is_blocked and block_reason in (
-                "cloudflare_challenge",
-                "abnormal_access_blocked",
-                "ip_blocked",
-                "captcha_challenge",
-                "access_denied",
-            ):
-                logger.warning(f"BobaeDream list page unavailable ({block_reason}) on page {page}")
+            is_uncond_blocked, uncond_reason = _is_unconditionally_blocked(text)
+            if is_uncond_blocked:
+                logger.warning(f"BobaeDream list page unavailable ({uncond_reason}) on page {page}")
                 break
 
             items = self.parse_list_page(text, board_code)
             if not items:
-                logger.info(f"No more items in BobaeDream [{board_code}] page {page}")
+                is_blocked, block_reason = is_deleted_or_restricted(text)
+                if is_blocked and block_reason in (
+                    "cloudflare_challenge",
+                    "abnormal_access_blocked",
+                    "ip_blocked",
+                    "captcha_challenge",
+                    "access_denied",
+                    "service_maintenance",
+                ):
+                    logger.warning(f"BobaeDream list page unavailable ({block_reason}) on page {page}")
+                else:
+                    logger.info(f"No more items in BobaeDream [{board_code}] page {page}")
                 break
 
             # Pagination loop detection: if all items on this page were already seen, stop

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { memo, useCallback, useMemo, useState, useEffect } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { RegionEntry, CategoryMetrics, AlertSeverity, MunicipalityMetrics } from '@/types/subsidy';
 import { resolveAlertSeverity } from '@/lib/subsidyCalculations';
 import type { RegionSortOption } from '@/lib/subsidyCalculations';
@@ -164,12 +164,9 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
   // Performance optimization: Lazy render sub-municipalities once opened.
   // Maintains persistent DOM element with hidden={!isExpanded} to fulfill W3C ARIA aria-controls contract.
   const [hasBeenExpanded, setHasBeenExpanded] = useState(isExpanded);
-
-  useEffect(() => {
-    if (isExpanded && !hasBeenExpanded) {
-      setHasBeenExpanded(true);
-    }
-  }, [isExpanded, hasBeenExpanded]);
+  if (isExpanded && !hasBeenExpanded) {
+    setHasBeenExpanded(true);
+  }
 
   // Memoized sub-municipalities list to prevent re-mapping
   const shouldRenderMunis = isExpanded || hasBeenExpanded;

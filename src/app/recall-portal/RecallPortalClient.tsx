@@ -367,7 +367,11 @@ function SearchParamsWatcher({
 
   useEffect(() => {
     const currentParamString = searchParams.toString();
-    if (!currentParamString || currentParamString === lastAppliedRef.current) return;
+    if (!currentParamString) {
+      lastAppliedRef.current = '';
+      return;
+    }
+    if (currentParamString === lastAppliedRef.current) return;
 
     const rawVinParam = searchParams.get('vin');
     const vinParam = rawVinParam ? sanitizeText(rawVinParam).slice(0, 100) : null;
@@ -991,7 +995,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-900/60 text-red-200 border border-red-700/50 animate-pulse motion-reduce:animate-none">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-900/60 text-red-200 border border-red-700/50">
                   🚨 대한민국 국토교통부 및 미국 도로교통안전국(NHTSA) 공시 연동
                 </span>
                 <span className="text-xs text-slate-300">기준: 2026 최신 개정판</span>
@@ -2185,7 +2189,7 @@ export const BatterySafetyCard = React.memo(function BatterySafetyCard({
           <span
             className={`text-[11px] font-bold px-2 py-0.5 rounded border flex-shrink-0 ${
               isCritical
-                ? 'bg-red-950 text-rose-200 border-red-700 animate-pulse motion-reduce:animate-none'
+                ? 'bg-red-950 text-rose-200 border-red-700'
                 : p.fire_incident_status === 'RECALLED_RESOLVED'
                 ? 'bg-amber-950 text-amber-200 border-amber-700'
                 : 'bg-emerald-950 text-emerald-200 border-emerald-700'
@@ -2322,7 +2326,7 @@ export const RecallCard = React.memo(function RecallCard({
         </button>
       </div>
 
-      <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">
+      <p className={`text-xs text-slate-300 leading-relaxed ${isExpanded ? '' : 'line-clamp-2'}`}>
         {defectDetail}
       </p>
 
@@ -2439,7 +2443,7 @@ export const BatterySafetyTableView = React.memo(function BatterySafetyTableView
                   <span
                     className={`text-[11px] font-bold px-2.5 py-0.5 rounded border inline-flex items-center justify-center ${
                       isCritical
-                        ? 'bg-red-950 text-rose-200 border-red-700 animate-pulse motion-reduce:animate-none'
+                        ? 'bg-red-950 text-rose-200 border-red-700'
                         : p.fire_incident_status === 'RECALLED_RESOLVED'
                         ? 'bg-amber-950 text-amber-200 border-amber-700'
                         : 'bg-emerald-950 text-emerald-200 border-emerald-700'

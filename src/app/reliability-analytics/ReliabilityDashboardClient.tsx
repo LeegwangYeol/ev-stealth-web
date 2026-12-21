@@ -500,7 +500,7 @@ const RepairCostMatrixRow = React.memo(function RepairCostMatrixRow({ item }: Re
     <tr className="hover:bg-slate-50 transition group">
       <th
         scope="row"
-        className="p-4 font-bold text-slate-900 align-top text-left sticky left-0 bg-white group-hover:bg-slate-50 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]"
+        className="p-4 font-bold text-slate-900 align-top text-left sm:sticky sm:left-0 bg-white group-hover:bg-slate-50 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]"
       >
         <div>{item.component_name || '부품명 미지정'}</div>
         <div className="text-[11px] text-slate-700 font-normal mt-1">
@@ -1470,7 +1470,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                 aria-label="연식별 전기차 신뢰성 및 결함 심각도 매트릭스 표 스크롤 영역"
                 className="overflow-x-auto table-scroll-container border border-slate-200 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
-                <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 2017~2026 전 연식 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+                <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 {heatmapYears.length > 0 ? `${heatmapYears[0]}~${heatmapYears[heatmapYears.length - 1]} ` : ''}전 연식 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
                 <table
                   className="w-full min-w-[680px] text-left text-xs sm:text-sm border-collapse"
                   aria-label="연식별 전기차 신뢰성 및 결함 심각도(DSI) 매트릭스"
@@ -2903,7 +2903,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                최신형 (2024~2025)
+                최신형 (2024년 이후)
               </button>
             </div>
           </div>
@@ -2986,7 +2986,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
             </caption>
             <thead>
               <tr className="bg-slate-900 text-white">
-                <th scope="col" className="p-4 font-semibold min-w-[180px] sticky left-0 bg-slate-900 z-10">핵심 부품명</th>
+                <th scope="col" className="p-4 font-semibold min-w-[130px] sm:min-w-[180px] sm:sticky sm:left-0 bg-slate-900 z-10">핵심 부품명</th>
                 <th scope="col" className="p-4 font-semibold min-w-[160px]">예상 교체 비용</th>
                 <th scope="col" className="p-4 font-semibold min-w-[140px]">표준 보증 기준</th>
                 <th scope="col" className="p-4 font-semibold min-w-[180px]">고위험 취약 차종</th>

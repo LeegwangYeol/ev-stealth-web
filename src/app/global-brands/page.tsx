@@ -344,7 +344,7 @@ export default function GlobalEvPage() {
 
       {/* 글로벌 브랜드 연식별 판정 요약 표 (WCAG AA Compliance: table headers, caption, overflow container) */}
       <section aria-labelledby="heading-global-summary" className="space-y-3">
-        <h2 id="heading-global-summary" className="text-xl sm:text-2xl font-bold text-slate-900">
+        <h2 id="heading-global-summary" className="text-xl sm:text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           글로벌 주요 차종 연식별 판정 요약 표
         </h2>
         <div
@@ -357,7 +357,7 @@ export default function GlobalEvPage() {
             <span>← 좌우로 밀어서 전체 모델 비교</span>
             <span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span>
           </div>
-          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm" aria-label="글로벌 주요 모델별 주의 및 추천 연식 요약 표">
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm">
             <caption className="sr-only">유럽·북미 전기차 모델별 주의 연식, 추천 연식, 주요 결함 및 공식 리콜 출처 비교 요약 표</caption>
             <thead className="bg-slate-900 text-slate-100 uppercase text-[11px] sm:text-xs tracking-wider">
               <tr>
@@ -507,7 +507,7 @@ export default function GlobalEvPage() {
       </section>
       
       <section className="space-y-4" aria-labelledby="heading-bolt-ev">
-        <h2 id="heading-bolt-ev" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-bolt-ev" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           쉐보레 볼트 EV / EUV
         </h2>
 
@@ -550,7 +550,7 @@ export default function GlobalEvPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-id4">
-        <h2 id="heading-id4" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-id4" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           폭스바겐 ID.4
         </h2>
 
@@ -593,7 +593,7 @@ export default function GlobalEvPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-volvo-polestar">
-        <h2 id="heading-volvo-polestar" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-volvo-polestar" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           볼보 EX30 / 폴스타 2
         </h2>
 
@@ -636,7 +636,7 @@ export default function GlobalEvPage() {
       </section>
 
       <section className="space-y-4 mt-8" aria-labelledby="heading-benz-eqe">
-        <h2 id="heading-benz-eqe" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-benz-eqe" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           메르세데스-벤츠 EQE / EQS
         </h2>
 
@@ -681,7 +681,7 @@ export default function GlobalEvPage() {
       {/* Contextual CTA Cross-Links to Interactive Intelligence Tools */}
       <section aria-labelledby="heading-global-tools" className="pt-8 border-t border-slate-200 space-y-6">
         <div className="space-y-1">
-          <h2 id="heading-global-tools" className="text-2xl font-bold text-slate-900">
+          <h2 id="heading-global-tools" className="text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
             글로벌 수입 EV 데이터 인텔리전스 및 진단 도구
           </h2>
           <p className="text-sm text-slate-600">

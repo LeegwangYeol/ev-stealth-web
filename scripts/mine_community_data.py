@@ -39,7 +39,7 @@ from scrapers.dcinside_scraper import DCInsideScraper, GALLERIES
 from scrapers.blind_scraper import BlindScraper
 from scrapers.cafe_forum_miner import CATEGORY_KEYWORDS, CafeForumMiner, VEHICLE_PATTERNS
 from scripts.compile_database import CompiledDatabaseResult, compile_database
-from tracker.atomic_writer import atomic_write_json
+from tracker.atomic_writer import FileLock, atomic_write_json, get_lock_path
 
 logger = logging.getLogger("CommunityDataMiner")
 
@@ -301,47 +301,83 @@ class CommunityDataMiningOrchestrator:
 
         # If live scraping produces fewer records than required standard,
         # compile full comprehensive database using master verified casebook
-        compiled_records = compile_database(
-            output_path=self.output_path,
-            slang_path=self.slang_path
-        )
+        # under advisory FileLock, preserving any previously mined records.
+        raw_out = str(self.output_path).strip()
+        target_out = os.path.abspath(raw_out)
+        if os.path.isdir(target_out) or raw_out.endswith(("/", "\\")):
+            target_out = os.path.join(target_out, "compiled_complaints.json")
+        os.makedirs(os.path.dirname(target_out), exist_ok=True)
 
-        merged_records: List[Dict[str, Any]] = [
-            r.to_dict() if isinstance(r, ComplaintRecord) else dict(r)
-            for r in compiled_records
-            if isinstance(r, (ComplaintRecord, dict))
-        ]
-        seen_ids = {str(r.get("id")).strip() for r in merged_records if r.get("id")}
-        seen_fallback = {
-            (str(r.get("post_url") or "").strip(), str(r.get("raw_quote") or "").strip()[:80])
-            for r in merged_records
-        }
-        added_count = 0
-        for rec in mined_records:
-            rec_dict = (
-                rec.to_dict()
-                if isinstance(rec, ComplaintRecord)
-                else (dict(rec) if isinstance(rec, dict) else None)
-            )
-            if not rec_dict:
-                continue
-            rec_id = str(rec_dict.get("id") or "").strip()
-            rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
-            rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
-            if rec_id:
-                if rec_id in seen_ids:
-                    continue
-                seen_ids.add(rec_id)
-            else:
-                fb_key = (rec_url, rec_quote)
-                if fb_key in seen_fallback:
-                    continue
-                seen_fallback.add(fb_key)
-            merged_records.append(rec_dict)
-            added_count += 1
+        def _reject_const(c: str) -> Any:
+            raise ValueError(f"Non-standard JSON constant: {c}")
 
-        out_file = getattr(compiled_records, "file_path", os.path.abspath(self.output_path))
-        if added_count > 0:
+        lock_file = get_lock_path(target_out)
+        with FileLock(lock_file, timeout=15.0, fail_on_timeout=False) as lock:
+            if not getattr(lock, "acquired", True):
+                raise TimeoutError(f"Failed to acquire lock on {target_out}")
+
+            existing_records: List[Dict[str, Any]] = []
+            if os.path.isfile(target_out) and not os.path.islink(target_out):
+                try:
+                    with open(target_out, "r", encoding="utf-8-sig") as f:
+                        existing_data = json.load(f, parse_constant=_reject_const)
+                    if isinstance(existing_data, list):
+                        existing_records = [r for r in existing_data if isinstance(r, dict)]
+                except Exception as exc:
+                    logger.warning(f"Failed to read existing complaints from {target_out}: {exc}")
+
+            try:
+                compiled_records = compile_database(
+                    output_path=self.output_path,
+                    slang_path=self.slang_path,
+                    write_output=False,
+                )
+            except TypeError:
+                compiled_records = compile_database(
+                    output_path=self.output_path,
+                    slang_path=self.slang_path,
+                )
+
+            merged_records: List[Dict[str, Any]] = []
+            seen_ids = set()
+            seen_fallback = set()
+
+            def _append_unique(rec_dict: Dict[str, Any]) -> bool:
+                rec_id = str(rec_dict.get("id") or "").strip()
+                rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
+                rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
+                if rec_id:
+                    if rec_id in seen_ids:
+                        return False
+                    seen_ids.add(rec_id)
+                else:
+                    fb_key = (rec_url, rec_quote)
+                    if fb_key in seen_fallback:
+                        return False
+                    seen_fallback.add(fb_key)
+                merged_records.append(rec_dict)
+                return True
+
+            for r in compiled_records:
+                if isinstance(r, ComplaintRecord):
+                    _append_unique(r.to_dict())
+                elif isinstance(r, dict):
+                    _append_unique(dict(r))
+
+            for er in existing_records:
+                _append_unique(dict(er))
+
+            added_count = 0
+            for rec in mined_records:
+                rec_dict = (
+                    rec.to_dict()
+                    if isinstance(rec, ComplaintRecord)
+                    else (dict(rec) if isinstance(rec, dict) else None)
+                )
+                if rec_dict and _append_unique(rec_dict):
+                    added_count += 1
+
+            out_file = getattr(compiled_records, "file_path", target_out)
             os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
             atomic_write_json(
                 merged_records,

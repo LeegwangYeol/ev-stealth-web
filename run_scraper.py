@@ -1027,13 +1027,15 @@ class ScraperPipeline:
         if not target_paths:
             target_paths.append(os.path.abspath(DEFAULT_OUTPUT_PATH))
 
-        # Deduplicate paths by physical resolved target while preserving order
+        from tracker.atomic_writer import _resolve_leaf_target
+
+        # Deduplicate paths by parent-resolved leaf target while preserving order
         unique_paths: List[str] = []
         seen_resolved_paths: Set[str] = set()
         for path_str in target_paths:
             try:
-                res_key = str(Path(path_str).resolve())
-            except (OSError, RuntimeError):
+                res_key = str(_resolve_leaf_target(Path(path_str)))
+            except (OSError, RuntimeError, ValueError):
                 res_key = path_str
             if res_key not in seen_resolved_paths:
                 seen_resolved_paths.add(res_key)

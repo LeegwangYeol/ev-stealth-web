@@ -665,15 +665,19 @@ class DefectTracker:
             return [] if copy_dicts else None
         target: Optional[Path] = None
         if raw_target is not None:
+            if _is_leaf_symlink(raw_target):
+                return [] if copy_dicts else None
             try:
                 target = _resolve_leaf_path(raw_target)
             except (OSError, ValueError):
                 target = raw_target
+            if _is_leaf_symlink(target):
+                return [] if copy_dicts else None
 
         pre_stat: Optional[os.stat_result] = pre_read_stat
         if preloaded_data is None:
             target_exists = False
-            if target:
+            if target and not _is_leaf_symlink(target):
                 try:
                     target_exists = target.exists()
                 except (OSError, ValueError):
@@ -711,12 +715,12 @@ class DefectTracker:
 
         with self._cache_lock:
             post_exists = False
-            if target:
+            if target and not _is_leaf_symlink(target):
                 try:
                     post_exists = target.exists()
                 except (OSError, ValueError):
                     post_exists = False
-            if target and post_exists:
+            if target and post_exists and not _is_leaf_symlink(target):
                 try:
                     post_stat = target.stat()
                     # Guard against TOCTOU: if file changed while reading, retain pre_stat so next read reloads
@@ -787,7 +791,7 @@ class DefectTracker:
         candidate_source: Optional[List[Any]] = None
         if reports is None:
             if "load_reports" not in self.__dict__ and type(self).load_reports is DefectTracker.load_reports:
-                if file_path is not None and (not str(file_path).strip() or "\x00" in str(file_path)):
+                if file_path is not None and (not str(file_path).strip() or "\x00" in str(file_path) or _is_leaf_symlink(file_path)):
                     return []
                 self._ensure_reports_loaded(file_path=file_path, copy_dicts=False)
                 use_cache = True
@@ -825,13 +829,17 @@ class DefectTracker:
 
         resolved_req_path: Optional[Path] = None
         if file_path is not None:
+            if _is_leaf_symlink(file_path):
+                return []
             try:
-                resolved_req_path = Path(file_path).resolve()
+                resolved_req_path = _resolve_leaf_path(file_path)
             except (OSError, ValueError):
                 try:
                     resolved_req_path = Path(file_path)
                 except (TypeError, ValueError):
                     return []
+            if _is_leaf_symlink(resolved_req_path):
+                return []
 
         cache_key: Optional[Tuple[Any, ...]] = None
         candidate_pool: Optional[List[Any]] = None
@@ -954,7 +962,7 @@ class DefectTracker:
     def get_statistics(self, file_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
         """Return high-level statistics and category breakdown for defect reports."""
         full_data: Optional[Dict[str, Any]] = None
-        if file_path is not None and (not str(file_path).strip() or "\x00" in str(file_path)):
+        if file_path is not None and (not str(file_path).strip() or "\x00" in str(file_path) or _is_leaf_symlink(file_path)):
             full_data = {"reports": [], "statistics": {}}
         elif (
             "load_full_report_data" not in self.__dict__
@@ -967,12 +975,17 @@ class DefectTracker:
             )
             resolved_req_path: Optional[Path] = None
             if file_path is not None:
-                try:
-                    resolved_req_path = Path(file_path).resolve()
-                except (OSError, ValueError):
+                if _is_leaf_symlink(file_path):
+                    full_data = {"reports": [], "statistics": {}}
+                else:
                     try:
-                        resolved_req_path = Path(file_path)
-                    except (TypeError, ValueError):
+                        resolved_req_path = _resolve_leaf_path(file_path)
+                    except (OSError, ValueError):
+                        try:
+                            resolved_req_path = Path(file_path)
+                        except (TypeError, ValueError):
+                            full_data = {"reports": [], "statistics": {}}
+                    if full_data is None and resolved_req_path is not None and _is_leaf_symlink(resolved_req_path):
                         full_data = {"reports": [], "statistics": {}}
             if full_data is None:
                 with self._cache_lock:

@@ -413,13 +413,15 @@ CATEGORY_KEYWORD_MAP: Dict[str, List[str]] = {
 
 # Defect question keywords that protect authentic defect posts ending with question marks
 DEFECT_QUESTION_KEYWORDS: Tuple[str, ...] = (
-    "iccu", "퍽", "멈춤", "누수", "화재", "고장", "결함",
+    "iccu", "퍽", "멈춤", "멈춰", "멈췄", "파손", "터짐", "누수", "화재", "고장", "결함",
     "오작동", "버그", "불량", "하자", "방전", "단차", "잡소리",
     "급발진", "먹통", "블랙아웃", "물 새", "물이 흥건", "물 고이",
     "물 차", "경고등", "시동", "꺼짐", "수리비", "전손", "에러",
     "불통", "워터파크", "피쉬테일", "덜컹", "찌걱", "동력 상실",
     "소음", "이음", "떨림", "진동", "통교체", "이상음", "고주파",
-    "이명", "출력 저하", "제동 불량", "페달 먹통"
+    "이명", "출력 저하", "제동 불량", "페달 먹통",
+    "안 켜지", "안 켜져", "안 켜짐", "안 열려", "안 열리", "안 열림",
+    "안 밟혀", "안 밟히", "안 밟힘",
 )
 
 # Brand pejoratives used in flame wars
@@ -671,7 +673,7 @@ class SpamFilter:
 
         if any(pat.search(text_str) for pat in INQUIRY_REGEXES):
             # Retain authentic owner defect complaints ending with question markers
-            if not (has_defect_keyword or has_defect_slang or has_component):
+            if not (has_defect_keyword or has_defect_slang or has_component or has_defect_symptom or is_owner_complaint):
                 return True, "Prospective buyer inquiry or advice-seeking question rather than defect complaint"
 
         # -----------------------------------------------------------------

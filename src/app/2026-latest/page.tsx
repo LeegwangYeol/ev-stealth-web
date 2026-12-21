@@ -382,7 +382,7 @@ export default function Latest2026Page() {
 
       {/* 2026 최신 결함 긴급 주의보 콜아웃 (WCAG AAA > 8.5:1 대비: text-amber-900 & text-slate-700 on bg-yellow-50) */}
       <div className="bg-yellow-50 border-l-4 border-yellow-500 p-4 rounded-r-xl" role="region" aria-labelledby="heading-alert-2026">
-        <h2 id="heading-alert-2026" className="text-lg sm:text-xl font-bold text-amber-900 flex items-center gap-2">
+        <h2 id="heading-alert-2026" className="text-lg sm:text-xl font-bold text-amber-900 flex items-center gap-2 scroll-mt-24 md:scroll-mt-36">
           <span aria-hidden="true">⚠️</span> 2026년식 신차 초기 결함 긴급 주의보 (CAUTION)
         </h2>
         <p className="text-sm font-medium text-slate-700 mt-2 leading-relaxed">
@@ -392,7 +392,7 @@ export default function Latest2026Page() {
 
       {/* 2026년식 신차 초기 결함 요약 표 (WCAG AA Compliance: table headers, caption, overflow container) */}
       <section aria-labelledby="heading-latest-summary" className="space-y-3">
-        <h2 id="heading-latest-summary" className="text-xl sm:text-2xl font-bold text-slate-900">
+        <h2 id="heading-latest-summary" className="text-xl sm:text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           2026년식 신차 초기 결함 및 리콜 판정 요약 표
         </h2>
         <div
@@ -405,7 +405,7 @@ export default function Latest2026Page() {
             <span>← 좌우로 밀어서 2026 신차 비교</span>
             <span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span>
           </div>
-          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm" aria-label="2026년식 KDM 주요 신차 초기 결함 및 리콜 판정 요약 표">
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm">
             <caption className="sr-only">2026년식 기아 EV3, 아이오닉 5 PE, 테슬라 모델 Y 주니퍼, BYD 시라이언 7, 현대 아이오닉 9 초기 결함 및 심각도 비교 표</caption>
             <thead className="bg-slate-900 text-slate-100 uppercase text-[11px] sm:text-xs tracking-wider">
               <tr>
@@ -579,7 +579,7 @@ export default function Latest2026Page() {
 
       {/* 1. Kia EV3 */}
       <section aria-labelledby="heading-ev3-2026" className="space-y-4">
-        <h2 id="heading-ev3-2026" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ev3-2026" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           1. 기아 EV3 (Kia EV3 2026)
         </h2>
 
@@ -651,7 +651,7 @@ export default function Latest2026Page() {
 
       {/* 2. Ioniq 5 PE */}
       <section aria-labelledby="heading-ioniq5-2026" className="space-y-4">
-        <h2 id="heading-ioniq5-2026" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ioniq5-2026" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           2. 더 뉴 아이오닉 5 페이스리프트 (Ioniq 5 PE 2026)
         </h2>
 
@@ -723,7 +723,7 @@ export default function Latest2026Page() {
 
       {/* 3. Tesla Model Y Juniper */}
       <section aria-labelledby="heading-modely-2026" className="space-y-4">
-        <h2 id="heading-modely-2026" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-modely-2026" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           3. 테슬라 모델 Y (Tesla Model Y 2026 주니퍼)
         </h2>
 
@@ -795,7 +795,7 @@ export default function Latest2026Page() {
 
       {/* 4. BYD Sealion 7 */}
       <section aria-labelledby="heading-sealion7-2026" className="space-y-4">
-        <h2 id="heading-sealion7-2026" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-sealion7-2026" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           4. BYD 시라이언 7 (BYD Sealion 7 2026)
         </h2>
 
@@ -867,7 +867,7 @@ export default function Latest2026Page() {
       
       {/* 5. Hyundai Ioniq 9 */}
       <section aria-labelledby="heading-ioniq9-2026" className="space-y-4">
-        <h2 id="heading-ioniq9-2026" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ioniq9-2026" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           5. 현대 아이오닉 9 (Hyundai Ioniq 9 2026)
         </h2>
 
@@ -927,7 +927,7 @@ export default function Latest2026Page() {
       {/* 연계 서비스 바로가기 (Cross-Tool CTAs) */}
       <section aria-labelledby="heading-cross-tools" className="pt-8 border-t border-slate-200 space-y-6">
         <div className="space-y-1">
-          <h2 id="heading-cross-tools" className="text-2xl font-bold text-slate-900">
+          <h2 id="heading-cross-tools" className="text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
             2026 최신 전기차 데이터 인텔리전스 및 진단 도구
           </h2>
           <p className="text-sm text-slate-600">

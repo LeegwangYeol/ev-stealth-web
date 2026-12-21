@@ -36,6 +36,7 @@ from tracker.atomic_writer import (
     atomic_write_json,
     atomic_write_json_multiple,
     cleanup_stale_lock_files,
+    get_lock_path,
     is_corrupted_or_quarantined_filename,
     quarantine_corrupted_file,
 )
@@ -67,6 +68,26 @@ from tracker.subsidy_models import (
 logger = logging.getLogger("subsidy_tracker")
 
 _CURRENT_DIR = Path(__file__).resolve().parent
+
+
+def _reject_json_constant(constant: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Non-standard JSON constant: {constant}")
+
+
+def _normalize_web_dir_env(raw_val: Optional[str]) -> Optional[Path]:
+    """Normalize EV_TRACKER_WEB_DIR, rejecting null bytes/'.' and resolving <root>/src/data."""
+    if not raw_val:
+        return None
+    cleaned = str(raw_val).strip()
+    if "\x00" in cleaned:
+        raise ValueError("EV_TRACKER_WEB_DIR path cannot contain null bytes")
+    if not cleaned or cleaned == ".":
+        return None
+    w_candidate = Path(cleaned)
+    if (w_candidate / "src" / "data").is_dir():
+        return w_candidate / "src" / "data"
+    return w_candidate
 
 
 def _find_repo_root() -> Path:
@@ -1550,7 +1571,7 @@ class SubsidyTracker:
                         raw_data = robust_decode(raw_bytes, declared_encoding=declared_encoding)
                         if raw_data.startswith("\ufeff"):
                             raw_data = raw_data.lstrip("\ufeff")
-                        parsed = json.loads(raw_data)
+                        parsed = json.loads(raw_data, parse_constant=_reject_json_constant)
                         if not isinstance(parsed, dict):
                             logger.warning(
                                 "Remote server returned non-dict JSON structure (%s). Attempt %d/%d",
@@ -1615,15 +1636,34 @@ class SubsidyTracker:
 
     def discard_corrupted_cache(self, cache_path: Union[str, Path]) -> bool:
         """Discard a corrupted cache file by removing it from disk."""
+        if not cache_path or not str(cache_path).strip() or "\x00" in str(cache_path):
+            return False
         p = Path(cache_path)
-        if not p.exists():
+        if os.path.islink(p):
+            logger.warning("Refusing to discard symlink cache file: %s", p)
             return False
         try:
-            p.unlink()
-            logger.warning("Discarded corrupted cache file: %s", p)
-            return True
+            leaf_p = _resolve_leaf_target(p)
+        except (OSError, ValueError):
+            return False
+        if os.path.islink(leaf_p):
+            logger.warning("Refusing to discard symlink cache file: %s", leaf_p)
+            return False
+        if not leaf_p.exists() or leaf_p.is_dir():
+            return False
+        lock_file = get_lock_path(leaf_p)
+        try:
+            with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
+                if not getattr(lock, "acquired", True):
+                    logger.warning("Failed to acquire lock to discard corrupted cache file %s", leaf_p)
+                    return False
+                if os.path.islink(p) or os.path.islink(leaf_p) or not leaf_p.exists() or leaf_p.is_dir():
+                    return False
+                leaf_p.unlink()
+                logger.warning("Discarded corrupted cache file: %s", leaf_p)
+                return True
         except OSError as exc:
-            logger.warning("Failed to discard corrupted cache file %s: %s", p, exc)
+            logger.warning("Failed to discard corrupted cache file %s: %s", leaf_p, exc)
             return False
 
     @staticmethod
@@ -1775,7 +1815,7 @@ class SubsidyTracker:
             if raw_str.startswith("\ufeff"):
                 raw_str = raw_str.lstrip("\ufeff")
 
-            cached_dict = json.loads(raw_str)
+            cached_dict = json.loads(raw_str, parse_constant=_reject_json_constant)
 
             if not isinstance(cached_dict, dict):
                 raise ValueError(
@@ -2072,9 +2112,8 @@ class SubsidyTracker:
                 destinations.append(primary.parent / "ev_subsidy_data.json")
 
             if sync_web:
-                web_dir_env = os.getenv("EV_TRACKER_WEB_DIR")
-                if web_dir_env:
-                    web_dir = Path(web_dir_env)
+                web_dir = _normalize_web_dir_env(os.getenv("EV_TRACKER_WEB_DIR"))
+                if web_dir is not None:
                     destinations.append(web_dir / "ev_subsidy_data.json")
                     destinations.append(web_dir / "subsidy_depletion_data.json")
                 else:
@@ -2096,13 +2135,13 @@ class SubsidyTracker:
                         destinations.append(root_pub_data / "ev_subsidy_data.json")
                         destinations.append(root_pub_data / "subsidy_depletion_data.json")
 
-            # Deduplicate destinations preserving order
+            # Deduplicate destinations preserving order (preserving leaf symlinks)
             unique_destinations: List[Path] = []
             seen_paths = set()
             for dst in destinations:
                 try:
-                    resolved_key = str(dst.resolve())
-                except (OSError, RuntimeError):
+                    resolved_key = str(_resolve_leaf_target(dst))
+                except (OSError, RuntimeError, ValueError):
                     resolved_key = str(dst.absolute())
                 if resolved_key not in seen_paths:
                     seen_paths.add(resolved_key)
@@ -2111,15 +2150,16 @@ class SubsidyTracker:
             primary.parent.mkdir(parents=True, exist_ok=True)
             sync_lock = primary.parent / ".subsidy_sync.lock"
             cleanup_stale_lock_files(primary.parent, max_age_seconds=3600.0)
-            with FileLock(sync_lock):
+            with FileLock(sync_lock) as lock:
+                if not getattr(lock, "acquired", True):
+                    raise TimeoutError(f"Failed to acquire subsidy sync lock: {sync_lock}")
                 self.save_payload(payload, unique_destinations)
 
         if sync_defects:
             try:
                 from run_tracker import sync_defect_reports
 
-                web_dir_env = os.getenv("EV_TRACKER_WEB_DIR")
-                web_dir = Path(web_dir_env) if web_dir_env else None
+                web_dir = _normalize_web_dir_env(os.getenv("EV_TRACKER_WEB_DIR"))
                 sync_defect_reports(web_dir=web_dir, dry_run=dry_run, run_crawler=False)
             except Exception as e:
                 logger.warning("Failed to synchronize defect reports in collect_and_save: %s", e)
@@ -2133,14 +2173,14 @@ class SubsidyTracker:
         export_models_matrix: bool = True,
     ) -> List[Path]:
         """Atomically persist payload to all destination paths and export models matrix."""
-        # Deduplicate paths preserving order
+        # Deduplicate paths preserving order (preserving leaf symlinks)
         unique_destinations: List[Path] = []
         seen_paths = set()
         for dst in destination_paths:
             target = Path(dst)
             try:
-                resolved_key = str(target.resolve())
-            except (OSError, RuntimeError):
+                resolved_key = str(_resolve_leaf_target(target))
+            except (OSError, RuntimeError, ValueError):
                 resolved_key = str(target.absolute())
             if resolved_key not in seen_paths:
                 seen_paths.add(resolved_key)

@@ -1295,10 +1295,10 @@ class SafeHttpClient:
         self._reserved_wall = 0.0
         self._reserved_mono = 0.0
         self._rate_limited_until = 0.0
-        self.last_response_from_cache = False
-        self.last_response_truncated = False
+        self._thread_state = threading.local()
         self._rate_lock = threading.Lock()
         self._cache_lock = threading.Lock()
+        self._disk_cache_lock = threading.Lock()
         self._cookie_lock = threading.Lock()
         self._memory_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         eff_cooldown = cooldown_seconds if cooldown_seconds is not None else circuit_cooldown
@@ -1363,6 +1363,24 @@ class SafeHttpClient:
             )
 
     @property
+    def last_response_from_cache(self) -> bool:
+        """Whether the last request on the current thread was served from cache."""
+        return bool(getattr(self._thread_state, "last_response_from_cache", False))
+
+    @last_response_from_cache.setter
+    def last_response_from_cache(self, value: bool) -> None:
+        self._thread_state.last_response_from_cache = bool(value)
+
+    @property
+    def last_response_truncated(self) -> bool:
+        """Whether the last response on the current thread was truncated."""
+        return bool(getattr(self._thread_state, "last_response_truncated", False))
+
+    @last_response_truncated.setter
+    def last_response_truncated(self, value: bool) -> None:
+        self._thread_state.last_response_truncated = bool(value)
+
+    @property
     def connect_timeout(self) -> float:
         """Connect timeout in seconds."""
         return self._connect_timeout
@@ -1391,12 +1409,17 @@ class SafeHttpClient:
         # 2. Disk cache
         if self.cache_dir:
             file_path = os.path.join(self.cache_dir, f"{key}.json")
-            if os.path.isfile(file_path):
+            data = None
+            with self._disk_cache_lock:
+                if os.path.isfile(file_path):
+                    try:
+                        with open(file_path, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                    except Exception as e:
+                        logger.debug(f"Cache read error for {url}: {e}")
+                        data = None
+            if isinstance(data, dict):
                 try:
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    if not isinstance(data, dict):
-                        return None
                     status = int(data.get("status", 200))
                     text = str(data.get("text", ""))
                     raw_hex = data.get("raw_hex", "")
@@ -1443,50 +1466,53 @@ class SafeHttpClient:
                 self._memory_cache.popitem(last=False)
 
         if self.cache_dir:
-            temp_path = None
-            try:
-                os.makedirs(self.cache_dir, exist_ok=True)
-                file_path = os.path.join(self.cache_dir, f"{key}.json")
-                temp_fd, temp_path = tempfile.mkstemp(
-                    dir=self.cache_dir,
-                    prefix=f".tmp_cache_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:8]}_",
-                    suffix=".json",
-                )
-                payload = {
-                    "url": str(url),
-                    "status": int(status_code),
-                    "text": str(decoded_text),
-                    "raw_hex": raw_bytes_safe.hex(),
-                    "time": time.time(),
-                }
-                with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
-                    json.dump(payload, f)
-                    f.flush()
-                    os.fsync(f.fileno())
-                try:
-                    os.chmod(temp_path, 0o644)
-                except OSError:
-                    pass
-                os.replace(temp_path, file_path)
+            with self._disk_cache_lock:
                 temp_path = None
-            except Exception as e:
-                logger.debug(f"Failed to persist cache file for {url}: {e}")
-            finally:
-                if temp_path and os.path.exists(temp_path):
+                try:
+                    os.makedirs(self.cache_dir, exist_ok=True)
+                    file_path = os.path.join(self.cache_dir, f"{key}.json")
+                    temp_fd, temp_path = tempfile.mkstemp(
+                        dir=self.cache_dir,
+                        prefix=f".tmp_cache_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:8]}_",
+                        suffix=".json",
+                    )
+                    payload = {
+                        "url": str(url),
+                        "status": int(status_code),
+                        "text": str(decoded_text),
+                        "raw_hex": raw_bytes_safe.hex(),
+                        "time": time.time(),
+                    }
+                    with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
+                        json.dump(payload, f)
+                        f.flush()
+                        os.fsync(f.fileno())
                     try:
-                        os.unlink(temp_path)
+                        os.chmod(temp_path, 0o644)
                     except OSError:
                         pass
+                    os.replace(temp_path, file_path)
+                    temp_path = None
+                except Exception as e:
+                    logger.debug(f"Failed to persist cache file for {url}: {e}")
+                finally:
+                    if temp_path and os.path.exists(temp_path):
+                        try:
+                            os.unlink(temp_path)
+                        except OSError:
+                            pass
 
     def clear_cache(self) -> None:
         """Clear memory and disk HTTP response caches."""
         with self._cache_lock:
             self._memory_cache.clear()
-        if self.cache_dir and os.path.isdir(self.cache_dir):
-            try:
-                shutil.rmtree(self.cache_dir, ignore_errors=True)
-            except Exception:
-                pass
+        if self.cache_dir:
+            with self._disk_cache_lock:
+                if os.path.isdir(self.cache_dir):
+                    try:
+                        shutil.rmtree(self.cache_dir, ignore_errors=True)
+                    except Exception:
+                        pass
 
     def clear_cookies(self) -> None:
         """Clear all stored cookies from the session cookie jar."""

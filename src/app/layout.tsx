@@ -278,7 +278,7 @@ export default function RootLayout({
                 id="mobile-nav-panel"
                 aria-label="모바일 서랍 메뉴"
                 data-testid="mobile-drawer"
-                className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-4 flex flex-col gap-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-200 text-sm"
+                className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-4 flex flex-col gap-1.5 z-50 text-sm"
               >
                 <div className="text-xs font-semibold text-slate-300 px-2 py-1 uppercase tracking-wider border-b border-slate-800 pb-2 flex items-center justify-between">
                   <span>모바일 메뉴</span>
@@ -358,7 +358,7 @@ export default function RootLayout({
             </details>
           </div>
         </header>
-        <main id="main-content" tabIndex={-1} role="main" className="w-full max-w-6xl mx-auto p-4 sm:p-6 scroll-mt-20 min-h-screen min-h-[100dvh] outline-none focus:outline-none">
+        <main id="main-content" tabIndex={-1} role="main" className="w-full max-w-6xl mx-auto p-4 sm:p-6 scroll-mt-24 md:scroll-mt-36 min-h-screen min-h-[100dvh] outline-none focus:outline-none">
           {children}
         </main>
         <SiteFooter />

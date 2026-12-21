@@ -623,23 +623,54 @@ class BobaedreamScraper:
                 if body_text:
                     break
 
-        # Comments extraction (balanced <dd> container extraction to preserve nested <dd> replies)
+        # Comments extraction (scoped to comment container, with unclosed <dd> HTML4 fallback)
         comments = []
         cmt_cls_re = re.compile(
             r'(?<![\w-])class\s*=\s*(?:"[^"]*comment[^"]*"|\'[^\']*comment[^\']*\'|[^\s>]*comment[^\s>]*)',
             re.IGNORECASE,
         )
         cmt_id_re = re.compile(r'(?<![\w-])id\s*=\s*(?:"cmt_\d+"|\'cmt_\d+\'|cmt_\d+(?=[\s>]|$))', re.IGNORECASE)
-        comment_matches = extract_all_balanced_tag_contents(
+        comment_region = extract_first_balanced_tag(
             body_html_region,
+            "div",
+            lambda attrs: (
+                extract_tag_attr(attrs, "id").lower() == "cmt_list"
+                or attrs_has_class(attrs, "cmt_list", "comment_list")
+            ),
+            include_unclosed=True,
+        )
+        if not comment_region:
+            for dl_inner in extract_all_balanced_tag_contents(body_html_region, "dl", lambda _attrs: True):
+                if cmt_cls_re.search(dl_inner) or cmt_id_re.search(dl_inner):
+                    comment_region = dl_inner
+                    break
+        if not comment_region:
+            comment_region = body_html_region
+
+        unclosed_dd_mode = "</dd>" not in comment_region.lower()
+        if unclosed_dd_mode:
+            first_dd_match = re.search(r"<dd(?=[\s>/])", comment_region, re.IGNORECASE)
+            if first_dd_match:
+                tail_stop = re.search(
+                    r"</dl\s*>|<footer(?=[\s>/])",
+                    comment_region[first_dd_match.start():],
+                    re.IGNORECASE,
+                )
+                if tail_stop:
+                    comment_region = comment_region[: first_dd_match.start() + tail_stop.start()]
+
+        comment_matches = extract_all_balanced_tag_contents(
+            comment_region,
             "dd",
             lambda attrs: bool(cmt_cls_re.search(attrs)),
+            close_unclosed_at_next=unclosed_dd_mode,
         )
         if not comment_matches:
             comment_matches = extract_all_balanced_tag_contents(
-                body_html_region,
+                comment_region,
                 "dd",
                 lambda attrs: bool(cmt_id_re.search(attrs)),
+                close_unclosed_at_next=unclosed_dd_mode,
             )
 
         for c_html in comment_matches:

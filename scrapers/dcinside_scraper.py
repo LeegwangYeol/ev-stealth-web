@@ -276,25 +276,49 @@ class DCInsideScraper:
             )
             if not tit_cell:
                 continue
-            a_attrs, raw_title = extract_first_balanced_tag(
+            anchors = extract_all_balanced_tag_contents(
                 tit_cell,
                 "a",
                 lambda attrs: bool(extract_tag_attr(attrs, "href").strip()),
                 include_attrs=True,
                 include_unclosed=False,
             )
-            if not a_attrs:
+            if not anchors:
                 continue
-            href = extract_tag_attr(a_attrs, "href").strip()
-            clean_title = clean_html_text(raw_title)
+            selected_url = ""
+            selected_title = ""
+            fallback_candidate: Optional[Tuple[str, str]] = None
+            post_view_re = re.compile(
+                r"/(?:(?:mgallery|mini)/)?board/(?:view\b|[a-zA-Z0-9_-]+/\d+)",
+                re.IGNORECASE,
+            )
+            for a_attrs, raw_title in anchors:
+                if attrs_has_class(a_attrs, "reply_num", "reply_numbox"):
+                    continue
+                href = extract_tag_attr(a_attrs, "href").strip()
+                cand_url = normalize_scraper_url(href, DC_BASE_URL)
+                if not cand_url or not is_allowed_domain_url(cand_url, ("dcinside.com",)):
+                    continue
+                cand_title = clean_html_text(raw_title)
+                if not cand_title:
+                    continue
+                if post_view_re.search(cand_url) or "no=" in cand_url.lower() or f"/{post_no}" in cand_url:
+                    selected_url = cand_url
+                    selected_title = cand_title
+                    break
+                if fallback_candidate is None:
+                    fallback_candidate = (cand_url, cand_title)
+
+            if not selected_url and fallback_candidate is not None:
+                selected_url, selected_title = fallback_candidate
+
+            clean_title = selected_title
+            full_url = selected_url
             if (
-                not clean_title
+                not full_url
+                or not clean_title
                 or re.match(r"^(?:\[공지\]|공지(?:\s|$|:|-)|\[필독\])", clean_title)
             ):
-                continue
-
-            full_url = normalize_scraper_url(href, DC_BASE_URL)
-            if not full_url or not is_allowed_domain_url(full_url, ("dcinside.com",)):
                 continue
             seen_nos.add(post_no)
             safe_gid = urllib.parse.quote(_strip_lone_surrogates(str(gallery_id or "").strip()), safe="")

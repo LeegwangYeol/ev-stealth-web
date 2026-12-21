@@ -12,8 +12,20 @@ import {
   simulateBatteryHealth,
   calculateSubsidyClawback,
   calculateTcoComparison,
-  DEFAULT_CLAWBACK_TIERS,
+  DEFAULT_REPLACEMENT_TIERS,
 } from '@/lib/depreciationCalculations';
+
+const STATUTORY_CLAWBACK_TIERS = [
+  { min_months: 0, max_months_exclusive: 3, clawback_rate: 0.7, label_ko: '3개월 미만 (70% 회수)' },
+  { min_months: 3, max_months_exclusive: 6, clawback_rate: 0.65, label_ko: '3개월 이상 6개월 미만 (65% 회수)' },
+  { min_months: 6, max_months_exclusive: 9, clawback_rate: 0.6, label_ko: '6개월 이상 9개월 미만 (60% 회수)' },
+  { min_months: 9, max_months_exclusive: 12, clawback_rate: 0.55, label_ko: '9개월 이상 12개월 미만 (55% 회수)' },
+  { min_months: 12, max_months_exclusive: 15, clawback_rate: 0.5, label_ko: '12개월 이상 15개월 미만 (50% 회수)' },
+  { min_months: 15, max_months_exclusive: 18, clawback_rate: 0.4, label_ko: '15개월 이상 18개월 미만 (40% 회수)' },
+  { min_months: 18, max_months_exclusive: 21, clawback_rate: 0.3, label_ko: '18개월 이상 21개월 미만 (30% 회수)' },
+  { min_months: 21, max_months_exclusive: 24, clawback_rate: 0.2, label_ko: '21개월 이상 24개월 미만 (20% 회수)' },
+  { min_months: 24, max_months_exclusive: null, clawback_rate: 0.0, label_ko: '24개월 이상 (0% 의무운행기간 만료 면제)' },
+];
 
 interface DepreciationCalculatorClientProps {
   initialDatabase: DepreciationDatabase;
@@ -42,10 +54,10 @@ const FALLBACK_MODEL: EvModelDepreciation = {
   },
   factor_weights: {
     warranty_cliff: 1.0,
-    chemistry_aging: 1.0,
-    architecture_800v: 1.0,
-    ota_maturity: 1.0,
-    net_factor_adjustment: 1.0,
+    chemistry_aging: 0.015,
+    architecture_800v: 0.02,
+    ota_maturity: 0.015,
+    net_factor_adjustment: 0.05,
   },
   software_ota_level: 'FULL_STACK',
   resale_defense_tier: 'A',
@@ -153,9 +165,11 @@ export function formatChartYAxisTick(
     return `${Math.round(wonVal).toLocaleString('ko-KR')}원`;
   }
   const priceVal = Math.round((currentPurchasePrice * safePct) / 100 / 10000);
-  return priceVal >= 100000
-    ? `${Math.round(priceVal / 10000).toLocaleString('ko-KR')}억`
-    : `${priceVal.toLocaleString('ko-KR')}만`;
+  if (priceVal >= 100000) {
+    const eokVal = Number((priceVal / 10000).toFixed(1));
+    return `${eokVal.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}억`;
+  }
+  return `${priceVal.toLocaleString('ko-KR')}만`;
 }
 
 /**
@@ -324,7 +338,7 @@ export const getHealthGradeBadge = (grade: string) => {
     case 'CRITICAL':
     default:
       return (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-950 border border-red-500 shadow-sm animate-bounce motion-reduce:animate-none">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-950 border border-red-500 shadow-sm">
           <span className="w-2 h-2 rounded-full bg-red-700" aria-hidden="true" />
           Critical (수명 만료 / 배터리 교체 대상)
         </span>
@@ -867,29 +881,37 @@ export default function DepreciationCalculatorClient({
   // Matching full tier replacement cost info (with USD)
   const replacementCostTier = useMemo(() => {
     const tiers = Array.isArray(initialDatabase?.battery_replacement_costs)
-      ? initialDatabase.battery_replacement_costs
+      ? initialDatabase.battery_replacement_costs.filter((t) => Boolean(t && typeof t === 'object'))
       : [];
-    const matched = tiers.find(
-      (t) => t.tier_id === batteryHealth.replacementCostEstimate.tierId
-    );
-    return matched || tiers[1] || tiers[0] || FALLBACK_REPLACEMENT_TIER;
+    const targetTierId = batteryHealth.replacementCostEstimate.tierId;
+    const matched = tiers.find((t) => t.tier_id === targetTierId);
+    const defaultMatched = DEFAULT_REPLACEMENT_TIERS.find((t) => t.tier_id === targetTierId);
+    return matched || defaultMatched || tiers[1] || tiers[0] || DEFAULT_REPLACEMENT_TIERS[1] || FALLBACK_REPLACEMENT_TIER;
   }, [initialDatabase?.battery_replacement_costs, batteryHealth.replacementCostEstimate.tierId]);
 
   // C. Statutory Subsidy Clawback Calculation
+  const effectiveClawbackTiers = useMemo(
+    () =>
+      initialDatabase?.subsidy_clawback_schedule?.tiers?.length
+        ? initialDatabase.subsidy_clawback_schedule.tiers
+        : STATUTORY_CLAWBACK_TIERS,
+    [initialDatabase?.subsidy_clawback_schedule?.tiers]
+  );
+
   const clawbackResult = useMemo(() => {
     return calculateSubsidyClawback(
       heldMonths,
       effectiveLocalSubsidy,
       transferType,
       effectiveNationalSubsidy,
-      initialDatabase?.subsidy_clawback_schedule?.tiers
+      effectiveClawbackTiers
     );
   }, [
     heldMonths,
     effectiveLocalSubsidy,
     transferType,
     effectiveNationalSubsidy,
-    initialDatabase?.subsidy_clawback_schedule?.tiers,
+    effectiveClawbackTiers,
   ]);
 
   // D. 5-Year TCO Comparison
@@ -1455,7 +1477,7 @@ export default function DepreciationCalculatorClient({
                   }}
                   aria-invalid={hasPriceError}
                   aria-describedby={hasPriceError ? "custom-price-error-msg custom-price-hint" : "custom-price-hint"}
-                  className={`w-full px-3 py-2 min-h-[44px] rounded-lg border text-xs font-bold text-right pr-8 bg-white focus:outline-none focus-visible:ring-2 ${
+                  className={`w-full px-3 py-2 min-h-[44px] rounded-lg border text-xs font-bold text-right pr-9 bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus-visible:ring-2 ${
                     hasPriceError
                       ? 'border-rose-500 focus-visible:ring-rose-500 text-rose-950'
                       : 'border-slate-500 focus-visible:ring-blue-500 text-slate-900'
@@ -2320,7 +2342,7 @@ export default function DepreciationCalculatorClient({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
                   <label htmlFor="nationalSubsidyInput" className="text-slate-300 block text-[11px] mb-1 font-semibold">
                     국비 보조금 (원)
@@ -2344,7 +2366,7 @@ export default function DepreciationCalculatorClient({
                     }}
                     aria-invalid={hasNationalSubsidyError}
                     aria-describedby={hasNationalSubsidyError ? "national-subsidy-error-msg national-subsidy-hint" : "national-subsidy-hint"}
-                    className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
+                    className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
                       hasNationalSubsidyError
                         ? 'border-rose-500 focus-visible:ring-rose-400 text-rose-200'
                         : 'border-slate-400 focus-visible:ring-blue-400'
@@ -2380,7 +2402,7 @@ export default function DepreciationCalculatorClient({
                     }}
                     aria-invalid={hasLocalSubsidyError}
                     aria-describedby={hasLocalSubsidyError ? "local-subsidy-error-msg local-subsidy-hint" : "local-subsidy-hint"}
-                    className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
+                    className={`w-full px-3 py-2 min-h-[44px] rounded bg-slate-800 border text-right font-semibold text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900 ${
                       hasLocalSubsidyError
                         ? 'border-rose-500 focus-visible:ring-rose-400 text-rose-200'
                         : 'border-slate-400 focus-visible:ring-blue-400'
@@ -2447,10 +2469,7 @@ export default function DepreciationCalculatorClient({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {(initialDatabase?.subsidy_clawback_schedule?.tiers?.length
-                    ? initialDatabase.subsidy_clawback_schedule.tiers
-                    : DEFAULT_CLAWBACK_TIERS
-                  ).map((tier) => {
+                  {effectiveClawbackTiers.map((tier) => {
                     const isCurrentTier =
                       (tier.max_months_exclusive === null && heldMonths >= tier.min_months) ||
                       (tier.max_months_exclusive !== null &&

@@ -1501,7 +1501,12 @@ class DailyReportStatistics:
         )
 
 
-def _sanitize_json_value(val: Any) -> Any:
+def _reject_json_constant(constant: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Non-standard JSON constant: {constant}")
+
+
+def _sanitize_json_value(val: Any, seen: Optional[Set[int]] = None) -> Any:
     """Recursively sanitize values for RFC 8259 JSON output (no NaN, Inf, -0.0, or control chars)."""
     if val is None or isinstance(val, bool):
         return val
@@ -1523,18 +1528,36 @@ def _sanitize_json_value(val: Any) -> Any:
     if isinstance(val, uuid.UUID):
         return str(val)
     if isinstance(val, Enum):
-        return _sanitize_json_value(val.value)
+        return _sanitize_json_value(val.value, seen)
     if isinstance(val, (str, bytes, bytearray)):
         return sanitize_string(val)
     if is_dataclass(val) and not isinstance(val, type):
-        return _sanitize_json_value(asdict(val))
+        return _sanitize_json_value(asdict(val), seen)
     if isinstance(val, Mapping):
-        return {
-            (sanitize_string(k, 256) if isinstance(k, (str, bytes, bytearray)) else str(k)): _sanitize_json_value(v)
-            for k, v in val.items()
-        }
+        if seen is None:
+            seen = set()
+        obj_id = id(val)
+        if obj_id in seen:
+            raise ValueError("Circular reference detected")
+        seen.add(obj_id)
+        try:
+            return {
+                (sanitize_string(k, 256) if isinstance(k, (str, bytes, bytearray)) else str(k)): _sanitize_json_value(v, seen)
+                for k, v in val.items()
+            }
+        finally:
+            seen.discard(obj_id)
     if isinstance(val, (list, tuple, set, frozenset)):
-        return [_sanitize_json_value(item) for item in val]
+        if seen is None:
+            seen = set()
+        obj_id = id(val)
+        if obj_id in seen:
+            raise ValueError("Circular reference detected")
+        seen.add(obj_id)
+        try:
+            return [_sanitize_json_value(item, seen) for item in val]
+        finally:
+            seen.discard(obj_id)
     return sanitize_string(val)
 
 
@@ -1739,7 +1762,7 @@ class DailyReportPayload:
         errors: List[str] = []
         if isinstance(data, (str, bytes, bytearray)):
             try:
-                data = json.loads(data)
+                data = json.loads(data, parse_constant=_reject_json_constant)
             except Exception as e:
                 return False, [f"JSON decode failure: {e}"]
         if not isinstance(data, dict):
@@ -1748,6 +1771,37 @@ class DailyReportPayload:
         gen_at = data.get("generated_at")
         if gen_at is None or isinstance(gen_at, bool) or not sanitize_string(gen_at, 128):
             errors.append("Missing required field: 'generated_at'")
+
+        if "statistics" in data and data["statistics"] is not None:
+            raw_stats = data["statistics"]
+            if not isinstance(raw_stats, Mapping):
+                errors.append(f"Invalid 'statistics' object: expected mapping, got {type(raw_stats).__name__}")
+            else:
+                for sk in ("total_scraped", "total_filtered_defects", "avg_negativity_score", "critical_defect_count"):
+                    if sk in raw_stats and raw_stats[sk] is not None:
+                        sv = raw_stats[sk]
+                        if isinstance(sv, bool):
+                            errors.append(f"Statistics '{sk}' must be a finite number, got bool")
+                        else:
+                            try:
+                                fsv = float(sv)
+                                if math.isnan(fsv) or math.isinf(fsv):
+                                    errors.append(f"Statistics '{sk}' cannot be NaN or Inf")
+                            except (ValueError, TypeError, OverflowError):
+                                errors.append(f"Statistics '{sk}' must be numeric, got {sv!r}")
+
+        if "total_complaints_today" in data and data["total_complaints_today"] is not None:
+            tot_val = data["total_complaints_today"]
+            if isinstance(tot_val, bool):
+                errors.append("Field 'total_complaints_today' must be a finite integer, got bool")
+            else:
+                try:
+                    ftot = float(tot_val)
+                    if math.isnan(ftot) or math.isinf(ftot):
+                        errors.append("Field 'total_complaints_today' cannot be NaN or Inf")
+                except (ValueError, TypeError, OverflowError):
+                    errors.append(f"Field 'total_complaints_today' must be numeric, got {tot_val!r}")
+
         if "reports" not in data or not isinstance(data["reports"], list):
             errors.append("Missing or non-list field: 'reports'")
         else:

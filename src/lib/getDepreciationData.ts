@@ -1,5 +1,14 @@
 import rawDepreciationData from '../data/ev_depreciation_data.json' with { type: 'json' };
-import { findModelById } from './depreciationCalculations.ts';
+import {
+  findModelById,
+  DEFAULT_BASELINE_ANNUAL_MILEAGE_KM,
+  DEFAULT_ADJUSTMENT_FACTORS,
+  DEFAULT_CHEMISTRY_PROFILES,
+  DEFAULT_REPLACEMENT_TIERS,
+  DEFAULT_CLAWBACK_TIERS,
+  DEFAULT_TCO_PARAMETERS,
+  FALLBACK_MODEL,
+} from './depreciationCalculations.ts';
 import type {
   BatteryChemistryType,
   ResaleDefenseTier,
@@ -44,6 +53,16 @@ import type {
   TcoResult,
   CalculateDepreciationOptions,
 } from '../types/depreciation.ts';
+
+export {
+  DEFAULT_BASELINE_ANNUAL_MILEAGE_KM,
+  DEFAULT_ADJUSTMENT_FACTORS,
+  DEFAULT_CHEMISTRY_PROFILES,
+  DEFAULT_REPLACEMENT_TIERS,
+  DEFAULT_CLAWBACK_TIERS,
+  DEFAULT_TCO_PARAMETERS,
+  FALLBACK_MODEL,
+};
 
 export type {
   BatteryChemistryType,
@@ -101,7 +120,7 @@ export const DEFAULT_FALLBACK_DEPRECIATION_DATABASE: DepreciationDatabase = {
     total_models: 0,
     brands_count: 0,
     currency: 'KRW',
-    baseline_annual_mileage_km: 15000,
+    baseline_annual_mileage_km: DEFAULT_BASELINE_ANNUAL_MILEAGE_KM,
     sources: ['Fallback Default'],
   },
   market_context: {
@@ -110,44 +129,7 @@ export const DEFAULT_FALLBACK_DEPRECIATION_DATABASE: DepreciationDatabase = {
     subsidy_clawback_rules: '',
   },
   adjustment_factors: {
-    warranty_cliff: {
-      safe_period_multiplier: 1.0,
-      approaching_cliff_1_2_years_penalty: -0.06,
-      expired_warranty_penalty: -0.14,
-      description: '배터리 보증 만료에 따른 감가율 페널티',
-    },
-    battery_chemistry: {
-      LFP: {
-        cycle_life_bonus_yr3_5: 0.025,
-        winter_seasonal_discount: -0.035,
-        fire_safety_reputation_bonus: 0.03,
-        description: 'LFP 배터리',
-      },
-      NCM_622: {
-        cycle_life_bonus_yr3_5: 0.0,
-        winter_seasonal_discount: -0.015,
-        fire_safety_reputation_bonus: 0.01,
-        description: 'NCM 622 배터리',
-      },
-      NCM_811: {
-        cycle_life_bonus_yr3_5: -0.01,
-        winter_seasonal_discount: -0.01,
-        fire_safety_reputation_bonus: 0.0,
-        description: 'NCM 811 배터리',
-      },
-      NCMA: {
-        cycle_life_bonus_yr3_5: 0.015,
-        winter_seasonal_discount: -0.01,
-        fire_safety_reputation_bonus: 0.015,
-        description: 'NCMA 배터리',
-      },
-      NCA: {
-        cycle_life_bonus_yr3_5: -0.015,
-        winter_seasonal_discount: -0.01,
-        fire_safety_reputation_bonus: -0.005,
-        description: 'NCA 배터리',
-      },
-    },
+    ...DEFAULT_ADJUSTMENT_FACTORS,
     facelift_hardware: {
       platform_800V_premium: 0.02,
       platform_400V_penalty: -0.02,
@@ -160,300 +142,21 @@ export const DEFAULT_FALLBACK_DEPRECIATION_DATABASE: DepreciationDatabase = {
       INFOTAINMENT_ONLY: 0.0,
       BASIC: -0.02,
     },
-    mileage_sensitivity: {
-      base_km_per_year: 15000,
-      penalty_per_10000km_excess: -0.018,
-      bonus_per_10000km_deficit: 0.012,
-      max_mileage_discount_cap: -0.15,
-    },
   },
-  chemistries: {
-    LFP: {
-      id: 'LFP',
-      name: 'LFP (리튬인산철 / Lithium Iron Phosphate)',
-      cathode_structure: 'Olivine LiFePO4',
-      nominal_cell_voltage_v: 3.2,
-      voltage_cutoff_v: 2.5,
-      energy_density_wh_kg: 160,
-      cycle_life_to_80_soh: 3000,
-      calendar_baseline_annual_loss_pct: 0.8,
-      calendar_arrhenius_ea_j_mol: 52000,
-      soc_stress_coefficient_beta: 0.4,
-      calendar_time_exponent_z: 0.5,
-      cyclic_exponent_w: 0.55,
-      dod_exponent_u: 1.1,
-      dcfc_acceleration_multiplier_max: 1.3,
-      cold_charge_sensitivity_gamma: 0.7,
-      thermal_runaway_temp_c: 270,
-      ocv_profile_type: 'FLAT_PLATEAU',
-      cell_balancing_requirement: 'WEEKLY_100PCT_CHARGE',
-    },
-    NCM_622: {
-      id: 'NCM_622',
-      name: 'NCM 622 (중밀도 삼원계)',
-      cathode_structure: 'Layered LiNi0.6Co0.2Mn0.2O2',
-      nominal_cell_voltage_v: 3.65,
-      voltage_cutoff_v: 2.8,
-      energy_density_wh_kg: 220,
-      cycle_life_to_80_soh: 1800,
-      calendar_baseline_annual_loss_pct: 1.2,
-      calendar_arrhenius_ea_j_mol: 60000,
-      soc_stress_coefficient_beta: 0.7,
-      calendar_time_exponent_z: 0.5,
-      cyclic_exponent_w: 0.58,
-      dod_exponent_u: 1.3,
-      dcfc_acceleration_multiplier_max: 1.6,
-      cold_charge_sensitivity_gamma: 0.45,
-      thermal_runaway_temp_c: 210,
-      ocv_profile_type: 'SLOPING',
-      cell_balancing_requirement: 'NORMAL_BMS_ROUTINE',
-    },
-    NCM_811: {
-      id: 'NCM_811',
-      name: 'NCM 811 (고에너지밀도 하이니켈)',
-      cathode_structure: 'Layered LiNi0.8Co0.1Mn0.1O2',
-      nominal_cell_voltage_v: 3.7,
-      voltage_cutoff_v: 2.8,
-      energy_density_wh_kg: 275,
-      cycle_life_to_80_soh: 1400,
-      calendar_baseline_annual_loss_pct: 1.5,
-      calendar_arrhenius_ea_j_mol: 65000,
-      soc_stress_coefficient_beta: 0.9,
-      calendar_time_exponent_z: 0.5,
-      cyclic_exponent_w: 0.6,
-      dod_exponent_u: 1.4,
-      dcfc_acceleration_multiplier_max: 1.9,
-      cold_charge_sensitivity_gamma: 0.35,
-      thermal_runaway_temp_c: 195,
-      ocv_profile_type: 'SLOPING',
-      cell_balancing_requirement: 'NORMAL_BMS_ROUTINE',
-    },
-    NCMA: {
-      id: 'NCMA',
-      name: 'NCMA (알루미늄 도핑 4원계)',
-      cathode_structure: 'Layered LiNi0.89Co0.05Mn0.05Al0.01O2',
-      nominal_cell_voltage_v: 3.7,
-      voltage_cutoff_v: 2.8,
-      energy_density_wh_kg: 290,
-      cycle_life_to_80_soh: 1600,
-      calendar_baseline_annual_loss_pct: 1.3,
-      calendar_arrhenius_ea_j_mol: 62000,
-      soc_stress_coefficient_beta: 0.8,
-      calendar_time_exponent_z: 0.5,
-      cyclic_exponent_w: 0.58,
-      dod_exponent_u: 1.35,
-      dcfc_acceleration_multiplier_max: 1.7,
-      cold_charge_sensitivity_gamma: 0.4,
-      thermal_runaway_temp_c: 205,
-      ocv_profile_type: 'SLOPING',
-      cell_balancing_requirement: 'NORMAL_BMS_ROUTINE',
-    },
-    NCA: {
-      id: 'NCA',
-      name: 'NCA (니켈·코발트·알루미늄 원통형)',
-      cathode_structure: 'Layered LiNi0.85Co0.12Al0.03O2',
-      nominal_cell_voltage_v: 3.65,
-      voltage_cutoff_v: 2.75,
-      energy_density_wh_kg: 280,
-      cycle_life_to_80_soh: 1300,
-      calendar_baseline_annual_loss_pct: 1.6,
-      calendar_arrhenius_ea_j_mol: 67000,
-      soc_stress_coefficient_beta: 0.95,
-      calendar_time_exponent_z: 0.5,
-      cyclic_exponent_w: 0.62,
-      dod_exponent_u: 1.45,
-      dcfc_acceleration_multiplier_max: 2.0,
-      cold_charge_sensitivity_gamma: 0.3,
-      thermal_runaway_temp_c: 190,
-      ocv_profile_type: 'SLOPING',
-      cell_balancing_requirement: 'NORMAL_BMS_ROUTINE',
-    },
-  },
-  battery_replacement_costs: [
-    {
-      tier_id: 'TIER_50KWH',
-      segment_name: '소형/경형 (40~60kWh)',
-      pack_size_kwh_nominal: 50,
-      pack_size_range: '40~60 kWh',
-      representative_models: ['CASPER_EV', 'RAY_EV', 'KONA_ELECTRIC'],
-      costs: {
-        new_pack_krw: 16500000,
-        new_pack_usd: 12200,
-        reman_pack_krw: 11500000,
-        reman_pack_usd: 8500,
-        labor_coolant_krw: 1200000,
-        labor_coolant_usd: 890,
-        total_new_installed_krw: 17700000,
-        total_new_installed_usd: 13090,
-        total_reman_installed_krw: 12700000,
-        total_reman_installed_usd: 9390,
-        cost_per_kwh_usd: 244,
-      },
-    },
-    {
-      tier_id: 'TIER_77KWH',
-      segment_name: '준중형/중형 (65~84kWh)',
-      pack_size_kwh_nominal: 77.4,
-      pack_size_range: '65~84 kWh',
-      representative_models: ['IONIQ_5', 'EV6', 'TESLA_MODEL_Y', 'TESLA_MODEL_3'],
-      costs: {
-        new_pack_krw: 24500000,
-        new_pack_usd: 18100,
-        reman_pack_krw: 16500000,
-        reman_pack_usd: 12200,
-        labor_coolant_krw: 1500000,
-        labor_coolant_usd: 1110,
-        total_new_installed_krw: 26000000,
-        total_new_installed_usd: 19210,
-        total_reman_installed_krw: 18000000,
-        total_reman_installed_usd: 13310,
-        cost_per_kwh_usd: 234,
-      },
-    },
-    {
-      tier_id: 'TIER_100KWH',
-      segment_name: '대형/플래그십 (90~110kWh)',
-      pack_size_kwh_nominal: 99.8,
-      pack_size_range: '89~110 kWh',
-      representative_models: ['EV9', 'GENESIS_GV70_ELECTRIFIED', 'BENZ_EQE_350', 'TAYCAN'],
-      costs: {
-        new_pack_krw: 38000000,
-        new_pack_usd: 28100,
-        reman_pack_krw: null,
-        reman_pack_usd: null,
-        labor_coolant_krw: 2200000,
-        labor_coolant_usd: 1630,
-        total_new_installed_krw: 40200000,
-        total_new_installed_usd: 29730,
-        total_reman_installed_krw: null,
-        total_reman_installed_usd: null,
-        cost_per_kwh_usd: 282,
-      },
-    },
-  ],
+  chemistries: DEFAULT_CHEMISTRY_PROFILES,
+  battery_replacement_costs: DEFAULT_REPLACEMENT_TIERS,
   subsidy_clawback_schedule: {
     mandatory_operation_months: 24,
     legal_basis: '대기환경보전법 시행규칙 [별표 21의2]',
-    tiers: [
-      { min_months: 0, max_months_exclusive: 3, clawback_rate: 0.7, label_ko: '3개월 미만 (70% 회수)' },
-      { min_months: 3, max_months_exclusive: 6, clawback_rate: 0.6, label_ko: '3개월 이상 6개월 미만 (60% 회수)' },
-      { min_months: 6, max_months_exclusive: 12, clawback_rate: 0.5, label_ko: '6개월 이상 12개월 미만 (50% 회수)' },
-      { min_months: 12, max_months_exclusive: 18, clawback_rate: 0.35, label_ko: '12개월 이상 18개월 미만 (35% 회수)' },
-      { min_months: 18, max_months_exclusive: 24, clawback_rate: 0.2, label_ko: '18개월 이상 24개월 미만 (20% 회수)' },
-      { min_months: 24, max_months_exclusive: null, clawback_rate: 0.0, label_ko: '24개월 이상 (의무종료 / 회수 없음)' },
-    ],
+    tiers: DEFAULT_CLAWBACK_TIERS,
     transfer_rules: {
       intra: { scenario: '관내 이전', clawback_local: false, clawback_national: false, description: '의무 승계로 환수 없음' },
       inter: { scenario: '관외 이전', clawback_local: true, clawback_national: false, description: '지방비만 잔여기간 비율 회수' },
       export: { scenario: '수출 말소', clawback_local: true, clawback_national: true, description: '국비/지방비 전액 회수율 적용' },
     },
   },
-  tco_parameters: {
-    fuel_tariffs: {
-      ev_slow_charging_krw_per_kwh: 260,
-      ev_fast_charging_krw_per_kwh: 380,
-      ice_gasoline_krw_per_liter: 1680,
-      ice_diesel_krw_per_liter: 1540,
-    },
-    efficiency_baselines: {
-      ev_efficiency_km_per_kwh: 5.2,
-      ice_gasoline_economy_km_per_liter: 12.0,
-      ice_diesel_economy_km_per_liter: 14.5,
-    },
-    tax_parameters: {
-      ev_annual_tax_krw: 130000,
-      ev_base_tax_krw: 100000,
-      ev_education_tax_krw: 30000,
-      ice_displacement_tiers: [
-        { max_cc: 1000, rate_per_cc_krw: 80, name: '경차' },
-        { max_cc: 1600, rate_per_cc_krw: 140, name: '소형' },
-        { max_cc: null, rate_per_cc_krw: 200, name: '중대형' },
-      ],
-      education_tax_multiplier: 0.3,
-      ice_age_discount_start_year: 3,
-      ice_age_discount_rate_per_year: 0.05,
-      ice_age_discount_max: 0.5,
-    },
-    auxiliary_benefits: {
-      expressway_toll_discount_rate: 0.5,
-      annual_toll_savings_krw: 280000,
-      public_parking_discount_rate: 0.5,
-      annual_parking_savings_krw: 190000,
-      maintenance_annual_savings_krw: 450000,
-    },
-  },
-  models: [
-    {
-      id: 'ioniq-5-2026',
-      brand_id: 'hyundai',
-      brand_name_en: 'Hyundai',
-      brand_name_ko: '현대자동차',
-      model_name: '아이오닉 5 롱레인지 2WD (2026)',
-      segment: '준중형 CUV',
-      msrp_krw_baseline: 54100000,
-      avg_subsidy_krw: 8000000,
-      net_purchase_price_krw: 46100000,
-      battery_specs: {
-        capacity_kwh: 84.0,
-        chemistry: 'NCMA',
-        cell_supplier: 'SK온',
-        voltage_architecture: '800V',
-      },
-      warranty: {
-        years: 10,
-        km: 200000,
-        guarantee_retention_pct: 70,
-      },
-      factor_weights: {
-        warranty_cliff: 1.0,
-        chemistry_aging: 0.015,
-        architecture_800v: 0.02,
-        ota_maturity: 0.015,
-        net_factor_adjustment: 0.05,
-      },
-      software_ota_level: 'ADVANCED_CCB',
-      resale_defense_tier: 'A',
-      depreciation_curve: {
-        year_1: {
-          residual_pct_msrp: 85.0,
-          depreciation_pct_msrp: 15.0,
-          residual_pct_effective: 92.0,
-          avg_used_price_krw: 45985000,
-          annual_drop_pct: 15.0,
-        },
-        year_2: {
-          residual_pct_msrp: 75.0,
-          depreciation_pct_msrp: 25.0,
-          residual_pct_effective: 82.0,
-          avg_used_price_krw: 40575000,
-          annual_drop_pct: 10.0,
-        },
-        year_3: {
-          residual_pct_msrp: 65.0,
-          depreciation_pct_msrp: 35.0,
-          residual_pct_effective: 71.0,
-          avg_used_price_krw: 35165000,
-          annual_drop_pct: 10.0,
-        },
-        year_4: {
-          residual_pct_msrp: 55.0,
-          depreciation_pct_msrp: 45.0,
-          residual_pct_effective: 60.0,
-          avg_used_price_krw: 29755000,
-          annual_drop_pct: 10.0,
-        },
-        year_5: {
-          residual_pct_msrp: 45.0,
-          depreciation_pct_msrp: 55.0,
-          residual_pct_effective: 49.0,
-          avg_used_price_krw: 24345000,
-          annual_drop_pct: 10.0,
-        },
-      },
-      key_pros_resale: '800V 초급속 충전 및 넓은 실내 거주성',
-      key_cons_resale: '부분변경에 따른 구형 시세 완만 조정',
-    },
-  ],
+  tco_parameters: DEFAULT_TCO_PARAMETERS,
+  models: [FALLBACK_MODEL],
 };
 
 function normalizeZero(val: number): number {
@@ -911,7 +614,7 @@ export function calculateDepreciation(
 
   const defaultBaselineAnnualMileage = finitePosOr(
     DATABASE?.metadata?.baseline_annual_mileage_km,
-    15000
+    DEFAULT_BASELINE_ANNUAL_MILEAGE_KM
   );
   const baselineAnnualMileage = Math.min(
     1_000_000,
@@ -979,7 +682,10 @@ export function calculateDepreciation(
   const excessPenaltyRate = clamp(
     finiteOr(
       rawMileageSens?.penalty_per_10000km_excess,
-      finiteOr(mileageSens?.penalty_per_10000km_excess, -0.018)
+      finiteOr(
+        mileageSens?.penalty_per_10000km_excess,
+        defaultAdjFactors.mileage_sensitivity.penalty_per_10000km_excess
+      )
     ),
     -1.0,
     0.0
@@ -987,7 +693,10 @@ export function calculateDepreciation(
   const deficitBonusRate = clamp(
     finiteOr(
       rawMileageSens?.bonus_per_10000km_deficit,
-      finiteOr(mileageSens?.bonus_per_10000km_deficit, 0.012)
+      finiteOr(
+        mileageSens?.bonus_per_10000km_deficit,
+        defaultAdjFactors.mileage_sensitivity.bonus_per_10000km_deficit
+      )
     ),
     0.0,
     1.0
@@ -995,7 +704,10 @@ export function calculateDepreciation(
   const maxDiscountCap = clamp(
     finiteOr(
       rawMileageSens?.max_mileage_discount_cap,
-      finiteOr(mileageSens?.max_mileage_discount_cap, -0.15)
+      finiteOr(
+        mileageSens?.max_mileage_discount_cap,
+        defaultAdjFactors.mileage_sensitivity.max_mileage_discount_cap ?? -0.15
+      )
     ),
     -1.0,
     0.0
@@ -1003,7 +715,10 @@ export function calculateDepreciation(
   const approachingCliffPenalty = clamp(
     finiteOr(
       rawWarrantyCliff?.approaching_cliff_1_2_years_penalty,
-      finiteOr(warrantyCliff?.approaching_cliff_1_2_years_penalty, -0.06)
+      finiteOr(
+        warrantyCliff?.approaching_cliff_1_2_years_penalty,
+        defaultAdjFactors.warranty_cliff.approaching_cliff_1_2_years_penalty
+      )
     ),
     -1.0,
     0.0
@@ -1011,7 +726,10 @@ export function calculateDepreciation(
   const expiredWarrantyPenalty = clamp(
     finiteOr(
       rawWarrantyCliff?.expired_warranty_penalty,
-      finiteOr(warrantyCliff?.expired_warranty_penalty, -0.14)
+      finiteOr(
+        warrantyCliff?.expired_warranty_penalty,
+        defaultAdjFactors.warranty_cliff.expired_warranty_penalty
+      )
     ),
     -1.0,
     0.0

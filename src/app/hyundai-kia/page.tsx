@@ -312,7 +312,7 @@ export default function HyundaiKiaPage() {
 
       {/* 현대/기아 연식별 판정 요약 표 (WCAG AA Compliance: table headers, caption, overflow container) */}
       <section aria-labelledby="heading-hyundai-kia-summary" className="space-y-3">
-        <h2 id="heading-hyundai-kia-summary" className="text-xl sm:text-2xl font-bold text-slate-900">
+        <h2 id="heading-hyundai-kia-summary" className="text-xl sm:text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           현대·기아 주요 차종 연식별 판정 요약 표
         </h2>
         <div
@@ -325,7 +325,7 @@ export default function HyundaiKiaPage() {
             <span>← 좌우로 밀어서 전체 모델 비교</span>
             <span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span>
           </div>
-          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm" aria-label="현대 기아 주요 모델별 주의 및 추천 연식 요약 표">
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs sm:text-sm">
             <caption className="sr-only">현대 아이오닉 5, 기아 EV6, EV9 연식별 회피 연식, 주의 연식, 추천 연식, 주요 고질병 및 리콜 출처 요약 표</caption>
             <thead className="bg-slate-900 text-slate-100 uppercase text-[11px] sm:text-xs tracking-wider">
               <tr>
@@ -458,7 +458,7 @@ export default function HyundaiKiaPage() {
       
       {/* Ioniq 5 Guide */}
       <section className="space-y-4" aria-labelledby="heading-ioniq5">
-        <h2 id="heading-ioniq5" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ioniq5" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           아이오닉 5 (Ioniq 5)
         </h2>
 
@@ -515,7 +515,7 @@ export default function HyundaiKiaPage() {
 
       {/* Kia EV6 Guide */}
       <section className="space-y-4 mt-8" aria-labelledby="heading-ev6">
-        <h2 id="heading-ev6" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ev6" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           기아 EV6 (Kia EV6)
         </h2>
 
@@ -569,7 +569,7 @@ export default function HyundaiKiaPage() {
 
       {/* Kia EV9 Guide */}
       <section className="space-y-4 mt-8" aria-labelledby="heading-ev9">
-        <h2 id="heading-ev9" className="text-2xl sm:text-3xl font-bold text-slate-800">
+        <h2 id="heading-ev9" className="text-2xl sm:text-3xl font-bold text-slate-800 scroll-mt-24 md:scroll-mt-36">
           기아 EV9 (Kia EV9)
         </h2>
 
@@ -616,7 +616,7 @@ export default function HyundaiKiaPage() {
       {/* Contextual CTA Cross-Links to Interactive Intelligence Tools */}
       <section aria-labelledby="heading-hyundai-kia-tools" className="pt-8 border-t border-slate-200 space-y-6">
         <div className="space-y-1">
-          <h2 id="heading-hyundai-kia-tools" className="text-2xl font-bold text-slate-900">
+          <h2 id="heading-hyundai-kia-tools" className="text-2xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
             현대·기아 전기차 심층 분석 및 실시간 조회 도구
           </h2>
           <p className="text-sm text-slate-600">

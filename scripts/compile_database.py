@@ -45,6 +45,7 @@ class CompiledDatabaseResult(list):
 def compile_database(
     output_path: Optional[str] = None,
     slang_path: Optional[str] = None,
+    write_output: bool = True,
 ) -> CompiledDatabaseResult:
     all_raw_groups = [
         ("Tesla", tesla_records),
@@ -107,22 +108,24 @@ def compile_database(
         output_file = os.path.abspath(raw_out)
         if os.path.isdir(output_file) or raw_out.endswith(("/", "\\")):
             output_file = os.path.join(output_file, "compiled_complaints.json")
-        os.makedirs(os.path.dirname(output_file), exist_ok=True)
+        if write_output:
+            os.makedirs(os.path.dirname(output_file), exist_ok=True)
     else:
         output_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-        os.makedirs(output_dir, exist_ok=True)
+        if write_output:
+            os.makedirs(output_dir, exist_ok=True)
         output_file = os.path.join(output_dir, "compiled_complaints.json")
 
-    atomic_write_json(
-        all_records,
-        output_file,
-        indent=2,
-        ensure_ascii=False,
-        mode=0o644,
-        temp_prefix=".tmp_compile_",
-    )
-
-    print(f"Successfully compiled {len(all_records)} complaint records to {output_file}")
+    if write_output:
+        atomic_write_json(
+            all_records,
+            output_file,
+            indent=2,
+            ensure_ascii=False,
+            mode=0o644,
+            temp_prefix=".tmp_compile_",
+        )
+        print(f"Successfully compiled {len(all_records)} complaint records to {output_file}")
     return CompiledDatabaseResult(all_records, output_file)
 
 if __name__ == "__main__":

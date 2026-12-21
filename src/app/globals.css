@@ -5,6 +5,7 @@
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
+  --header-height: 68px;
   --sat: env(safe-area-inset-top, 0px);
   --sar: env(safe-area-inset-right, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -120,14 +121,37 @@
     color: #cbd5e1; /* slate-300: 12.02:1 against slate-900, 13.59:1 against slate-950 */
   }
 
+  /* Surface-inherited contrast tokens so nested light cards inside dark containers and dark cards inside body.bg-slate-50 both resolve cleanly */
+  :where(.bg-slate-50, .bg-slate-100, .bg-white) {
+    --ev-slate-400: #475569;
+    --ev-slate-500: #334155;
+  }
+  .dark,
+  [data-theme="dark"],
+  .bg-slate-800,
+  .bg-slate-900,
+  .bg-slate-950,
+  [class^="bg-slate-800/"],
+  [class*=" bg-slate-800/"],
+  [class^="bg-slate-900/"],
+  [class*=" bg-slate-900/"],
+  [class^="bg-slate-950/"],
+  [class*=" bg-slate-950/"],
+  .from-slate-800,
+  .from-slate-900,
+  .from-slate-950 {
+    --ev-slate-400: #cbd5e1;
+    --ev-slate-500: #cbd5e1;
+  }
+
   /* Light background guard: elevate low-contrast slate-400 (2.45:1) and slate-500 (4.49:1) to accessible slate-600/700 (>= 7:1) */
   :where(.bg-slate-50, .bg-slate-100, .bg-white) .text-slate-400,
   :where(.bg-slate-50, .bg-slate-100, .bg-white).text-slate-400 {
-    color: #475569;
+    color: var(--ev-slate-400, #475569);
   }
   :where(.bg-slate-50, .bg-slate-100, .bg-white) .text-slate-500,
   :where(.bg-slate-50, .bg-slate-100, .bg-white).text-slate-500 {
-    color: #334155;
+    color: var(--ev-slate-500, #334155);
   }
 
   /* Dark background overrides (declared after light guards with higher specificity than :where(...) light guards) */
@@ -157,7 +181,7 @@
   .from-slate-800.text-slate-400,
   .from-slate-900.text-slate-400,
   .from-slate-950.text-slate-400 {
-    color: #cbd5e1; /* slate-300: 12:1 against dark backgrounds */
+    color: var(--ev-slate-400, #cbd5e1); /* slate-300: 12:1 against dark backgrounds */
   }
 
   .dark .text-slate-500,
@@ -186,7 +210,7 @@
   .from-slate-800.text-slate-500,
   .from-slate-900.text-slate-500,
   .from-slate-950.text-slate-500 {
-    color: #cbd5e1; /* slate-300: 12:1 against dark backgrounds */
+    color: var(--ev-slate-500, #cbd5e1); /* slate-300: 12:1 against dark backgrounds */
   }
 
   /* Accessible border ensuring WCAG 1.4.11 Non-text contrast (3:1 minimum) */
@@ -383,8 +407,7 @@ header #mobile-nav-panel a[aria-current="page"] {
   background-color: rgba(30, 41, 59, 0.95);
   color: #ffffff !important;
   font-weight: 700;
-  outline: 2px solid #60a5fa !important;
-  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px #60a5fa;
 }
 
 /* High DPI / Retina Display Optimization (>= 192dpi / 2dppx) */

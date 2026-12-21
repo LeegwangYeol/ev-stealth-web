@@ -910,8 +910,11 @@ export function stripHtmlTags(input?: unknown): string {
     str = stripTrailingUnclosedTag(str);
   }
 
-  // 7. Neutralize any stray event handler attributes (e.g., onmouseover=, onerror=, onload=) or javascript: schemes
-  str = str.replace(/\b(?:on\w+)\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '');
+  // 7. Neutralize any stray DOM/SVG event handler attributes (e.g., onmouseover=, onerror=, onload=) or javascript: schemes
+  str = str.replace(
+    /\b(?:on(?:abort|afterprint|animation\w+|auxclick|before\w+|begin|blur|cancel|canplay\w*|change|click|close|command|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag\w*|durationchange|emptied|end|ended|error|focus\w*|formdata|fullscreen\w+|gotpointercapture|hashchange|input|invalid|key\w+|languagechange|load\w*|lostpointercapture|message\w*|mouse\w+|moz\w+|offline|online|orientationchange|page\w+|paste|pause|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|search|securitypolicyviolation|seek\w*|select\w*|show|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w+|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit\w+|wheel))\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi,
+    ''
+  );
   str = str.replace(/\bjavascript\s*:\s*/gi, '');
 
   // 8. Normalize whitespace while preserving linebreaks (max 2 consecutive newlines)

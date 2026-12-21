@@ -442,6 +442,14 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
             errors.append(f"Nationwide total_applied_units must be non-negative, got {tot_app}")
         if "total_remaining_units" in summary and (not _is_finite_number(tot_rem) or tot_rem < 0):
             errors.append(f"Nationwide total_remaining_units must be non-negative, got {tot_rem}")
+        if "total_delivered_units" in summary and summary.get("total_delivered_units") is not None:
+            tot_deliv = summary.get("total_delivered_units")
+            if not _is_finite_number(tot_deliv) or tot_deliv < 0:
+                errors.append(f"Nationwide total_delivered_units must be non-negative, got {tot_deliv}")
+            elif _is_finite_number(tot_app) and tot_deliv > tot_app:
+                errors.append(
+                    f"Nationwide total_delivered_units ({tot_deliv}) cannot exceed total_applied_units ({tot_app})"
+                )
 
         if _is_finite_number(tot_ann) and _is_finite_number(tot_app) and _is_finite_number(tot_rem):
             expected_rem = max(0, tot_ann - tot_app)
@@ -537,6 +545,14 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                         errors.append(f"{prefix} Category '{cname}' applied_units must be non-negative, got {app}")
                     if not _is_finite_number(rem) or rem < 0:
                         errors.append(f"{prefix} Category '{cname}' remaining_units must be non-negative, got {rem}")
+                    if "delivered_units" in c and c.get("delivered_units") is not None:
+                        deliv = c.get("delivered_units")
+                        if not _is_finite_number(deliv) or deliv < 0:
+                            errors.append(f"{prefix} Category '{cname}' delivered_units must be non-negative, got {deliv}")
+                        elif _is_finite_number(app) and deliv > app:
+                            errors.append(
+                                f"{prefix} Category '{cname}' delivered_units ({deliv}) exceeds applied_units ({app})"
+                            )
 
                     if _is_finite_number(ann) and _is_finite_number(app) and _is_finite_number(rem):
                         expected_rem = max(0, ann - app)
@@ -577,7 +593,7 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
                 if "name_ko" not in muni or not isinstance(muni.get("name_ko"), str) or not muni.get("name_ko", "").strip():
                     errors.append(f"{prefix} Municipality [{midx}] missing or empty 'name_ko'")
 
-                for mk in ("announced_units", "applied_units", "remaining_units"):
+                for mk in ("announced_units", "applied_units", "delivered_units", "remaining_units"):
                     if mk in muni:
                         val = muni[mk]
                         if not _is_finite_number(val) or val < 0:
@@ -585,7 +601,12 @@ def validate_subsidy_data(file_path: Union[str, Path]) -> Tuple[bool, List[str],
 
                 m_ann = muni.get("announced_units")
                 m_app = muni.get("applied_units")
+                m_deliv = muni.get("delivered_units")
                 m_rem = muni.get("remaining_units")
+                if _is_finite_number(m_deliv) and _is_finite_number(m_app) and m_deliv > m_app:
+                    errors.append(
+                        f"{prefix} Municipality '{m_name}' delivered_units ({m_deliv}) exceeds applied_units ({m_app})"
+                    )
                 if _is_finite_number(m_ann) and _is_finite_number(m_app) and _is_finite_number(m_rem):
                     exp_rem = max(0, m_ann - m_app)
                     if m_rem != exp_rem:
@@ -812,6 +833,8 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
                 errors.append(f"Statistics missing required key '{sk}'")
             elif not _is_finite_number(raw_stats[sk]) or raw_stats[sk] < 0:
                 errors.append(f"Statistics '{sk}' must be a finite non-negative number, got {raw_stats[sk]}")
+            elif sk == "avg_negativity_score" and raw_stats[sk] > 1.0:
+                errors.append(f"Statistics 'avg_negativity_score' must be within [0.0, 1.0], got {raw_stats[sk]}")
 
     reports = data.get("reports")
     if not isinstance(reports, list):
@@ -855,8 +878,12 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
             if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
                 errors.append(f"{prefix} Field 'slang_tags' must be a list of strings")
 
-        if "sentiment_score" in r and not _is_finite_number(r["sentiment_score"]):
-            errors.append(f"{prefix} sentiment_score must be a finite number, got {r['sentiment_score']}")
+        if "sentiment_score" in r and (
+            not _is_finite_number(r["sentiment_score"])
+            or r["sentiment_score"] < 0.0
+            or r["sentiment_score"] > 1.0
+        ):
+            errors.append(f"{prefix} sentiment_score must be a finite number in [0.0, 1.0], got {r['sentiment_score']}")
 
         if r.get("source"):
             sources_set.add(str(r["source"]))
@@ -864,7 +891,7 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
             categories_set.add(str(r["defect_category"]))
         raw_sev = r.get("severity")
         sev = str(raw_sev).strip().upper() if raw_sev is not None else ""
-        valid_sevs = {"LOW", "MEDIUM", "HIGH", "CRITICAL", "HEALTHY", "CAUTION", "WARNING", "DEPLETED", "INFO"}
+        valid_sevs = {"LOW", "MEDIUM", "HIGH", "CRITICAL", "CAUTION", "WARNING", "INFO"}
         if "severity" in r and (not sev or sev not in valid_sevs):
             errors.append(f"{prefix} Unknown severity '{raw_sev}'")
         if sev == "CRITICAL":
@@ -1013,7 +1040,7 @@ def validate_data_parity(
                     if auth_bytes is not None:
                         for label, d in dirs_to_check:
                             fp = d / fname
-                            if _is_leaf_symlink(fp):
+                            if _is_leaf_symlink(fp) or (fp.exists() and not fp.is_file()):
                                 continue
                             if not fp.exists() or hashes.get(label) != auth_hash:
                                 tmp_repair = None

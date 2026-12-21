@@ -1592,11 +1592,11 @@ export function rankRegionsByDepletion(
   for (let i = 0; i < sorted.length; i++) {
     const r = sorted[i];
     const cat = getSafeCategory(r.categories, categoryKey);
-    const rawRate = typeof cat?.depletion_rate === 'number' && !Number.isNaN(cat.depletion_rate) && cat.depletion_rate >= 0
+    const rawRate = typeof cat?.depletion_rate === 'number' && Number.isFinite(cat.depletion_rate) && cat.depletion_rate >= 0
       ? (cat.depletion_rate === 0 ? 0 : cat.depletion_rate)
       : calculateDepletionRate(cat?.applied_units, cat?.announced_units);
     const rate = round1Safe(rawRate);
-    const rem = typeof cat?.remaining_units === 'number' && !Number.isNaN(cat.remaining_units) && cat.remaining_units >= 0
+    const rem = typeof cat?.remaining_units === 'number' && Number.isFinite(cat.remaining_units) && cat.remaining_units >= 0
       ? (cat.remaining_units === 0 ? 0 : cat.remaining_units)
       : calculateRemainingUnits(cat?.applied_units, cat?.announced_units);
 

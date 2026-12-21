@@ -140,6 +140,42 @@ VALID_SEVERITIES = {
     "INFO",
 }
 
+try:
+    from models.complaint import normalize_category as _model_normalize_category
+except ImportError:
+    _model_normalize_category = None  # type: ignore
+
+_SCRAPER_CATEGORY_ALIASES: Dict[str, str] = {
+    "PARKING": "BUILD_QUALITY",
+    "RAIN_DRIVING": "DRIVING_POWERTRAIN",
+    "HILL_CLIMBING": "DRIVING_POWERTRAIN",
+    "REPAIR_AS": "SERVICE_REPAIR_COST",
+    "COLD_WEATHER": "COLD_WEATHER",
+    "COLD": "COLD_WEATHER",
+    "저온/동절기": "COLD_WEATHER",
+    "저온": "COLD_WEATHER",
+    "동절기": "COLD_WEATHER",
+}
+
+
+def _normalize_defect_category_code(raw_val: Any) -> str:
+    """Resolve canonical DefectCategoryCode from canonical keys, scraper names, or Korean aliases."""
+    raw_str = _first_non_empty_str(raw_val)
+    if not raw_str:
+        return "BUILD_QUALITY"
+    upper_str = raw_str.upper()
+    if upper_str in VALID_DEFECT_CATEGORIES:
+        return upper_str
+    if upper_str in _SCRAPER_CATEGORY_ALIASES:
+        return _SCRAPER_CATEGORY_ALIASES[upper_str]
+    if raw_str in _SCRAPER_CATEGORY_ALIASES:
+        return _SCRAPER_CATEGORY_ALIASES[raw_str]
+    if _model_normalize_category is not None:
+        mapped = _model_normalize_category(raw_str, default="BUILD_QUALITY")
+        if mapped in VALID_DEFECT_CATEGORIES:
+            return mapped
+    return "BUILD_QUALITY"
+
 
 # =============================================================================
 # DEDUPLICATION & COMPOSITE KEY GENERATION
@@ -527,9 +563,12 @@ def normalize_report_item(item: Dict[str, Any], default_idx: int = 1) -> Dict[st
         normalized["target_vehicle"] = f"{normalized['vehicle_brand']} {model}".strip()
 
     # Required: defect_category (DefectCategoryCode)
-    cat = _first_non_empty_str(item.get("defect_category"), item.get("category"), default="BUILD_QUALITY").upper()
-    if cat not in VALID_DEFECT_CATEGORIES:
-        cat = "BUILD_QUALITY"
+    raw_cat_input = _first_non_empty_str(
+        item.get("defect_category"),
+        item.get("category"),
+        item.get("defect_category_ko"),
+    )
+    cat = _normalize_defect_category_code(raw_cat_input)
     normalized["defect_category"] = cat
     normalized["category"] = cat
 

@@ -246,11 +246,8 @@ def calculate_net_subsidy(
                 effective_local = round(Fraction(safe_max_loc, 2))
         else:
             prod = safe_max_loc * safe_model_nat
-            if prod < (1 << 52):
-                effective_local = int(round((prod * ratio) / safe_max_nat))
-            else:
-                denom = safe_max_nat * 2 if ratio == 0.5 else safe_max_nat
-                effective_local = round(Fraction(prod, denom))
+            denom = safe_max_nat * 2 if ratio == 0.5 else safe_max_nat
+            effective_local = round(Fraction(prod, denom))
     else:
         effective_local = 0
     total_subsidy = effective_national + effective_local

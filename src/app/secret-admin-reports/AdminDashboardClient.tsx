@@ -223,6 +223,18 @@ interface DefectReportWithTimestamp extends AdminDefectReportItem {
   _searchIndex: string;
   _spacelessIndex: string;
   _normalizedBrand: string;
+  _canonicalSource: string;
+  _isExternal: boolean;
+}
+
+function normalizeSourcePlatform(source?: string): string {
+  const lower = (source || '').trim().toLowerCase();
+  if (!lower) return 'bobaedream';
+  if (lower.includes('bobae')) return 'bobaedream';
+  if (lower.includes('dc')) return 'dcinside';
+  if (lower.includes('clien')) return 'clien';
+  if (lower.includes('ppomppu')) return 'ppomppu';
+  return lower;
 }
 
 const CATEGORY_TABS: CategoryTab[] = [
@@ -349,17 +361,22 @@ function getSeverityBadge(severity: string) {
   );
 }
 
-function getSourceBadge(source: string, url: string, linkTabIndex?: number) {
-  const lower = (source || '').toLowerCase();
-  const isBobae = lower.includes('bobae');
-  const isDc = lower.includes('dc');
+function getSourceBadge(
+  source: string,
+  url: string,
+  linkTabIndex?: number,
+  precomputedIsExternal?: boolean
+) {
+  const canonical = normalizeSourcePlatform(source);
+  const isBobae = canonical === 'bobaedream';
+  const isDc = canonical === 'dcinside';
   const badgeText = isBobae
     ? '보배드림'
     : isDc
     ? '디시인사이드'
-    : lower.includes('clien')
+    : canonical === 'clien'
     ? '클리앙'
-    : lower.includes('ppomppu')
+    : canonical === 'ppomppu'
     ? '뽐뿌'
     : source && source !== 'N/A'
     ? source
@@ -368,8 +385,8 @@ function getSourceBadge(source: string, url: string, linkTabIndex?: number) {
     ? 'bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100'
     : 'bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100';
 
-  const safeUrl = sanitizeReportUrl(url);
-  const isExternal = isExternalUrl(safeUrl);
+  const safeUrl = precomputedIsExternal !== undefined ? (url || '#') : sanitizeReportUrl(url);
+  const isExternal = precomputedIsExternal !== undefined ? precomputedIsExternal : isExternalUrl(safeUrl);
 
   if (!isExternal) {
     return (
@@ -410,14 +427,20 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isFirstSearchEffectRef = useRef(true);
 
   // Debounce search query input (150ms debounce) for buttery smooth typing and low CPU usage
   useEffect(() => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
+    if (isFirstSearchEffectRef.current) {
+      isFirstSearchEffectRef.current = false;
+      return;
+    }
     debounceTimerRef.current = setTimeout(() => {
       setDebouncedQuery(searchQuery);
+      setCurrentPage(1);
     }, 150);
 
     return () => {
@@ -577,6 +600,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
     if (nextIndex !== -1) {
       const nextTab = CATEGORY_TABS[nextIndex].code;
       setSelectedCategory(nextTab);
+      setCurrentPage(1);
       document.getElementById(`category-tab-${nextTab}`)?.focus();
     }
   }, []);
@@ -593,19 +617,27 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   }, [initialData]);
 
   // Deduplicate and process reports with high-performance memoization
-  const { dedupedReports, duplicatesRemovedCount } = useMemo(() => {
+  const { dedupedReports, duplicatesRemovedCount, clientDuplicatesRemoved } = useMemo(() => {
     const rawList = Array.isArray(safeData?.reports) ? safeData.reports : [];
-    const dedupResult = deduplicateReports(rawList);
     const rawExistingDedup = safeData?.statistics?.duplicates_removed;
     const existingDedup =
       typeof rawExistingDedup === 'number' && Number.isFinite(rawExistingDedup)
         ? Math.max(0, Math.floor(rawExistingDedup))
         : 0;
+    if (safeData?.statistics?.is_deduplicated === true) {
+      return {
+        dedupedReports: rawList,
+        duplicatesRemovedCount: existingDedup,
+        clientDuplicatesRemoved: 0,
+      };
+    }
+    const dedupResult = deduplicateReports(rawList);
     return {
       dedupedReports: dedupResult.reports,
       duplicatesRemovedCount: Math.max(dedupResult.summary.duplicatesRemoved, existingDedup),
+      clientDuplicatesRemoved: dedupResult.summary.duplicatesRemoved,
     };
-  }, [safeData?.reports, safeData?.statistics?.duplicates_removed]);
+  }, [safeData?.reports, safeData?.statistics?.duplicates_removed, safeData?.statistics?.is_deduplicated]);
 
   const reports = useMemo<DefectReportWithTimestamp[]>(() => {
     return dedupedReports
@@ -701,13 +733,17 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           }
         }
 
+        const safeSanitizedUrl = sanitizeReportUrl(r.url);
+        const isExt = isExternalUrl(safeSanitizedUrl);
+        const canonicalSource = normalizeSourcePlatform(cleanSource);
+
         return {
           ...r,
           id: safeId,
           _uid: uidSlug,
           date: displayDate,
           source: cleanSource,
-          url: sanitizeReportUrl(r.url),
+          url: safeSanitizedUrl,
           defect_category: catCode,
           defect_category_ko: safeCatKo,
           vehicle_model: cleanModel,
@@ -724,29 +760,49 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           _searchIndex: searchIndex,
           _spacelessIndex: spacelessIndex,
           _normalizedBrand: normBrand,
+          _canonicalSource: canonicalSource,
+          _isExternal: isExt,
         };
       });
   }, [dedupedReports]);
 
   const rawStats = safeData?.statistics;
   const statistics = useMemo(() => {
+    const hasClientDedup = clientDuplicatesRemoved > 0;
     const totalScraped = typeof rawStats?.total_scraped === 'number' && Number.isFinite(rawStats.total_scraped)
       ? Math.max(0, Math.floor(rawStats.total_scraped)) + 0
       : Math.max(0, reports.length * 7);
 
-    const totalFiltered = typeof rawStats?.total_filtered_defects === 'number' && Number.isFinite(rawStats.total_filtered_defects)
-      ? Math.max(0, Math.floor(rawStats.total_filtered_defects)) + 0
-      : reports.length;
+    const totalFiltered =
+      !hasClientDedup &&
+      typeof rawStats?.total_filtered_defects === 'number' &&
+      Number.isFinite(rawStats.total_filtered_defects)
+        ? Math.max(0, Math.floor(rawStats.total_filtered_defects)) + 0
+        : reports.length;
 
-    const criticalCount = typeof rawStats?.critical_defect_count === 'number' && Number.isFinite(rawStats.critical_defect_count)
-      ? Math.max(0, Math.floor(rawStats.critical_defect_count)) + 0
-      : reports.filter((r) => String(r.severity || '').trim().toUpperCase().includes('CRITICAL')).length;
+    const criticalCount =
+      !hasClientDedup &&
+      typeof rawStats?.critical_defect_count === 'number' &&
+      Number.isFinite(rawStats.critical_defect_count)
+        ? Math.max(0, Math.floor(rawStats.critical_defect_count)) + 0
+        : reports.filter((r) => String(r.severity || '').trim().toUpperCase().includes('CRITICAL')).length;
 
-    const avgScore = typeof rawStats?.avg_negativity_score === 'number' && Number.isFinite(rawStats.avg_negativity_score)
-      ? getSafeSentimentScore(rawStats.avg_negativity_score, 0.85)
-      : (reports.length > 0
-          ? Number((reports.reduce((acc, r) => acc + (typeof r.sentiment_score === 'number' && Number.isFinite(r.sentiment_score) ? r.sentiment_score : 0), 0) / reports.length).toFixed(2))
-          : 0.0);
+    const avgScore =
+      reports.length === 0
+        ? 0.0
+        : !hasClientDedup &&
+          typeof rawStats?.avg_negativity_score === 'number' &&
+          Number.isFinite(rawStats.avg_negativity_score)
+        ? getSafeSentimentScore(rawStats.avg_negativity_score, 0.85)
+        : Number(
+            (
+              reports.reduce(
+                (acc, r) =>
+                  acc + (typeof r.sentiment_score === 'number' && Number.isFinite(r.sentiment_score) ? r.sentiment_score : 0),
+                0
+              ) / reports.length
+            ).toFixed(2)
+          );
 
     const safeTopModel = typeof rawStats?.top_model === 'string'
       ? maskReportPii(rawStats.top_model)
@@ -763,12 +819,16 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
       for (const r of reports) {
         const modelName = r.vehicle_model || '미상 모델';
         modelFreq.set(modelName, (modelFreq.get(modelName) || 0) + 1);
-        const srcLower = (r.source || '').toLowerCase();
-        const srcName = srcLower.includes('bobae')
-          ? '보배드림'
-          : srcLower.includes('dc')
-          ? '디시인사이드'
-          : r.source || '기타';
+        const srcName =
+          r._canonicalSource === 'bobaedream'
+            ? '보배드림'
+            : r._canonicalSource === 'dcinside'
+            ? '디시인사이드'
+            : r._canonicalSource === 'clien'
+            ? '클리앙'
+            : r._canonicalSource === 'ppomppu'
+            ? '뽐뿌'
+            : r.source || '기타';
         sourceFreq.set(srcName, (sourceFreq.get(srcName) || 0) + 1);
       }
       const topModelEntry = Array.from(modelFreq.entries()).sort((a, b) => b[1] - a[1])[0];
@@ -785,7 +845,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
       top_model: safeTopModel || computedTopModel,
       top_platform: safeTopPlatform || computedTopPlatform,
     };
-  }, [rawStats, reports]);
+  }, [rawStats, reports, clientDuplicatesRemoved]);
 
   const safeScore = getSafeSentimentScore(statistics.avg_negativity_score, 0.0);
 
@@ -814,8 +874,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         }
       }
 
-      // Source count
-      const srcId = (r.source || '').toLowerCase();
+      // Source count (using canonical platform bucket)
+      const srcId = r._canonicalSource;
       if (srcId && Object.prototype.hasOwnProperty.call(srcCounts, srcId)) {
         srcCounts[srcId]++;
       }
@@ -906,9 +966,9 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           if (!catMatch) return false;
         }
 
-        // Source filter
+        // Source filter (canonical platform bucket)
         if (selectedSource !== 'all') {
-          if ((report.source || '').toLowerCase() !== selectedSource.toLowerCase()) {
+          if (report._canonicalSource !== selectedSource.toLowerCase()) {
             return false;
           }
         }
@@ -1004,11 +1064,6 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   const [currentPage, setCurrentPage] = useState(1);
   const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
 
-  // Auto-reset to first page when filtering, sorting, or page size changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedCategory, selectedSource, selectedBrand, selectedDateRange, deferredSearchQuery, sortBy, pageSize]);
-
   // Ensure current page bounds (strictly bounded between 1 and totalPages)
   const validCurrentPage = Math.max(1, Math.min(currentPage, totalPages));
 
@@ -1034,6 +1089,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     setSearchQuery('');
     setDebouncedQuery('');
+    setCurrentPage(1);
     searchInputRef.current?.focus();
   }, []);
 
@@ -1043,6 +1099,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     setSearchQuery(clean);
     setDebouncedQuery(clean);
+    setCurrentPage(1);
   }, []);
 
   return (
@@ -1347,7 +1404,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 <button
                   type="button"
                   aria-pressed={sortBy === 'critical'}
-                  onClick={() => setSortBy('critical')}
+                  onClick={() => {
+                    setSortBy('critical');
+                    setCurrentPage(1);
+                  }}
                   className={`px-3 py-1.5 min-h-[44px] inline-flex items-center gap-1.5 rounded-lg transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                     sortBy === 'critical'
                       ? 'bg-white text-rose-700 font-bold shadow-sm ring-1 ring-slate-200'
@@ -1360,7 +1420,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 <button
                   type="button"
                   aria-pressed={sortBy === 'recent'}
-                  onClick={() => setSortBy('recent')}
+                  onClick={() => {
+                    setSortBy('recent');
+                    setCurrentPage(1);
+                  }}
                   className={`px-3 py-1.5 min-h-[44px] inline-flex items-center gap-1.5 rounded-lg transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                     sortBy === 'recent'
                       ? 'bg-white text-blue-700 font-bold shadow-sm ring-1 ring-slate-200'
@@ -1373,7 +1436,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 <button
                   type="button"
                   aria-pressed={sortBy === 'negativity'}
-                  onClick={() => setSortBy('negativity')}
+                  onClick={() => {
+                    setSortBy('negativity');
+                    setCurrentPage(1);
+                  }}
                   className={`px-3 py-1.5 min-h-[44px] inline-flex items-center gap-1.5 rounded-lg transition focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                     sortBy === 'negativity'
                       ? 'bg-white text-amber-800 font-bold shadow-sm ring-1 ring-slate-200'
@@ -1436,8 +1502,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                   const next = Number(e.target.value);
                   if (Number.isFinite(next) && next >= 10 && next <= 100) {
                     setPageSize(Math.floor(next));
+                    setCurrentPage(1);
                   }
                 }}
+                style={{ colorScheme: 'light' }}
                 className="min-h-[44px] px-2 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
                 aria-label="페이지당 표시 제보 개수 선택"
               >
@@ -1465,7 +1533,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 tabIndex={isSelected ? 0 : -1}
                 aria-label={`${tab.label} ${count}건 (카테고리)`}
                 onKeyDown={(e) => handleCategoryKeyDown(e, idx)}
-                onClick={() => setSelectedCategory(tab.code)}
+                onClick={() => {
+                  setSelectedCategory(tab.code);
+                  setCurrentPage(1);
+                }}
                 className={`px-3 py-2 min-h-[44px] rounded-xl font-semibold whitespace-nowrap transition flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                   isSelected
                     ? 'bg-slate-900 text-white shadow-sm ring-1 ring-slate-900'
@@ -1501,7 +1572,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                       type="button"
                       aria-pressed={isSelected}
                       aria-label={`${src.label} ${count}건 (필터)`}
-                      onClick={() => setSelectedSource(src.id)}
+                      onClick={() => {
+                        setSelectedSource(src.id);
+                        setCurrentPage(1);
+                      }}
                       className={`px-2.5 py-1 min-h-[44px] rounded-lg font-medium transition flex items-center gap-1 border focus:outline-none focus:ring-2 focus:ring-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                         isSelected
                           ? 'bg-blue-600 text-white border-blue-600 shadow-sm font-semibold'
@@ -1530,7 +1604,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               <select
                 id="admin-brand-filter"
                 value={selectedBrand}
-                onChange={(e) => setSelectedBrand(e.target.value)}
+                onChange={(e) => {
+                  setSelectedBrand(e.target.value);
+                  setCurrentPage(1);
+                }}
+                style={{ colorScheme: 'light' }}
                 aria-label="차량 브랜드 필터 선택"
                 className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               >
@@ -1551,7 +1629,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
               <select
                 id="admin-date-filter"
                 value={selectedDateRange}
-                onChange={(e) => setSelectedDateRange(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDateRange(e.target.value);
+                  setCurrentPage(1);
+                }}
+                style={{ colorScheme: 'light' }}
                 aria-label="수집 일자 필터 선택"
                 className="min-h-[44px] px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl border border-slate-500 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               >
@@ -1657,7 +1739,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                   ) : (
                     paginatedReports.map((report, idx) => {
                       const safeUrl = report.url || '#';
-                      const isExt = isExternalUrl(safeUrl);
+                      const isExt = report._isExternal;
                       const overallIdx = (validCurrentPage - 1) * pageSize + idx + 1;
                       return (
                         <tr key={`report-row-${report._uid}`} className="hover:bg-slate-50 transition border-b border-slate-100">
@@ -1672,7 +1754,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                             </span>
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">{getSeverityBadge(report.severity)}</td>
-                          <td className="px-3 py-3 whitespace-nowrap">{getSourceBadge(report.source || 'N/A', safeUrl)}</td>
+                          <td className="px-3 py-3 whitespace-nowrap">{getSourceBadge(report.source || 'N/A', safeUrl, undefined, isExt)}</td>
                           <td className="px-3 py-3 text-slate-900 font-medium max-w-xs" title={report.title}>
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span id={`report-table-title-${report._uid}`} className="truncate"><span>{report.title}</span></span>
@@ -2010,8 +2092,8 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                 닫기 (Esc)
               </button>
               {(() => {
-                const safeModalUrl = sanitizeReportUrl(activeModalReport.url);
-                const isExt = isExternalUrl(safeModalUrl);
+                const safeModalUrl = activeModalReport.url || '#';
+                const isExt = activeModalReport._isExternal;
                 if (!isExt) return null;
                 return (
                   <a
@@ -2050,7 +2132,7 @@ const DefectReportCard = memo(function DefectReportCard({
 }: DefectReportCardProps) {
   const safeSentimentPct = formatSentimentPercent(report.sentiment_score);
   const safeUrl = report.url || '#';
-  const isExternal = isExternalUrl(safeUrl);
+  const isExternal = report._isExternal;
 
   const handleOpenModalClick = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     onOpenModal(report, e.currentTarget);
@@ -2098,7 +2180,7 @@ const DefectReportCard = memo(function DefectReportCard({
           </button>
 
           {/* Community Source Badge with URL Link */}
-          {getSourceBadge(report.source || 'N/A', safeUrl)}
+          {getSourceBadge(report.source || 'N/A', safeUrl, undefined, isExternal)}
 
           {/* Date */}
           <span className="text-xs text-slate-800 font-mono font-medium">{report.date}</span>
