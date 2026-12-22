@@ -134,14 +134,14 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     # -----------------------------------------------------------------
     # Kia EV Models & Colloquialisms
     # -----------------------------------------------------------------
-    (re.compile(r"(?<![a-zA-Z0-9])(ev\s*6\s*gt|이[븨브]이?\s*6\s*gt)(?![a-zA-Z0-9])", re.IGNORECASE), "EV6 GT", BRAND_KIA),
-    (re.compile(r"((?<![a-zA-Z0-9])(?:ev\s*6|이[븨브]이?\s*6)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이육이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV6", BRAND_KIA),
-    (re.compile(r"(?<![a-zA-Z0-9])(ev\s*9\s*gt|이[븨브]이?\s*9\s*gt)(?![a-zA-Z0-9])", re.IGNORECASE), "EV9 GT", BRAND_KIA),
-    (re.compile(r"((?<![a-zA-Z0-9])(?:ev\s*9|이[븨브]이?\s*9)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이구이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV9", BRAND_KIA),
-    (re.compile(r"((?<![a-zA-Z0-9])(?:ev\s*3|이[븨브]이?\s*3)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이삼이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV3", BRAND_KIA),
-    (re.compile(r"(?<![a-zA-Z0-9])(ev\s*2|이[븨브]이?\s*2)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV2", BRAND_KIA),
-    (re.compile(r"(?<![a-zA-Z0-9])(ev\s*4|이[븨브]이?\s*4)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV4", BRAND_KIA),
-    (re.compile(r"(?<![a-zA-Z0-9])(ev\s*5|이[븨브]이?\s*5)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV5", BRAND_KIA),
+    (re.compile(r"((?<![a-zA-Z0-9])ev\s*6\s*gt|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*6\s*gt)(?![a-zA-Z0-9])", re.IGNORECASE), "EV6 GT", BRAND_KIA),
+    (re.compile(r"(((?<![a-zA-Z0-9])ev\s*6|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*6)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이육이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV6", BRAND_KIA),
+    (re.compile(r"((?<![a-zA-Z0-9])ev\s*9\s*gt|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*9\s*gt)(?![a-zA-Z0-9])", re.IGNORECASE), "EV9 GT", BRAND_KIA),
+    (re.compile(r"(((?<![a-zA-Z0-9])ev\s*9|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*9)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이구이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV9", BRAND_KIA),
+    (re.compile(r"(((?<![a-zA-Z0-9])ev\s*3|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*3)" + _COUNTER_UNIT_NEG_LOOKAHEAD + r"|(?<![가-힣a-zA-Z0-9])이삼이" + PARTICLE_LOOKAHEAD + r")", re.IGNORECASE), "EV3", BRAND_KIA),
+    (re.compile(r"((?<![a-zA-Z0-9])ev\s*2|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*2)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV2", BRAND_KIA),
+    (re.compile(r"((?<![a-zA-Z0-9])ev\s*4|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*4)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV4", BRAND_KIA),
+    (re.compile(r"((?<![a-zA-Z0-9])ev\s*5|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*5)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV5", BRAND_KIA),
     (re.compile(r"(니로\s*(?:일렉트릭|일렉|ev|플러스|전기차)|niro\s*ev)", re.IGNORECASE), "니로 EV", BRAND_KIA),
     (re.compile(r"(레이\s*(?:ev|전기차)|ray\s*ev)", re.IGNORECASE), "레이 EV", BRAND_KIA),
     (re.compile(r"(봉고\s*(?:일렉트릭|일렉|ev|전기차)|bongo\s*ev)", re.IGNORECASE), "봉고 EV", BRAND_KIA),

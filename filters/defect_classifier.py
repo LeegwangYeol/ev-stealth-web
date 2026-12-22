@@ -314,10 +314,24 @@ _BASE_DEFECT_WORDS: Tuple[str, ...] = (
     "찌걱찌걱", "흔들림", "떨림", "문제", "이상", "에러",
     "경고등", "오작동", "방전", "버그", "진동", "블랙아웃", "멈춤", "불통", "튕김", "꺼짐",
 )
+_COMPOUND_NEGATABLE_SYMPTOMS: Tuple[str, ...] = (
+    "화재 발생", "완속 충전 불량", "급속 충전 중단", "완속 충전 불가", "급속 충전 불가",
+    "충전구 안 열림", "충전 튕김", "충전 끊김", "절연 저항", "절연 파괴",
+    "제동 불능", "제동 불가", "스펀지 브레이크", "벽돌 페달", "브레이크 밀림",
+    "브레이크 작동안함", "브레이크 안 밟힘", "회생제동 풀림", "회생제동 털림",
+    "오토홀드 오류", "오토홀드 풀림", "오토홀드 미작동", "감속기 쇠소리", "감속기 갈리는",
+    "모터 고주파", "인버터 고주파", "조향 불능", "핸들 잠김", "핸들 쏠림", "핸들 털림",
+    "오토스티어 풀림", "동력 상실", "동력상실", "구동력 상실", "출력 저하",
+    "아이페달 풀림", "원페달 풀림", "동결 고착", "시트 삐걱", "도장 불량",
+    "수리비 폭탄", "서비스센터 입고 지연", "부품 수급 지연", "대차 거부", "대차 불가",
+)
 _ALL_DEFECT_TERMS_LIST: List[str] = list(_BASE_DEFECT_WORDS)
 for _entry in RAW_SLANG_ENTRIES:
     if _entry.defect_category is not None and _entry.term not in _ALL_DEFECT_TERMS_LIST:
         _ALL_DEFECT_TERMS_LIST.append(_entry.term)
+for _comp_term in _COMPOUND_NEGATABLE_SYMPTOMS:
+    if _comp_term not in _ALL_DEFECT_TERMS_LIST:
+        _ALL_DEFECT_TERMS_LIST.append(_comp_term)
 
 _SINGLE_PART_DEFECT_TERMS: Tuple[str, ...] = tuple(t for t in _ALL_DEFECT_TERMS_LIST if " " not in t)
 _MULTI_PART_DEFECT_TERMS: Tuple[Tuple[Tuple[str, ...], str], ...] = tuple(
@@ -371,7 +385,10 @@ _HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
 _HEARSAY_QUOTATIVE_ENDINGS: Tuple[str, ...] = (
     "다더니", "다던데", "다길래", "다는데", "다고", "다며", "다면서",
     "다지만", "다니", "대서", "대",
+    "다더라", "다더라고", "다잖아", "대잖아", "댔는데", "댔더니",
+    "댔어", "댔어요", "댔음", "다던",
     "라더니", "라던데", "라길래", "라는데", "라고", "라며", "라면서",
+    "라더라", "라잖아",
 )
 
 
@@ -502,6 +519,11 @@ _POSITIVE_CLAUSE_LINKING_ENDINGS: Tuple[str, ...] = (
 _ANHAM_OPERATIONAL_PREFIXES: Tuple[str, ...] = (
     "작동", "동작", "해결", "수리", "개선", "조치", "처리",
     "반응", "충전", "인식", "연결", "교체", "업데이트",
+    "대차", "보증", "교환", "점검",
+)
+_REMEDIATION_REFUSAL_VERBS: Tuple[str, ...] = (
+    "해주", "해줘", "해줬", "해줌", "해줍", "해줄",
+    "받아주", "받아줘", "받아줬", "받아줌",
 )
 _BECOME_VERBS: Tuple[str, ...] = ("되고", "된다", "돼서", "됨", "돼", "되", "됐")
 _PURE_DEFECT_NOUNS: Tuple[str, ...] = (
@@ -528,8 +550,9 @@ _NPI_ADVERB_TOKENS: Tuple[str, ...] = (
     "전혀", "절대", "결코", "하나도", "1도", "아예", "그다지", "별로",
     "거의", "좀처럼", "전반적으로", "크게", "아주", "매우", "너무",
 )
-_DEFECT_NEGATABLE_JI_EXACT_STEMS: Tuple[str, ...] = ("있", "들리", "보이", "느껴지", "새")
+_DEFECT_NEGATABLE_JI_EXACT_STEMS: Tuple[str, ...] = ("있", "들리", "보이", "느껴지", "새", "크", "많", "잦", "거슬리")
 _DEFECT_NEGATABLE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("심하", "심각하", "발생하", "나타나", "고장나", "문제되")
+_PASSIVE_OCCURRENCE_JI_SUFFIX_STEMS: Tuple[str, ...] = ("발견되", "확인되", "감지되", "체감되", "관찰되")
 _ATTACHED_AFFIRMATIVE_SUFFIXES: Tuple[str, ...] = (
     "있음", "있고", "있다", "있어", "있는데", "있네요", "있습니다", "있어요",
     "났음", "났다", "났는데", "났어", "났어요", "났네요", "났습니다", "났고", "나서", "나고", "나네요", "납니다",
@@ -566,7 +589,7 @@ _EOPDA_CONTRASTIVE_FOLLOWERS: Tuple[str, ...] = (
     "개뿔", "커녕", "무슨", "개뿔이", "들었는데", "하더니", "해서", "했으나", "봤는데",
 )
 _QUOTATIVE_ENDINGS: Tuple[str, ...] = ("다고", "라고", "냐고", "자고")
-_DOUBLE_NEGATION_NOUNS: Tuple[str, ...] = ("건", "게", "것", "것은", "것이", "것도", "편", "편은")
+_DOUBLE_NEGATION_NOUNS: Tuple[str, ...] = ("건", "게", "것", "것은", "것이", "것도", "편", "편은", "편이", "편도")
 _SIMHAN_NOMINALIZED_TOKENS: Tuple[str, ...] = tuple("심한" + n for n in _DOUBLE_NEGATION_NOUNS)
 
 
@@ -619,16 +642,35 @@ def _double_negation_span_end(tokens: List[str], idx: int) -> Optional[int]:
             tail_idx = _skip_npi_adverbs(tokens, idx + 1)
             if tail_idx < len(tokens) and _is_copula_neg_tail(str(tokens[tail_idx] or "").strip()):
                 return tail_idx
-    elif tok == "안" and idx + 1 < len(tokens):
+    elif tok.startswith("안") and not any(p in tok for p in _EXCLUDED_NEGATOR_PATTERNS):
+        if any(
+            p in tok
+            for p in (
+                "지않", "진않", "질않", "지는않", "지도않",
+                "지못", "진못", "질못", "지는못", "지도못",
+            )
+        ):
+            return idx
+        if tok.endswith(("지", "질", "진", "지는", "지도")):
+            tail_idx = _skip_npi_adverbs(tokens, idx + 1)
+            if tail_idx < len(tokens) and str(tokens[tail_idx] or "").strip().startswith(("않", "못")):
+                return tail_idx
+    if tok == "안" and idx + 1 < len(tokens):
         nxt = str(tokens[idx + 1] or "").strip()
         if any(
             p in nxt
             for p in (
                 "는건아니", "는게아니", "는건아님", "는게아님",
                 "는건아냐", "는게아냐", "는건아닙니다", "는게아닙니다",
+                "지않", "진않", "질않", "지는않", "지도않",
+                "지못", "진못", "질못", "지는못", "지도못",
             )
         ):
             return idx + 1
+        if nxt.endswith(("지", "질", "진", "지는", "지도")):
+            tail_idx = _skip_npi_adverbs(tokens, idx + 2)
+            if tail_idx < len(tokens) and str(tokens[tail_idx] or "").strip().startswith(("않", "못")):
+                return tail_idx
         if nxt.endswith("는"):
             if idx + 3 < len(tokens) and str(tokens[idx + 2] or "").strip() in _DOUBLE_NEGATION_NOUNS:
                 tail_idx = _skip_npi_adverbs(tokens, idx + 3)
@@ -1146,6 +1188,17 @@ class DefectClassifier:
                             return True
                     if any(nxt.startswith(mv) for mv in _MALFUNCTION_VERBS):
                         continue
+                    if nxt.startswith(_REMEDIATION_REFUSAL_VERBS):
+                        continue
+                    if nxt.startswith(("하", "해", "함", "했", "합", "받아")):
+                        prefix_tokens = [tok.lower() for tok in window[:j]]
+                        has_remediation = any(
+                            op in tok or (op == "as" and RE_AS_KEYWORD.search(tok) is not None)
+                            for tok in prefix_tokens
+                            for op in (*_OPERATIONAL_OR_REMEDIATION_NOUNS, "as", "보증", "환불", "점검", "교환", "접수")
+                        )
+                        if has_remediation:
+                            continue
                     return True
                 continue
 
@@ -1263,9 +1316,16 @@ class DefectClassifier:
                         return True
                 elif neg == "안함":
                     if w_strip == "안함":
-                        if j == 0 or not any(p in window[j - 1].lower() for p in _ANHAM_OPERATIONAL_PREFIXES):
+                        if j == 0 or (
+                            not any(p in window[j - 1].lower() for p in _ANHAM_OPERATIONAL_PREFIXES)
+                            and RE_AS_KEYWORD.search(window[j - 1].lower()) is None
+                        ):
                             return True
-                    elif w_strip.endswith("안함") and not any(p in w_strip.lower() for p in _ANHAM_OPERATIONAL_PREFIXES):
+                    elif (
+                        w_strip.endswith("안함")
+                        and not any(p in w_strip.lower() for p in _ANHAM_OPERATIONAL_PREFIXES)
+                        and RE_AS_KEYWORD.search(w_strip.lower()) is None
+                    ):
                         return True
                 elif neg in w_strip:
                     return True
@@ -1286,9 +1346,20 @@ class DefectClassifier:
         if any(stem.endswith(dn + v) for dn in _PURE_DEFECT_NOUNS for v in ("있", "들리", "보이", "느껴지")):
             return True
         if allow_emission_negation and (
-            stem == "나" or any(stem.endswith(dn + "나") for dn in _PURE_DEFECT_NOUNS)
+            stem in ("나", "나오")
+            or any(stem.endswith(dn + s) for dn in _PURE_DEFECT_NOUNS for s in ("나", "나오"))
         ):
-            return True
+            if not any(any(noun in prev for noun in _EXPECTED_OUTPUT_NOUNS) for prev in window_prefix[1:]):
+                return True
+        if stem.endswith(_PASSIVE_OCCURRENCE_JI_SUFFIX_STEMS):
+            prefix_lower = [tok.lower() for tok in window_prefix]
+            has_remediation = any(
+                op in tok or (op == "as" and RE_AS_KEYWORD.search(tok) is not None)
+                for tok in prefix_lower
+                for op in ("수리", "조치", "처리", "개선", "해결", "교체", "입고", "대차", "보증", "as")
+            )
+            if not has_remediation:
+                return True
         if stem == "되" or any(stem.endswith(dn + "되") for dn in _PURE_DEFECT_NOUNS):
             prefix_lower = [tok.lower() for tok in window_prefix]
             has_pure_defect = any(dn in tok for tok in prefix_lower for dn in _PURE_DEFECT_NOUNS)
@@ -1444,7 +1515,8 @@ class DefectClassifier:
             if (
                 (
                     t.startswith("없")
-                    and t != "없이"
+                    and not _is_hearsay_token(t)
+                    and not (t.startswith("없이") and prev_tok == "수")
                     and not t.startswith(("없어지", "없어져", "없어졌", "없어진"))
                     and prev_tok not in _SPACED_EOPDA_SUBJECTS
                 )
@@ -1645,6 +1717,35 @@ class DefectClassifier:
                     nxt in ("안", "아님") or nxt.startswith(("않", "아니"))
                 ):
                     tok_negated = True
+                elif (
+                    nxt.endswith(("지", "질", "진", "지는", "지도"))
+                    and idx + 2 < n_toks
+                    and clause_tokens[idx + 2].startswith(("않", "못"))
+                ):
+                    ji_stem = ""
+                    for suf in ("지는", "지도", "지", "질", "진"):
+                        if nxt.endswith(suf):
+                            ji_stem = nxt[:-len(suf)]
+                            break
+                    if ji_stem and DefectClassifier._is_defect_negating_ji_stem(
+                        ji_stem,
+                        [tok],
+                        allow_emission_negation=(neg_word in _SYMPTOM_EMISSION_DEFECTS),
+                    ):
+                        tok_negated = True
+                elif any(marker in nxt for marker in ("지않", "질않", "진않")):
+                    ji_stem = ""
+                    for marker in ("지않", "질않", "진않"):
+                        m_idx = nxt.find(marker)
+                        if m_idx > 0:
+                            ji_stem = nxt[:m_idx]
+                            break
+                    if ji_stem and DefectClassifier._is_defect_negating_ji_stem(
+                        ji_stem,
+                        [tok],
+                        allow_emission_negation=(neg_word in _SYMPTOM_EMISSION_DEFECTS),
+                    ):
+                        tok_negated = True
                 elif (
                     idx + 2 < n_toks
                     and nxt in _DOUBLE_NEGATION_NOUNS

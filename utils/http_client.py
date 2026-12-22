@@ -9,8 +9,10 @@ from __future__ import annotations
 from collections import OrderedDict
 import datetime
 import email.utils
+import errno
 import hashlib
 import html
+from html.parser import HTMLParser
 import http.client
 import http.cookiejar
 import ipaddress
@@ -23,6 +25,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import tempfile
 import threading
 import time
@@ -581,14 +584,86 @@ def _strip_comments_and_scripts_and_styles(html_str: str) -> str:
     return "".join(parts)
 
 
-def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
+_BLOCK_HTML_TAGS = frozenset({"br", "p", "div", "li", "tr", "dt", "dd"})
+
+
+def _reject_json_constant(constant: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Non-standard JSON constant: {constant}")
+
+
+class _HTMLTextExtractor(HTMLParser):
+    """Single-pass O(N) HTML tag stripper supporting arbitrary-length quoted attributes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.parts: List[str] = []
+        self._skip_depth = 0
+
+    @staticmethod
+    def _is_block_tag(tag: str) -> bool:
+        return tag in _BLOCK_HTML_TAGS or (len(tag) == 2 and tag[0] == "h" and tag[1].isdigit())
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in ("script", "style"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        self.parts.append("\n" if self._is_block_tag(t) else " ")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("script", "style"):
+            if self._skip_depth:
+                self._skip_depth -= 1
+            self.parts.append(" ")
+            return
+        if self._skip_depth:
+            return
+        if t != "br" and self._is_block_tag(t):
+            self.parts.append("\n")
+        else:
+            self.parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def handle_decl(self, decl: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def handle_pi(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+    def unknown_decl(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(" ")
+
+
+def clean_html_text(raw_html: Union[str, bytes, bytearray, memoryview, Any]) -> str:
     """
     Strip HTML tags, scripts, styles, decode HTML entities, and normalize whitespace.
     Resilient against malformed, unclosed, or corrupt DOM snippets, bytes, and special unicode.
     """
     if raw_html is None:
         return ""
-    if isinstance(raw_html, bytes):
+    if isinstance(raw_html, (bytes, bytearray, memoryview)):
         raw_html = robust_decode(raw_html)
     elif not isinstance(raw_html, str):
         return ""
@@ -600,18 +675,23 @@ def clean_html_text(raw_html: Union[str, bytes, Any]) -> str:
     # Remove HTML comments and script/style elements in a single left-to-right O(N) pass
     # so '<script>'/'<style>' boundaries take precedence over '<!--' inside script/style bodies.
     cleaned = _strip_comments_and_scripts_and_styles(cleaned)
-    # Replace block level tags with newlines (bound scan to last '>' to prevent O(N^2) backtracking)
-    last_gt = cleaned.rfind(">")
-    if last_gt != -1:
-        end_idx = last_gt + 1
-        cleaned = _RE_HTML_BLOCK_TAGS.sub("\n", cleaned[:end_idx]) + cleaned[end_idx:]
-    # Remove remaining HTML tags (bound scan to last '>' to prevent O(N^2) backtracking)
-    last_gt = cleaned.rfind(">")
-    if last_gt != -1:
-        end_idx = last_gt + 1
-        cleaned = _RE_HTML_TAGS.sub(" ", cleaned[:end_idx]) + cleaned[end_idx:]
-    # Handle unclosed tag brackets at end of string
-    cleaned = _RE_HTML_TRAILING.sub(" ", cleaned)
+    if "<" in cleaned:
+        extractor = _HTMLTextExtractor()
+        try:
+            extractor.feed(cleaned)
+            extractor.close()
+            cleaned = "".join(extractor.parts)
+        except Exception:
+            last_gt = cleaned.rfind(">")
+            if last_gt != -1:
+                end_idx = last_gt + 1
+                cleaned = _RE_HTML_BLOCK_TAGS.sub("\n", cleaned[:end_idx]) + cleaned[end_idx:]
+            last_gt = cleaned.rfind(">")
+            if last_gt != -1:
+                end_idx = last_gt + 1
+                cleaned = _RE_HTML_TAGS.sub(" ", cleaned[:end_idx]) + cleaned[end_idx:]
+        # Handle unclosed tag brackets at end of string
+        cleaned = _RE_HTML_TRAILING.sub(" ", cleaned)
     # Decode HTML entities (&amp;, &lt;, etc.)
     cleaned = html.unescape(cleaned)
     if "&" in cleaned:
@@ -1411,13 +1491,31 @@ class SafeHttpClient:
             file_path = os.path.join(self.cache_dir, f"{key}.json")
             data = None
             with self._disk_cache_lock:
-                if os.path.isfile(file_path):
+                if not os.path.islink(file_path) and os.path.isfile(file_path):
+                    fd = -1
                     try:
-                        with open(file_path, "r", encoding="utf-8") as f:
-                            data = json.load(f)
+                        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                        if hasattr(os, "O_BINARY"):
+                            flags |= os.O_BINARY
+                        fd = os.open(file_path, flags)
+                        st = os.fstat(fd)
+                        if not stat.S_ISREG(st.st_mode):
+                            raise OSError(errno.EINVAL, f"Cache path is not a regular file: {file_path}")
+                        max_cache_bytes = 64 * 1024 * 1024
+                        if st.st_size > max_cache_bytes:
+                            raise ValueError(f"Cache file exceeds max size: {st.st_size}")
+                        with os.fdopen(fd, "r", encoding="utf-8") as f:
+                            fd = -1
+                            data = json.load(f, parse_constant=_reject_json_constant)
                     except Exception as e:
                         logger.debug(f"Cache read error for {url}: {e}")
                         data = None
+                    finally:
+                        if fd != -1:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
             if isinstance(data, dict):
                 try:
                     status = int(data.get("status", 200))

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from datetime import datetime
 import errno
 import hashlib
 import json
@@ -19,6 +20,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
@@ -844,6 +846,15 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
     stats["total_reports"] = len(reports)
     seen_ids = set()
     req_rep_fields = ("id", "source", "url", "title", "date", "vehicle_model", "defect_category", "defect_category_ko", "summary", "verbatim_quote", "slang_tags", "sentiment_score", "severity")
+    valid_defect_categories = {
+        "BATTERY_CHARGING",
+        "DRIVING_POWERTRAIN",
+        "BUILD_QUALITY",
+        "SOFTWARE_ELECTRONICS",
+        "SERVICE_REPAIR_COST",
+        "COLD_WEATHER",
+    }
+    date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
     for idx, r in enumerate(reports):
         if not isinstance(r, dict):
@@ -873,6 +884,22 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
             if str_field in r and not isinstance(r[str_field], str):
                 errors.append(f"{prefix} Field '{str_field}' must be a string, got {type(r[str_field]).__name__}")
 
+        if "defect_category" in r and isinstance(r["defect_category"], str) and r["defect_category"].strip():
+            cat_code = r["defect_category"].strip()
+            if cat_code not in valid_defect_categories:
+                errors.append(f"{prefix} Unknown defect_category '{r['defect_category']}'")
+
+        if "date" in r and isinstance(r["date"], str) and r["date"].strip():
+            date_str = r["date"].strip()
+            date_valid = bool(date_re.match(date_str))
+            if date_valid:
+                try:
+                    datetime.strptime(date_str, "%Y-%m-%d")
+                except ValueError:
+                    date_valid = False
+            if not date_valid:
+                errors.append(f"{prefix} Field 'date' must be a valid YYYY-MM-DD date, got {r['date']!r}")
+
         if "slang_tags" in r:
             tags = r["slang_tags"]
             if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -884,6 +911,32 @@ def validate_daily_reports(file_path: Union[str, Path]) -> Tuple[bool, List[str]
             or r["sentiment_score"] > 1.0
         ):
             errors.append(f"{prefix} sentiment_score must be a finite number in [0.0, 1.0], got {r['sentiment_score']}")
+
+        if "negativity_score" in r and r["negativity_score"] is not None:
+            neg_val = r["negativity_score"]
+            if not _is_finite_number(neg_val) or neg_val < 0.0 or neg_val > 1.0:
+                errors.append(f"{prefix} negativity_score must be a finite number in [0.0, 1.0], got {neg_val}")
+
+        if "sentiment_polarity" in r and r["sentiment_polarity"] is not None:
+            pol_val = r["sentiment_polarity"]
+            if not _is_finite_number(pol_val) or pol_val < -1.0 or pol_val > 1.0:
+                errors.append(f"{prefix} sentiment_polarity must be a finite number in [-1.0, 1.0], got {pol_val}")
+
+        if "severity_index" in r and r["severity_index"] is not None:
+            sev_idx_val = r["severity_index"]
+            if not _is_finite_number(sev_idx_val) or sev_idx_val < 0.0 or sev_idx_val > 100.0:
+                errors.append(f"{prefix} severity_index must be a finite number in [0.0, 100.0], got {sev_idx_val}")
+
+        if "dsi_breakdown" in r and r["dsi_breakdown"] is not None:
+            raw_dsi = r["dsi_breakdown"]
+            if not isinstance(raw_dsi, dict):
+                errors.append(f"{prefix} Field 'dsi_breakdown' must be an object (dict), got {type(raw_dsi).__name__}")
+            else:
+                for dim_key, dim_val in raw_dsi.items():
+                    if not isinstance(dim_key, str) or not _is_finite_number(dim_val) or dim_val < 0.0 or dim_val > 10.0:
+                        errors.append(
+                            f"{prefix} dsi_breakdown['{dim_key}'] must be a finite number in [0.0, 10.0], got {dim_val!r}"
+                        )
 
         if r.get("source"):
             sources_set.add(str(r["source"]))
@@ -1246,6 +1299,29 @@ def validate_all_datasets(
                         f"Strict mode: daily_reports.json statistics.critical_defect_count "
                         f"({rep_stats.get('critical_defect_count')}) != actual critical count ({s5.get('critical_reports')})"
                     )
+                if "total_complaints_today" in rep_payload and rep_payload["total_complaints_today"] is not None:
+                    tct = rep_payload["total_complaints_today"]
+                    if isinstance(tct, bool) or not isinstance(tct, int) or tct != len(rep_list):
+                        strict_rep_errors.append(
+                            f"Strict mode: daily_reports.json total_complaints_today ({tct!r}) != len(reports) ({len(rep_list)})"
+                        )
+                if rep_list:
+                    neg_vals = []
+                    for item in rep_list:
+                        if not isinstance(item, dict):
+                            continue
+                        raw_neg = item.get("negativity_score")
+                        if raw_neg is None:
+                            raw_neg = item.get("sentiment_score")
+                        if _is_finite_number(raw_neg):
+                            neg_vals.append(float(raw_neg))
+                    if neg_vals and _is_finite_number(rep_stats.get("avg_negativity_score")):
+                        actual_avg = sum(neg_vals) / len(neg_vals)
+                        if abs(float(rep_stats["avg_negativity_score"]) - actual_avg) > 0.01:
+                            strict_rep_errors.append(
+                                f"Strict mode: daily_reports.json statistics.avg_negativity_score "
+                                f"({rep_stats.get('avg_negativity_score')}) != computed mean ({round(actual_avg, 3)})"
+                            )
                 if strict_rep_errors:
                     v5 = False
                     all_errors.extend(strict_rep_errors)

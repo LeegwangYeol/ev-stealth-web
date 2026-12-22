@@ -3,26 +3,23 @@ import type { MetadataRoute } from 'next';
 export const revalidate = 3600;
 
 function getBaseUrl(): string {
-  const candidates = [process.env.NEXT_PUBLIC_SITE_URL, process.env.VERCEL_URL];
-  for (const candidate of candidates) {
-    const raw = (candidate || '').trim().replace(/\/+$/, '');
-    if (raw) {
-      const normalized =
-        /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) || raw.startsWith('//')
-          ? raw
-          : `https://${raw}`;
-      try {
-        const parsed = new URL(normalized);
-        if (
-          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-          !parsed.username &&
-          !parsed.password
-        ) {
-          return parsed.origin;
-        }
-      } catch {
-        // try next candidate
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  if (raw) {
+    const normalized =
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) || raw.startsWith('//')
+        ? raw
+        : `https://${raw}`;
+    try {
+      const parsed = new URL(normalized);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        return parsed.origin;
       }
+    } catch {
+      // fall back to primary domain
     }
   }
   return 'https://ev-stealth-web.vercel.app';

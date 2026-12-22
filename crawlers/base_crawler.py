@@ -1132,7 +1132,7 @@ class BaseCrawler(abc.ABC):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text:
+        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
             logger.warning(f"Failed to fetch post: {eff_url} (status: {status})")
             cached = self._fallback_cached_post(eff_url)
             if cached is not None:

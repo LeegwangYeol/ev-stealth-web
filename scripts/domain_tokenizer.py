@@ -495,8 +495,8 @@ class DomainTokenizer:
         rf'^(.*?)(하다|되다|나다|먹다|터지다|나오다|당하다|됐다|났다|터졌다|밀렸다|끊겼다|망했다|빠졌다|탔다|걸렸다|꽂혔다|깎였다|털렸다|긁혔다|죽었다|박았다|멈췄다|가다|갔다|오다|왔다|치다|쳤다|보이다|들다|하는데|되는데|나는데|터지는데|밀리는데|끊기는데|당하는데|합니다|됩니다|납니다|습니다|[{_BIEUP_FINAL_SYLLABLES}ㅂ]니다|세요|어요|아요|더군요|네요|거든|잖아|구요|는데|으니|니까|려고|면서|더라|았다|었다|였다|으면|려면|됨|함)$'
     )
 
-    # Text Normalization Cleaner: preserves Korean, alphanumeric, whitespace, key units
-    CLEAN_REGEX = re.compile(r'[^가-힣A-Za-z0-9\s%℃kWkm/h\-\.\,\_\/]')
+    # Text Normalization Cleaner: preserves Korean, alphanumeric, whitespace, key units, and clause delimiters
+    CLEAN_REGEX = re.compile(r'[^가-힣A-Za-z0-9\s%℃kWkm/h\-\.\,\!\?\;\:\_\/]')
     _NON_WS_REGEX = re.compile(r'\S+')
     _WHITESPACE_REGEX = re.compile(r'\s+')
 
@@ -652,6 +652,9 @@ class DomainTokenizer:
             else:
                 i += 1
 
+        if not any(str(t.get("raw") or "").strip(".,!?;:") for t in tokens):
+            return []
+
         # 3. Negation & Compound Unification Pass
         unified_tokens = self._unify_negations(tokens)
         return unified_tokens
@@ -672,21 +675,28 @@ class DomainTokenizer:
 
             stem = tok["stem"]
             raw = tok["raw"]
+            raw_stripped = raw.strip()
 
-            if idx + 1 < len(tokens) and (raw in neg_particles or stem in neg_particles):
+            if (
+                idx + 1 < len(tokens)
+                and (raw in neg_particles or stem in neg_particles)
+                and not raw_stripped.endswith((".", ",", "!", "?", ";", ":"))
+            ):
                 next_tok = tokens[idx + 1]
-                combined_stem = f"{stem}_{next_tok['stem']}"
-                combined_raw = f"{raw} {next_tok['raw']}"
-                unified.append({
-                    "raw": combined_raw,
-                    "stem": combined_stem,
-                    "category": "negated_predicate",
-                    "weight": max(tok.get("weight", 1.0), next_tok.get("weight", 1.0)) * 1.3,
-                    "is_domain": True
-                })
-                skip_next = True
-            else:
-                unified.append(tok)
+                next_raw_stripped = str(next_tok.get("raw") or "").strip()
+                if next_raw_stripped and next_raw_stripped.rstrip(".,!?;:"):
+                    combined_stem = f"{stem}_{next_tok['stem']}"
+                    combined_raw = f"{raw} {next_tok['raw']}"
+                    unified.append({
+                        "raw": combined_raw,
+                        "stem": combined_stem,
+                        "category": "negated_predicate",
+                        "weight": max(tok.get("weight", 1.0), next_tok.get("weight", 1.0)) * 1.3,
+                        "is_domain": True
+                    })
+                    skip_next = True
+                    continue
+            unified.append(tok)
 
         return unified
 

@@ -250,10 +250,13 @@ class BobaedreamScraper:
 
         seen_nos = set()
         for attrs, raw_title in matches:
-            href = extract_tag_attr(attrs, "href").strip()
-            if not re.search(r"(?:^|[?&])(?:amp;)?code=[a-zA-Z0-9_]+", href, re.IGNORECASE):
+            raw_href = extract_tag_attr(attrs, "href").strip()
+            full_url = normalize_scraper_url(raw_href, BOBAE_BASE_URL)
+            if not full_url or not is_allowed_domain_url(full_url, ("bobaedream.co.kr",)):
                 continue
-            no_match = re.search(r"[?&](?:amp;)?no=(\d+)", href, re.IGNORECASE)
+            if not re.search(r"[?&]code=[a-zA-Z0-9_]+", full_url, re.IGNORECASE):
+                continue
+            no_match = re.search(r"[?&]no=(\d+)", full_url, re.IGNORECASE)
             if not no_match:
                 continue
             post_no = no_match.group(1)
@@ -268,9 +271,6 @@ class BobaedreamScraper:
             ):
                 continue
 
-            full_url = normalize_scraper_url(href, BOBAE_BASE_URL)
-            if not full_url or not is_allowed_domain_url(full_url, ("bobaedream.co.kr",)):
-                continue
             seen_nos.add(post_no)
             items.append({
                 "title": clean_title,
@@ -496,7 +496,7 @@ class BobaedreamScraper:
         if not title:
             raw_doc_title = clean_html_text(extract_first_balanced_tag(html_content, "title", lambda _a: True))
             if raw_doc_title:
-                title = re.sub(r"\s*[-|:]\s*보배드림\s*$", "", raw_doc_title).strip()
+                title = re.sub(r"[-|:]\s*보배드림\s*$", "", raw_doc_title).strip()
 
         # Metadata extraction (author, date, views)
         author = ""

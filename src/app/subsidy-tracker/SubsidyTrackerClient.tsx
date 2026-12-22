@@ -1776,7 +1776,8 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
       ref={calculatorRef}
       tabIndex={-1}
       aria-labelledby="calculator-heading"
-      className="bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 border border-blue-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-8 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+      style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 1rem)' }}
+      className="scroll-mt-24 md:scroll-mt-36 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 border border-blue-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-8 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
     >
       <div className="max-w-3xl space-y-2">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-xs font-bold uppercase tracking-wider">

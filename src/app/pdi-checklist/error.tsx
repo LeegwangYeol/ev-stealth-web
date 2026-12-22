@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface PdiErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface PdiErrorProps {
  */
 export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled PDI Checklist route error:', error);
@@ -22,9 +24,14 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        reset();
-      });
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
+          reset();
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -47,7 +54,7 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
       aria-atomic="true"
       aria-labelledby="pdi-error-heading"
       aria-describedby="pdi-error-description"
-      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none"
+      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-700"
     >
       <div className="max-w-xl w-full bg-white border border-cyan-200 rounded-3xl p-8 sm:p-10 shadow-xl text-center space-y-6">
         <div
@@ -71,9 +78,9 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
             신차 인수 전 점검 체크리스트 데이터를 불러오는 과정에서 오류가 발생했습니다.
             저장된 기본 체크리스트로 안전하게 다시 시작할 수 있습니다.
           </p>
-          {error?.digest && (
+          {typeof error?.digest === 'string' && error.digest.trim().length > 0 && (
             <p className="text-xs text-slate-700 font-mono pt-1">
-              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">{error.digest}</span>
+              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 break-all">{error.digest}</span>
             </p>
           )}
         </div>
@@ -91,7 +98,7 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
             type="button"
             onClick={handleReload}
             aria-label="페이지 새로고침"
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🔃</span> 새로고침
           </button>
@@ -99,7 +106,7 @@ export default function PdiChecklistError({ error, reset }: PdiErrorProps) {
             href="/"
             prefetch={false}
             aria-label="메인 홈으로 이동"
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🏠</span> 홈으로 이동
           </Link>

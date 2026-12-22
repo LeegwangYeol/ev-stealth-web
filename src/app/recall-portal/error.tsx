@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface RecallErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface RecallErrorProps {
  */
 export default function RecallPortalError({ error, reset }: RecallErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled Recall Portal route error:', error);
@@ -22,9 +24,14 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        reset();
-      });
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
+          reset();
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -47,7 +54,7 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
       aria-atomic="true"
       aria-labelledby="recall-error-heading"
       aria-describedby="recall-error-description"
-      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none"
+      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
     >
       <div className="max-w-xl w-full bg-white border border-rose-200 rounded-3xl p-8 sm:p-10 shadow-xl text-center space-y-6">
         <div
@@ -71,9 +78,9 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
             국토교통부 자동차리콜센터 연동 및 배터리 제조사 안전 데이터베이스 검색 중 오류가 발생했습니다.
             아래 &apos;다시 시도&apos; 버튼을 눌러 안전하게 재조회해 주세요.
           </p>
-          {error?.digest && (
+          {typeof error?.digest === 'string' && error.digest.trim().length > 0 && (
             <p className="text-xs text-slate-700 font-mono pt-1">
-              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">{error.digest}</span>
+              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 break-all">{error.digest}</span>
             </p>
           )}
         </div>
@@ -91,7 +98,7 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
             type="button"
             onClick={handleReload}
             aria-label="페이지 새로고침"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🔃</span> 새로고침
           </button>
@@ -99,7 +106,7 @@ export default function RecallPortalError({ error, reset }: RecallErrorProps) {
             href="/"
             prefetch={false}
             aria-label="메인 홈으로 이동"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🏠</span> 홈으로 이동
           </Link>

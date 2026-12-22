@@ -398,6 +398,10 @@ export function clearChecklistFromStorage(): boolean {
   return cleared;
 }
 
+const PDI_SCROLL_MARGIN_STYLE: React.CSSProperties = {
+  scrollMarginTop: 'calc(var(--header-height, 68px) + var(--pdi-sticky-height, 15rem) + 1rem)',
+};
+
 export interface PdiItemRowProps {
   item: ChecklistItem;
   onToggle: (id: string) => void;
@@ -417,7 +421,8 @@ export const PdiItemRow = memo(function PdiItemRow({ item, onToggle }: PdiItemRo
   return (
     <label
       htmlFor={`pdi-task-${item.id}`}
-      className="flex items-start min-h-[48px] p-4 hover:bg-slate-50 cursor-pointer transition-colors rounded-xl focus-within:ring-2 focus-within:ring-inset focus-within:ring-blue-500 print:min-h-0 print:py-2 print:px-2 print:hover:bg-transparent print:rounded-none print:break-inside-avoid"
+      style={PDI_SCROLL_MARGIN_STYLE}
+      className="scroll-mt-72 sm:scroll-mt-60 flex items-start min-h-[48px] p-4 hover:bg-slate-50 cursor-pointer transition-colors rounded-xl focus-within:ring-2 focus-within:ring-inset focus-within:ring-blue-500 print:min-h-0 print:py-2 print:px-2 print:hover:bg-transparent print:rounded-none print:break-inside-avoid"
     >
       <input
         id={`pdi-task-${item.id}`}
@@ -428,7 +433,8 @@ export const PdiItemRow = memo(function PdiItemRow({ item, onToggle }: PdiItemRo
         aria-describedby={item.warning ? `pdi-warning-${item.id}` : undefined}
         onChange={() => onToggle(item.id)}
         onKeyDown={handleKeyDown}
-        className="mt-1 w-6 h-6 text-blue-600 bg-gray-100 border-slate-500 hover:border-slate-700 rounded focus:ring-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 print:accent-blue-600 print:border-2 print:border-black print:rounded-none print:w-5 print:h-5 print:bg-white cursor-pointer"
+        style={PDI_SCROLL_MARGIN_STYLE}
+        className="scroll-mt-72 sm:scroll-mt-60 mt-1 w-6 h-6 text-blue-600 bg-gray-100 border-slate-500 hover:border-slate-700 rounded focus:ring-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 print:accent-blue-600 print:border-2 print:border-black print:rounded-none print:w-5 print:h-5 print:bg-white cursor-pointer"
       />
       <span className="ml-4 flex-1">
         <span
@@ -456,6 +462,40 @@ export default function PdiChecklistClient() {
   const [mounted, setMounted] = useState(false);
   const [storageType, setStorageType] = useState<'localStorage' | 'sessionStorage' | 'memory'>('localStorage');
   const syncedItemsRef = React.useRef<ChecklistItem[] | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const stickyBarRef = React.useRef<HTMLDivElement>(null);
+  const tabpanelRef = React.useRef<HTMLDivElement>(null);
+
+  // Sync --pdi-sticky-height with actual sticky progress/tablist height (prevents mobile wrap focus obscuration)
+  useEffect(() => {
+    const syncStickyBarHeight = () => {
+      const bar = stickyBarRef.current;
+      if (!bar) return;
+      const height = Math.ceil(bar.getBoundingClientRect().height);
+      if (height > 0) {
+        const value = `${height}px`;
+        rootRef.current?.style.setProperty('--pdi-sticky-height', value);
+        if (tabpanelRef.current) {
+          tabpanelRef.current.style.scrollMarginTop = `calc(var(--header-height, 68px) + var(--pdi-sticky-height, 15rem) + 1rem)`;
+        }
+      }
+    };
+    syncStickyBarHeight();
+    let observer: ResizeObserver | null = null;
+    if (stickyBarRef.current && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncStickyBarHeight);
+      observer.observe(stickyBarRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', syncStickyBarHeight);
+    }
+    return () => {
+      observer?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', syncStickyBarHeight);
+      }
+    };
+  }, []);
 
   // Safe client mounting check: hydrate from localStorage after mount with schema migration
   useEffect(() => {
@@ -629,7 +669,7 @@ export default function PdiChecklistClient() {
   }, [items, categories]);
 
   return (
-    <div className="max-w-4xl mx-auto py-6 sm:py-10 space-y-8 print:py-0 print:space-y-4 print:max-w-none">
+    <div ref={rootRef} className="max-w-4xl mx-auto py-6 sm:py-10 space-y-8 print:py-0 print:space-y-4 print:max-w-none">
       <header className="border-b pb-6 print:pb-3 print:border-black print:mb-2">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -724,6 +764,7 @@ export default function PdiChecklistClient() {
       </header>
 
       <div
+        ref={stickyBarRef}
         style={{ top: 'var(--header-height, 68px)' }}
         className="sticky top-16 sm:top-[68px] bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden"
       >
@@ -808,11 +849,12 @@ export default function PdiChecklistClient() {
 
       <div
         id="pdi-checklist-tabpanel"
+        ref={tabpanelRef}
+        className="space-y-6 scroll-mt-72 sm:scroll-mt-60 print:space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-2xl"
         role="tabpanel"
         aria-labelledby={`pdi-tab-${Math.max(0, allCategories.indexOf(selectedCategory))}`}
         tabIndex={0}
         style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 12rem)' }}
-        className="space-y-6 scroll-mt-56 sm:scroll-mt-60 print:space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-2xl"
       >
         {categories.map((category, idx) => {
           const isCategoryActive = selectedCategory === 'ALL' || selectedCategory === category;
@@ -826,8 +868,8 @@ export default function PdiChecklistClient() {
             <fieldset
               key={category}
               aria-labelledby={headingId}
-              style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 12rem)' }}
-              className={`${isCategoryActive ? 'block' : 'hidden print:block'} scroll-mt-56 sm:scroll-mt-60 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
+              style={PDI_SCROLL_MARGIN_STYLE}
+              className={`${isCategoryActive ? 'block' : 'hidden print:block'} scroll-mt-72 sm:scroll-mt-60 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-gray-300 print:shadow-none print:break-inside-avoid print:rounded-lg`}
             >
               <legend className="sr-only">{category} 신차 출고 전 점검(PDI) 항목</legend>
               <h2
@@ -841,7 +883,8 @@ export default function PdiChecklistClient() {
                   aria-expanded={!isCollapsed}
                   aria-controls={contentId}
                   aria-label={`${category} (${categoryStats[category]?.checked || 0}/${categoryStats[category]?.total || 0} 완료)`}
-                  className="w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 rounded-t-2xl transition print:p-2 print:hover:text-black print:cursor-default"
+                  style={PDI_SCROLL_MARGIN_STYLE}
+                  className="scroll-mt-72 sm:scroll-mt-60 w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 rounded-t-2xl transition print:p-2 print:hover:text-black print:cursor-default"
                 >
                   <span>{category}</span>
                   <span className="flex items-center gap-2 text-xs font-normal text-slate-600 print:hidden">

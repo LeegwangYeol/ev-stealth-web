@@ -29,6 +29,7 @@ from crawlers.base_crawler import (
     _has_unsafe_authority,
     _is_safe_client_url,
     _is_self_closing_attrs,
+    _iter_open_tags,
     _iter_tag_elements,
     _mask_comments_and_scripts,
     _normalize_limit,
@@ -829,21 +830,99 @@ class BobaeDreamCrawler(BaseCrawler):
 
         masked = _mask_comments_and_scripts(comment_html)
         cmt_id_re = re.compile(r"cmt_\d+", re.IGNORECASE)
-        # Pattern 1: <dd class="...comment..."> or <dd id="cmt_...">
-        comment_matches = _extract_balanced_from_masked(
+        cmt_cls_attr_re = re.compile(
+            r'(?<![\w-])class\s*=\s*(?:"[^"]*comment[^"]*"|\'[^\']*comment[^\']*\'|[^\s>]*comment[^\s>]*)',
+            re.IGNORECASE,
+        )
+        cmt_id_attr_re = re.compile(
+            r'(?<![\w-])id\s*=\s*(?:"cmt_\d+"|\'cmt_\d+\'|cmt_\d+(?=[\s>]|$))',
+            re.IGNORECASE,
+        )
+
+        # Scope to #cmt_list / .cmt_list / .comment_list or <dl> containing comment <dd> tags
+        comment_regions = _extract_balanced_from_masked(
             comment_html,
             masked,
-            "dd",
-            lambda attrs: _has_class_token(attrs, "comment", partial=True),
-            find_all=True,
+            "div",
+            lambda attrs: (
+                (_extract_attr_value(attrs, "id") or "").lower() == "cmt_list"
+                or _has_class_token(attrs, "cmt_list")
+                or _has_class_token(attrs, "comment_list")
+            ),
+            find_all=False,
         )
-        if not comment_matches:
-            comment_matches = _extract_balanced_from_masked(
+        if comment_regions:
+            comment_region = comment_regions[0]
+            region_masked = _mask_comments_and_scripts(comment_region)
+        else:
+            dl_matches = _extract_balanced_from_masked(
                 comment_html,
                 masked,
-                "dd",
-                lambda attrs: bool(cmt_id_re.fullmatch(_extract_attr_value(attrs, "id") or "")),
+                "dl",
+                lambda _attrs: True,
                 find_all=True,
+            )
+            matching_dls = [
+                dl
+                for dl in dl_matches
+                if cmt_cls_attr_re.search(dl) or cmt_id_attr_re.search(dl)
+            ]
+            if matching_dls:
+                comment_region = "\n".join(matching_dls)
+                region_masked = _mask_comments_and_scripts(comment_region)
+            else:
+                comment_region = comment_html
+                region_masked = masked
+
+        unclosed_dd_mode = "</dd>" not in region_masked.lower()
+        if unclosed_dd_mode:
+            first_dd_match = re.search(r"<dd(?=[\s>/])", region_masked, re.IGNORECASE)
+            if first_dd_match:
+                tail_stop = re.search(
+                    r"</dl\s*>|<footer(?=[\s>/])",
+                    region_masked[first_dd_match.start():],
+                    re.IGNORECASE,
+                )
+                if tail_stop:
+                    cutoff = first_dd_match.start() + tail_stop.start()
+                    comment_region = comment_region[:cutoff]
+                    region_masked = region_masked[:cutoff]
+
+        def _extract_unclosed_dd(
+            orig_region: str,
+            masked_region: str,
+            predicate: Any,
+        ) -> List[str]:
+            dd_tags = list(_iter_open_tags(masked_region, "dd"))
+            if not dd_tags:
+                return []
+            extracted: List[str] = []
+            region_len = len(orig_region)
+            for idx, (_tname, _t_start, body_start, attrs) in enumerate(dd_tags):
+                if _is_self_closing_attrs(attrs) or not predicate(attrs):
+                    continue
+                end_idx = dd_tags[idx + 1][1] if idx + 1 < len(dd_tags) else region_len
+                extracted.append(orig_region[body_start:end_idx])
+            return extracted
+
+        def _extract_dd_comments(predicate: Any) -> List[str]:
+            if unclosed_dd_mode:
+                return _extract_unclosed_dd(comment_region, region_masked, predicate)
+            return _extract_balanced_from_masked(
+                comment_region,
+                region_masked,
+                "dd",
+                predicate,
+                find_all=True,
+            )
+
+        # Pattern 1: <dd class="...comment..."> or <dd id="cmt_...">
+        comment_matches = _extract_dd_comments(
+            lambda attrs: _has_class_token(attrs, "comment", partial=True)
+        )
+        if not comment_matches:
+            comment_matches = _extract_dd_comments(
+                lambda attrs: bool(cmt_id_re.fullmatch(_extract_attr_value(attrs, "id") or ""))
             )
         if not comment_matches:
             # Pattern 2: comment body container (balanced for nested divs)
@@ -1219,7 +1298,7 @@ class BobaeDreamCrawler(BaseCrawler):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text:
+        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
             logger.warning(f"Failed to fetch BobaeDream post: {eff_url} (status: {status})")
             return self._fallback_cached_post(eff_url)
 
@@ -1311,7 +1390,7 @@ class BobaeDreamCrawler(BaseCrawler):
             if isinstance(text, (bytes, bytearray, memoryview)):
                 text = robust_decode(text)
 
-            if status != 200 or not text:
+            if status != 200 or not text or (isinstance(text, str) and not text.strip()):
                 logger.warning(f"Failed to fetch list for {board_code} page {page} (status: {status})")
                 break
 

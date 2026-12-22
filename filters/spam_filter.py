@@ -164,7 +164,7 @@ def matches_category_keyword(category: str, keyword: str, text_lower: str) -> bo
 # Pre-compiled inquiry patterns
 INQUIRY_REGEXES: List[re.Pattern[str]] = [
     re.compile(r"(?:나요|가요|까요)\s*[\?？]"),
-    re.compile(r"(?:나요|가요|까요)\s*$"),
+    re.compile(r"(?:(?<!\s)(?:(?<!소리)(?<!냄새)(?<!짜증)(?<!고장)나요|가요)|까요)\s*$"),
 ]
 
 # External news domains that indicate news shares
@@ -418,7 +418,7 @@ DEFECT_QUESTION_KEYWORDS: Tuple[str, ...] = (
     "급발진", "먹통", "블랙아웃", "물 새", "물이 흥건", "물 고이",
     "물 차", "경고등", "시동", "꺼짐", "수리비", "전손", "에러",
     "불통", "워터파크", "피쉬테일", "덜컹", "찌걱", "동력 상실",
-    "소음", "이음", "떨림", "진동", "통교체", "이상음", "고주파",
+    "소음", "이음", "떨림", "진동", "통교체", "이상음", "고주파", "냄새",
     "이명", "출력 저하", "제동 불량", "페달 먹통",
     "안 켜지", "안 켜져", "안 켜짐", "안 열려", "안 열리", "안 열림",
     "안 밟혀", "안 밟히", "안 밟힘",
@@ -552,7 +552,7 @@ class SpamFilter:
             if w == "전손"
             else ((_RE_DEFECT_GOJANG.search(text_lower) is not None) if w == "고장" else (w in text_lower))
             for w in (
-                "고장", "결함", "누수", "소음", "파손",
+                "고장", "결함", "누수", "소음", "파손", "냄새",
                 "경고등", "먹통", "단차", "터짐", "멈춤",
                 "방전", "화재", "전손", "통교체"
             )

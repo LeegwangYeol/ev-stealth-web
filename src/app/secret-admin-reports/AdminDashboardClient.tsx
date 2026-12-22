@@ -1398,9 +1398,9 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
           {/* Controls Row: Sort, View Mode, and Page Size */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Sort Selector */}
-            <div role="group" aria-label="결함 제보 정렬 기준" className="flex items-center gap-1.5">
+            <div role="group" aria-label="결함 제보 정렬 기준" className="flex flex-wrap items-center gap-1.5 max-w-full">
               <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">정렬:</span>
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-semibold">
+              <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-semibold">
                 <button
                   type="button"
                   aria-pressed={sortBy === 'critical'}
@@ -1708,7 +1708,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         <div className={viewMode === 'table' && filteredReports.length > 0 ? 'overflow-x-auto table-scroll-container rounded-2xl border border-slate-200 bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2' : 'sr-only'} tabIndex={viewMode === 'table' && filteredReports.length > 0 ? 0 : undefined} role={viewMode === 'table' && filteredReports.length > 0 ? 'region' : undefined} aria-label={viewMode === 'table' && filteredReports.length > 0 ? '결함 제보 요약 데이터 테이블' : undefined}>
           {viewMode === 'table' && filteredReports.length > 0 && (
             <>
-              <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 전체 제보 내역 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+              <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 전체 제보 내역 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
               <table aria-label="수집된 전기차 결함 제보 데이터 요약 표" className="w-full min-w-[760px] text-left text-xs text-slate-800 border-collapse">
                 <caption>
                   <span className="block px-4 py-2.5 text-left text-xs font-semibold text-slate-700 bg-slate-50 border-b border-slate-200">

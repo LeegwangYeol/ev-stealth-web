@@ -1026,7 +1026,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               </a>
               <a
                 href="#battery-directory"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-400 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               >
                 <span aria-hidden="true">🔋</span> 배터리 제조사 공개표
               </a>
@@ -1269,7 +1269,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     setCheckResult(null);
                     document.getElementById('vin-input')?.focus();
                   }}
-                  className="px-4 py-3 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                  className="px-4 py-3 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-500 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                 >
                   초기화
                 </button>
@@ -1277,47 +1277,49 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
             </form>
 
             {/* 1-Click Sample VIN Quick Selector Buttons */}
-            <div className="mt-6 pt-6 border-t border-slate-800/80">
-              <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  💡 차대번호가 기억나지 않으시나요? 예시 차대번호 1초 선택:
-                </span>
-                <span className="text-[11px] text-slate-300">실제 KDM 출고 규격</span>
+            {sampleVinPrefixes.length > 0 && (
+              <div className="mt-6 pt-6 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    💡 차대번호가 기억나지 않으시나요? 예시 차대번호 1초 선택:
+                  </span>
+                  <span className="text-[11px] text-slate-300">실제 KDM 출고 규격</span>
+                </div>
+                <div role="group" aria-label="실제 KDM 출고 규격 예시 차대번호 빠른 선택 목록" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  {sampleVinPrefixes.map((item, idx) => {
+                    const normalizedSample = normalizeVinInput(item.sample_full_vin, 17);
+                    const isSampleSelected = Boolean(normalizedSample) && vinInput === normalizedSample;
+                    const displayModelName = item.model_name || '차종 미상';
+                    const displayBrand = item.brand || '제조사 미상';
+                    const displayPrefix = `${item.prefix}...`;
+                    return (
+                      <button
+                        key={item.sample_full_vin || `${item.prefix}-${idx}`}
+                        type="button"
+                        aria-pressed={isSampleSelected}
+                        aria-label={`${displayModelName} ${displayBrand} ${displayPrefix} 샘플 차대번호(${item.sample_full_vin || '미등록'}) 자동 입력`}
+                        onClick={() => item.sample_full_vin && handleSelectSampleVin(item.sample_full_vin)}
+                        className={`p-2.5 rounded-lg border text-left transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 min-h-[44px] ${
+                          isSampleSelected
+                            ? 'bg-blue-950/60 border-blue-500 ring-1 ring-blue-500'
+                            : 'bg-slate-900 hover:bg-blue-900/40 border-slate-500 hover:border-blue-700'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold text-white group-hover:text-blue-300 truncate">
+                          {displayModelName}
+                        </span>
+                        <span className="block text-[10px] text-slate-300 truncate mt-0.5">
+                          {displayBrand}
+                        </span>
+                        <span className="block text-[10px] font-mono text-blue-300 truncate mt-1">
+                          {displayPrefix}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div role="group" aria-label="실제 KDM 출고 규격 예시 차대번호 빠른 선택 목록" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                {sampleVinPrefixes.map((item, idx) => {
-                  const normalizedSample = normalizeVinInput(item.sample_full_vin, 17);
-                  const isSampleSelected = Boolean(normalizedSample) && vinInput === normalizedSample;
-                  const displayModelName = item.model_name || '차종 미상';
-                  const displayBrand = item.brand || '제조사 미상';
-                  const displayPrefix = `${item.prefix}...`;
-                  return (
-                    <button
-                      key={item.sample_full_vin || `${item.prefix}-${idx}`}
-                      type="button"
-                      aria-pressed={isSampleSelected}
-                      aria-label={`${displayModelName} ${displayBrand} ${displayPrefix} 샘플 차대번호(${item.sample_full_vin || '미등록'}) 자동 입력`}
-                      onClick={() => item.sample_full_vin && handleSelectSampleVin(item.sample_full_vin)}
-                      className={`p-2.5 rounded-lg border text-left transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 min-h-[44px] ${
-                        isSampleSelected
-                          ? 'bg-blue-950/60 border-blue-500 ring-1 ring-blue-500'
-                          : 'bg-slate-900 hover:bg-blue-900/40 border-slate-500 hover:border-blue-700'
-                      }`}
-                    >
-                      <span className="block text-xs font-bold text-white group-hover:text-blue-300 truncate">
-                        {displayModelName}
-                      </span>
-                      <span className="block text-[10px] text-slate-300 truncate mt-0.5">
-                        {displayBrand}
-                      </span>
-                      <span className="block text-[10px] font-mono text-blue-300 truncate mt-1">
-                        {displayPrefix}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            )}
           </div>
 
           {/* MODE B Form */}
@@ -1435,6 +1437,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
             aria-live="polite"
             aria-atomic="true"
             aria-labelledby="search-result-heading"
+            style={checkResult ? { scrollMarginTop: 'calc(var(--header-height, 68px) + 1rem)' } : undefined}
             className={checkResult ? 'space-y-6 scroll-mt-24 focus:outline-none' : 'sr-only'}
           >
             {!checkResult ? (
@@ -1717,7 +1720,12 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
         </div>
 
         {/* 4. Battery Safety Directory (공개 배터리 제조사 및 지하주차장 안전 가이드) */}
-        <section id="battery-directory" aria-labelledby="battery-directory-heading" className="bg-slate-950 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-20">
+        <section
+          id="battery-directory"
+          aria-labelledby="battery-directory-heading"
+          style={{ scrollMarginTop: 'calc(var(--header-height, 68px) + 1rem)' }}
+          className="bg-slate-950 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24 md:scroll-mt-36"
+        >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 mb-1">

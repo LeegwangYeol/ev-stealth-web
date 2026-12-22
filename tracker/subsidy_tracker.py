@@ -1731,50 +1731,19 @@ class SubsidyTracker:
                 f"Invalid {label} schema: expected >= 17 distinct region identifiers, found {len(seen_region_ids)}"
             )
 
-    def load_cached_payload(
+    def _read_and_validate_cached_payload(
         self,
-        cache_path: Optional[Union[str, Path]] = None,
-        validate: Optional[bool] = None,
-        quarantine: Optional[bool] = None,
+        target_path: Path,
+        leaf_path: Path,
+        should_validate: bool,
         max_age_seconds: Optional[float] = None,
-    ) -> Optional[SubsidyPayload]:
-        """Load and validate cached SubsidyPayload snapshot with corrupted file resilience.
+    ) -> Tuple[Optional[SubsidyPayload], bool]:
+        """Read, parse, schema-validate, and TTL-check a cached snapshot.
 
-        Hardened against:
-        - Malformed/truncated JSON or invalid UTF-8 bytes.
-        - Non-dictionary or missing root keys.
-        - Invalid schema structures (non-list regions, missing categories).
-        - Quarantined / corrupted filename markers (.corrupted, .corrupt_).
-        - Degenerate cache states.
-
-        If corruption is detected:
-        - Logs warning.
-        - Quarantines or discards corrupted cache gracefully if quarantine is requested.
-        - Gracefully discards invalid payload in memory and returns None (triggering fresh baseline computation).
+        Returns (payload, is_non_corrupt_miss) where is_non_corrupt_miss is True when
+        the file is missing, symlinked, non-regular, or TTL-stale (and must NOT be quarantined).
+        Raises on corrupted JSON, invalid UTF-8, oversized payload, or schema failure.
         """
-        target_path = Path(cache_path) if cache_path else self.cache_fallback_path
-        if not target_path or "\x00" in str(target_path):
-            return None
-        try:
-            if os.path.islink(target_path):
-                logger.warning("Refusing to load symlink cache path %s", target_path)
-                return None
-            leaf_path = _resolve_leaf_target(target_path)
-            if os.path.islink(leaf_path):
-                logger.warning("Refusing to load symlink cache path %s", leaf_path)
-                return None
-            if not leaf_path.exists() or not leaf_path.is_file():
-                return None
-        except OSError:
-            return None
-
-        if is_corrupted_or_quarantined_filename(target_path) or is_corrupted_or_quarantined_filename(leaf_path):
-            logger.warning("Ignoring quarantined/corrupted cache path %s", target_path)
-            return None
-
-        should_validate = self.validate_cache if validate is None else bool(validate)
-        should_quarantine = self.quarantine_corrupted if quarantine is None else quarantine
-
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         if hasattr(os, "O_BINARY"):
             flags |= os.O_BINARY
@@ -1782,20 +1751,20 @@ class SubsidyTracker:
         try:
             fd = os.open(str(leaf_path), flags)
         except FileNotFoundError:
-            return None
+            return None, True
         except OSError as err:
             if err.errno == errno.ELOOP:
                 logger.warning("Refusing to follow symlink cache path %s", leaf_path)
-                return None
+                return None, True
             logger.warning("Failed to open cache %s: %s", target_path, err)
-            return None
+            return None, True
 
         try:
             logger.info("Loading cached snapshot from %s", target_path)
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
                 logger.warning("Refusing non-regular cache file %s", target_path)
-                return None
+                return None, True
             file_size = st.st_size
             if file_size > MAX_CACHE_BYTES:
                 raise ValueError(
@@ -1883,7 +1852,7 @@ class SubsidyTracker:
                         target_path,
                         ttl_val,
                     )
-                    return None
+                    return None, True
                 iso_gen = (gen_str[:-1] + "+00:00") if gen_str.endswith(("Z", "z")) else gen_str
                 try:
                     parsed_gen = datetime.fromisoformat(iso_gen)
@@ -1893,7 +1862,7 @@ class SubsidyTracker:
                         target_path,
                         gen_str,
                     )
-                    return None
+                    return None, True
                 if parsed_gen.tzinfo is None:
                     parsed_gen = parsed_gen.replace(tzinfo=timezone.utc)
                 age_sec = (datetime.now(timezone.utc) - parsed_gen).total_seconds()
@@ -1904,8 +1873,129 @@ class SubsidyTracker:
                         age_sec,
                         ttl_val,
                     )
-                    return None
+                    return None, True
 
+            return payload, False
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    def _recheck_or_quarantine_fallback(
+        self,
+        cache_path: Union[str, Path],
+        should_quarantine: bool,
+    ) -> Optional[SubsidyPayload]:
+        """Acquire FileLock on cache_path and re-validate before quarantining corrupted fallback."""
+        if not should_quarantine or not cache_path:
+            return None
+        target_path = Path(cache_path)
+        if "\x00" in str(target_path) or os.path.islink(target_path):
+            return None
+        try:
+            leaf_p = _resolve_leaf_target(target_path)
+        except (OSError, ValueError):
+            return None
+        if os.path.islink(leaf_p):
+            return None
+        lock_file = get_lock_path(leaf_p)
+        try:
+            with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
+                if not getattr(lock, "acquired", True):
+                    logger.warning("Failed to acquire lock to quarantine fallback cache %s", leaf_p)
+                    return None
+                if os.path.islink(target_path):
+                    return None
+                rechecked_leaf = _resolve_leaf_target(target_path)
+                if (
+                    os.path.islink(rechecked_leaf)
+                    or not rechecked_leaf.exists()
+                    or not rechecked_leaf.is_file()
+                    or is_corrupted_or_quarantined_filename(target_path)
+                    or is_corrupted_or_quarantined_filename(rechecked_leaf)
+                ):
+                    return None
+                try:
+                    candidate, is_miss = self._read_and_validate_cached_payload(
+                        target_path=target_path,
+                        leaf_path=rechecked_leaf,
+                        should_validate=True,
+                        max_age_seconds=self.cache_max_age_seconds,
+                    )
+                    if is_miss or candidate is None:
+                        return None
+                    self._validate_regions_schema(candidate.regions, label="cache")
+                    if getattr(candidate.metadata, "policy_year", 2026) != 2026:
+                        raise ValueError(
+                            f"Invalid cache policy_year: expected 2026, got {getattr(candidate.metadata, 'policy_year', None)!r}"
+                        )
+                    for idx, r in enumerate(candidate.regions):
+                        candidate.regions[idx] = self.update_region_metrics(r)
+                    candidate.nationwide_summary = self.compute_nationwide_summary(candidate.regions)
+                    self._normalize_payload_collections(candidate)
+                    if not str(getattr(candidate.metadata, "generated_at", "") or "").strip():
+                        candidate.metadata.generated_at = datetime.now(timezone.utc).isoformat()
+                    return candidate
+                except Exception:
+                    self.quarantine_corrupted_cache(target_path)
+                    return None
+        except OSError as exc:
+            logger.warning("Failed lock check before quarantining fallback cache %s: %s", leaf_p, exc)
+            return None
+
+    def load_cached_payload(
+        self,
+        cache_path: Optional[Union[str, Path]] = None,
+        validate: Optional[bool] = None,
+        quarantine: Optional[bool] = None,
+        max_age_seconds: Optional[float] = None,
+    ) -> Optional[SubsidyPayload]:
+        """Load and validate cached SubsidyPayload snapshot with corrupted file resilience.
+
+        Hardened against:
+        - Malformed/truncated JSON or invalid UTF-8 bytes.
+        - Non-dictionary or missing root keys.
+        - Invalid schema structures (non-list regions, missing categories).
+        - Quarantined / corrupted filename markers (.corrupted, .corrupt_).
+        - Degenerate cache states.
+
+        If corruption is detected:
+        - Logs warning.
+        - Quarantines or discards corrupted cache gracefully if quarantine is requested.
+        - Gracefully discards invalid payload in memory and returns None (triggering fresh baseline computation).
+        """
+        target_path = Path(cache_path) if cache_path else self.cache_fallback_path
+        if not target_path or "\x00" in str(target_path):
+            return None
+        try:
+            if os.path.islink(target_path):
+                logger.warning("Refusing to load symlink cache path %s", target_path)
+                return None
+            leaf_path = _resolve_leaf_target(target_path)
+            if os.path.islink(leaf_path):
+                logger.warning("Refusing to load symlink cache path %s", leaf_path)
+                return None
+            if not leaf_path.exists() or not leaf_path.is_file():
+                return None
+        except OSError:
+            return None
+
+        if is_corrupted_or_quarantined_filename(target_path) or is_corrupted_or_quarantined_filename(leaf_path):
+            logger.warning("Ignoring quarantined/corrupted cache path %s", target_path)
+            return None
+
+        should_validate = self.validate_cache if validate is None else bool(validate)
+        should_quarantine = self.quarantine_corrupted if quarantine is None else quarantine
+
+        try:
+            payload, _ = self._read_and_validate_cached_payload(
+                target_path=target_path,
+                leaf_path=leaf_path,
+                should_validate=should_validate,
+                max_age_seconds=max_age_seconds,
+            )
             return payload
         except Exception as e:
             logger.warning(
@@ -1914,14 +2004,43 @@ class SubsidyTracker:
                 e,
             )
             if should_quarantine:
-                self.quarantine_corrupted_cache(target_path)
-            return None
-        finally:
-            if fd != -1:
+                lock_file = get_lock_path(leaf_path)
                 try:
-                    os.close(fd)
-                except OSError:
-                    pass
+                    with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
+                        if not getattr(lock, "acquired", True):
+                            logger.warning(
+                                "Failed to acquire lock to quarantine corrupted cache file %s",
+                                leaf_path,
+                            )
+                            return None
+                        if os.path.islink(target_path):
+                            return None
+                        rechecked_leaf = _resolve_leaf_target(target_path)
+                        if (
+                            os.path.islink(rechecked_leaf)
+                            or not rechecked_leaf.exists()
+                            or not rechecked_leaf.is_file()
+                            or is_corrupted_or_quarantined_filename(target_path)
+                            or is_corrupted_or_quarantined_filename(rechecked_leaf)
+                        ):
+                            return None
+                        try:
+                            repaired_payload, _ = self._read_and_validate_cached_payload(
+                                target_path=target_path,
+                                leaf_path=rechecked_leaf,
+                                should_validate=should_validate,
+                                max_age_seconds=max_age_seconds,
+                            )
+                            return repaired_payload
+                        except Exception:
+                            self.quarantine_corrupted_cache(target_path)
+                except OSError as lock_exc:
+                    logger.warning(
+                        "Failed lock check before quarantining corrupted cache %s: %s",
+                        leaf_path,
+                        lock_exc,
+                    )
+            return None
 
     def _normalize_payload_collections(self, payload: SubsidyPayload) -> None:
         """Ensure trajectory sorting/dedup, non-empty baseline collections, and metadata counts."""
@@ -2029,10 +2148,17 @@ class SubsidyTracker:
                     "Cached fallback payload failed validation: %s. Falling back to baseline.",
                     e,
                 )
-                if should_quarantine and self.cache_fallback_path:
-                    self.quarantine_corrupted_cache(self.cache_fallback_path)
-                payload = None
-                used_cached_payload = False
+                repaired = (
+                    self._recheck_or_quarantine_fallback(self.cache_fallback_path, should_quarantine)
+                    if (should_quarantine and self.cache_fallback_path)
+                    else None
+                )
+                if repaired is not None:
+                    payload = repaired
+                    used_cached_payload = True
+                else:
+                    payload = None
+                    used_cached_payload = False
 
         if payload is None:
             logger.info("Generating authoritative 2026 baseline dataset.")
@@ -2048,14 +2174,20 @@ class SubsidyTracker:
                 payload.metadata.generated_at = datetime.now(timezone.utc).isoformat()
         except Exception as e:
             logger.warning("Structural anomaly updating region metrics: %s. Guaranteeing safe baseline fallback.", e)
-            if should_quarantine and self.cache_fallback_path:
-                self.quarantine_corrupted_cache(self.cache_fallback_path)
-            payload = build_initial_baseline()
-            for idx, r in enumerate(payload.regions):
-                payload.regions[idx] = self.update_region_metrics(r)
-            payload.nationwide_summary = self.compute_nationwide_summary(payload.regions)
-            self._normalize_payload_collections(payload)
-            payload.metadata.generated_at = datetime.now(timezone.utc).isoformat()
+            repaired = (
+                self._recheck_or_quarantine_fallback(self.cache_fallback_path, should_quarantine)
+                if (used_cached_payload and should_quarantine and self.cache_fallback_path)
+                else None
+            )
+            if repaired is not None:
+                payload = repaired
+            else:
+                payload = build_initial_baseline()
+                for idx, r in enumerate(payload.regions):
+                    payload.regions[idx] = self.update_region_metrics(r)
+                payload.nationwide_summary = self.compute_nationwide_summary(payload.regions)
+                self._normalize_payload_collections(payload)
+                payload.metadata.generated_at = datetime.now(timezone.utc).isoformat()
 
         return payload, True
 

@@ -260,10 +260,10 @@ class BlindScraper:
             if not m:
                 break
             if m.group(0) == "<!--":
-                if last_comment_end == -1 or m.end() > last_comment_end:
+                if last_comment_end == -1 or m.start() + 2 > last_comment_end:
                     pos = m.end()
                     continue
-                end_c = html_content.find("-->", m.end())
+                end_c = html_content.find("-->", m.start() + 2)
                 if end_c == -1:
                     pos = m.end()
                     continue

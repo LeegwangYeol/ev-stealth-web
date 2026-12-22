@@ -2376,10 +2376,10 @@ def extract_balanced_tag_content(
             break
         tok = tm.group(0)
         if tok == "<!--":
-            if last_comment_end == -1 or tm.end() > last_comment_end:
+            if last_comment_end == -1 or tm.start() + 2 > last_comment_end:
                 pos = tm.end()
                 continue
-            end_c = html_content.find("-->", tm.end())
+            end_c = html_content.find("-->", tm.start() + 2)
             pos = (end_c + 3) if end_c != -1 else tm.end()
             continue
         gt_idx = _find_tag_end(html_content, tm.end())
@@ -2720,11 +2720,11 @@ def _strip_comments_and_scripts_linear(html_str: str) -> str:
             break
         tag_group = m.group(1)
         if tag_group is None:
-            if last_comment_end == -1 or m.end() > last_comment_end:
+            if last_comment_end == -1 or m.start() + 2 > last_comment_end:
                 parts.append(html_str[pos:m.end()])
                 pos = m.end()
                 continue
-            end_idx = html_str.find("-->", m.end())
+            end_idx = html_str.find("-->", m.start() + 2)
             if end_idx == -1:
                 parts.append(html_str[pos:m.end()])
                 pos = m.end()

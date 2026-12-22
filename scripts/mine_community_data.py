@@ -346,14 +346,15 @@ class CommunityDataMiningOrchestrator:
                 rec_id = str(rec_dict.get("id") or "").strip()
                 rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
                 rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
+                if rec_id and rec_id in seen_ids:
+                    return False
+                has_fb = bool(rec_url and rec_quote)
+                fb_key = (rec_url, rec_quote)
+                if (has_fb or not rec_id) and fb_key in seen_fallback:
+                    return False
                 if rec_id:
-                    if rec_id in seen_ids:
-                        return False
                     seen_ids.add(rec_id)
-                else:
-                    fb_key = (rec_url, rec_quote)
-                    if fb_key in seen_fallback:
-                        return False
+                if has_fb or not rec_id:
                     seen_fallback.add(fb_key)
                 merged_records.append(rec_dict)
                 return True

@@ -369,7 +369,7 @@ class CrossAggregator:
         """Segment vehicle models, calculate defect distributions, and compute Mean DSI."""
         vehicle_groups = defaultdict(lambda: {
             "count": 0,
-            "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0},
+            "category_counts": {"parking": 0, "charging": 0, "rain_driving": 0, "hill_climbing": 0, "repair_as": 0},
             "dsi_sum": 0.0,
             "complaint_counts": Counter(),
             "segment": "Passenger EV",

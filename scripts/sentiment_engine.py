@@ -279,17 +279,27 @@ class SentimentEngine:
 
     def _lookup_predicate_polarity(self, stem: str, raw: str) -> Optional[float]:
         """Look up polarity for a negated_predicate, falling back to longest lexicon prefix."""
-        pol = self.POLARITY_LEXICON.get(stem, self.POLARITY_LEXICON.get(raw))
+        pol = self._lookup_polarity(stem, raw)
         if pol is not None:
             return pol
-        best_key = ""
+        best_score: Tuple[int, int] = (0, 0)
+        best_pol: Optional[float] = None
         for candidate in (stem, raw):
             if not candidate:
                 continue
-            for key in self.POLARITY_LEXICON:
-                if len(key) >= 2 and candidate.startswith(key) and len(key) > len(best_key):
-                    best_key = key
-        return self.POLARITY_LEXICON.get(best_key) if best_key else None
+            cand_variants = [candidate]
+            cand_compact = candidate.replace(" ", "")
+            if cand_compact and cand_compact != candidate:
+                cand_variants.append(cand_compact)
+            for cand in cand_variants:
+                for lex in (self.POLARITY_LEXICON, self._polarity_compact):
+                    for key, val in lex.items():
+                        if len(key) >= 2 and cand.startswith(key):
+                            key_score = (len(key.replace(" ", "")), len(key))
+                            if key_score > best_score:
+                                best_score = key_score
+                                best_pol = val
+        return best_pol
 
     def _update_intensifier(self, raw: str, stem: str, current_multiplier: float) -> Optional[float]:
         """Return updated multiplier if token is an intensifier/diminisher, else None."""

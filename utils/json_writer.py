@@ -429,7 +429,9 @@ def write_daily_reports(
     dir_path.mkdir(parents=True, exist_ok=True)
     lock_file = get_lock_path(dest_path)
 
-    with FileLock(lock_file):
+    with FileLock(lock_file, fail_on_timeout=True) as lock:
+        if not getattr(lock, "acquired", True):
+            raise TimeoutError(f"Failed to acquire file lock for {dest_path}")
         if os.path.islink(dest_path):
             raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest_path}")
         if complaints is None or not isinstance(complaints, Iterable) or isinstance(complaints, (str, bytes, bytearray)):
@@ -626,7 +628,7 @@ def read_daily_reports(
 
     if quarantine_corrupted:
         lock_file = get_lock_path(p)
-        with FileLock(lock_file, timeout=5.0, fail_on_timeout=False):
+        with FileLock(lock_file, timeout=5.0, fail_on_timeout=False) as lock:
             if os.path.islink(p) or not p.exists() or p.is_dir():
                 return {"reports": [], "statistics": {}}
             try:
@@ -634,10 +636,12 @@ def read_daily_reports(
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     return {"reports": [], "statistics": {}}
-                quarantine_corrupted_file(p)
+                if getattr(lock, "acquired", False):
+                    quarantine_corrupted_file(p)
                 return {"reports": [], "statistics": {}}
             except (json.JSONDecodeError, ValueError, TypeError, RecursionError):
-                quarantine_corrupted_file(p)
+                if getattr(lock, "acquired", False):
+                    quarantine_corrupted_file(p)
                 return {"reports": [], "statistics": {}}
     else:
         try:

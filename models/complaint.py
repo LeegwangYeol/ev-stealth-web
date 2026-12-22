@@ -544,7 +544,7 @@ class RawPost:
             return data
         if isinstance(data, (str, bytes, bytearray)):
             try:
-                parsed = json.loads(data)
+                parsed = json.loads(data, parse_constant=_reject_json_constant)
                 if isinstance(parsed, dict):
                     data = parsed
                 else:
@@ -748,9 +748,12 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
         if dc_is_blank and raw_c is not None and not isinstance(raw_c, str):
             return False, f"Invalid type for category: {type(raw_c).__name__}"
         cat = raw_c if dc_is_blank else raw_dc
-        if ((isinstance(entry, Mapping) and "defect_category" in entry) or hasattr(entry, "defect_category")) and (
-            cat is None or not str(cat).strip()
-        ):
+        has_cat_field = (
+            (isinstance(entry, Mapping) and ("defect_category" in entry or "category" in entry))
+            or hasattr(entry, "defect_category")
+            or hasattr(entry, "category")
+        )
+        if has_cat_field and (cat is None or not str(cat).strip()):
             return False, "Missing or empty defect_category"
         if cat is not None and str(cat).strip():
             s_cat_nfc = unicodedata.normalize("NFC", str(cat)).strip()
@@ -770,18 +773,17 @@ def validate_report_entry(entry: Any, strict: bool = False) -> Tuple[bool, str]:
         if raw_dsi is not None:
             if not isinstance(raw_dsi, (Mapping, DSIBreakdown)):
                 return False, f"Invalid dsi_breakdown type: {type(raw_dsi).__name__}"
-            if isinstance(raw_dsi, Mapping):
-                for dim in ("safety", "functional", "economic", "social", "convenience"):
-                    dv = raw_dsi.get(dim)
-                    if dv is not None:
-                        if isinstance(dv, bool):
-                            return False, f"Invalid bool value for dsi_breakdown.{dim}"
-                        try:
-                            fdv = float(dv)
-                        except (ValueError, TypeError, OverflowError):
-                            return False, f"Non-numeric value for dsi_breakdown.{dim}"
-                        if math.isnan(fdv) or math.isinf(fdv) or fdv < 0.0 or fdv > 10.0:
-                            return False, f"Invalid value {fdv} for dsi_breakdown.{dim}"
+            for dim in ("safety", "functional", "economic", "social", "convenience"):
+                dv = raw_dsi.get(dim) if isinstance(raw_dsi, Mapping) else getattr(raw_dsi, dim, None)
+                if dv is not None:
+                    if isinstance(dv, bool):
+                        return False, f"Invalid bool value for dsi_breakdown.{dim}"
+                    try:
+                        fdv = float(dv)
+                    except (ValueError, TypeError, OverflowError):
+                        return False, f"Non-numeric value for dsi_breakdown.{dim}"
+                    if math.isnan(fdv) or math.isinf(fdv) or fdv < 0.0 or fdv > 10.0:
+                        return False, f"Invalid value {fdv} for dsi_breakdown.{dim}"
 
     return True, ""
 
@@ -1128,7 +1130,7 @@ class ComplaintRecord:
 
         if isinstance(data, (str, bytes, bytearray)):
             try:
-                parsed = json.loads(data)
+                parsed = json.loads(data, parse_constant=_reject_json_constant)
                 data = parsed if isinstance(parsed, dict) else {}
             except Exception as e:
                 if strict:
@@ -1683,7 +1685,7 @@ class DailyReportPayload:
         # Handle raw JSON string or bytes input gracefully
         if isinstance(data, (str, bytes, bytearray)):
             try:
-                parsed_data = json.loads(data)
+                parsed_data = json.loads(data, parse_constant=_reject_json_constant)
                 if isinstance(parsed_data, dict):
                     data = parsed_data
                 else:

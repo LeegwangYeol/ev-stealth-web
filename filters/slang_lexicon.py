@@ -1658,7 +1658,7 @@ _RE_TCAM_KO: re.Pattern[str] = re.compile(r"(?<![가-힣])티캠")
 _RE_BOUNDED_ICCU: re.Pattern[str] = re.compile(r"(?<![a-zA-Z0-9])iccu(?![a-zA-Z])", re.IGNORECASE)
 _RE_BOUNDED_V2L: re.Pattern[str] = re.compile(r"(?<![a-zA-Z0-9])v2l(?![a-zA-Z])", re.IGNORECASE)
 _RE_MEGI: re.Pattern[str] = re.compile(r"(?<![헤해꾸꼬도])메기(?!탕|매운탕|찜|구이)")
-_RE_WATER_LEAK: re.Pattern[str] = re.compile(r"(?<![가-힣])물\s*(?:차|찼|새|샜|고이)")
+_RE_WATER_LEAK: re.Pattern[str] = re.compile(r"(?<![가-힣])물\s*(?:차|찼|참|새|샜|샌|샙|고이|고여|고였)")
 _RE_DEFECT_GOJANG: re.Pattern[str] = re.compile(r"(?<![출입])고장")
 _RE_DEFECT_IEUM: re.Pattern[str] = re.compile(r"이음(?!새)")
 

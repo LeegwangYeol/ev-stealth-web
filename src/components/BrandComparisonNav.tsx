@@ -61,7 +61,7 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
         <Link
           href="/"
           prefetch={false}
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-semibold transition border border-slate-200/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white min-h-[44px] min-w-[44px]"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-semibold transition border border-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white min-h-[44px] min-w-[44px]"
           aria-label="전체 가이드 홈으로 돌아가기"
         >
           <svg
@@ -81,7 +81,7 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
       {/* Brand Switcher Nav Tabs */}
       <nav
         aria-label="제조사별 결함 가이드 빠른 전환"
-        className="p-0.5 bg-slate-100/90 rounded-2xl border border-slate-200 shadow-inner max-w-full"
+        className="p-0.5 bg-slate-100/90 rounded-2xl border border-slate-500 shadow-inner max-w-full"
       >
         <ul className="flex table-scroll-container gap-1.5 list-none p-1.5 m-0 w-full max-w-full overflow-x-auto" role="list">
           {BRAND_PAGES.map((brand) => {
@@ -101,7 +101,7 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
                   className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                     isActive
                       ? 'bg-blue-600 text-white shadow-sm border border-blue-700 focus-visible:ring-slate-900'
-                      : 'bg-white text-slate-700 hover:bg-slate-50 hover:text-blue-700 border border-slate-200/80 focus-visible:ring-blue-600'
+                      : 'bg-white text-slate-700 hover:bg-slate-50 hover:text-blue-700 border border-slate-500 focus-visible:ring-blue-600'
                   }`}
                 >
                   <span aria-hidden="true" className="text-base">{brand.icon}</span>
@@ -156,7 +156,7 @@ export const OtherBrandsCrossNav = memo(function OtherBrandsCrossNav({
               href={brand.href}
               prefetch={false}
               aria-label={`${brand.label}${brand.badge ? ` ${brand.badge}` : ''} 가이드 보기 (연식별 결함)`}
-              className="w-full group p-3 sm:p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:shadow-md transition flex flex-col justify-between gap-2 min-h-[72px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+              className="w-full group p-3 sm:p-4 rounded-xl border border-slate-500 bg-white hover:border-blue-600 hover:shadow-md transition flex flex-col justify-between gap-2 min-h-[72px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-2 min-w-0">

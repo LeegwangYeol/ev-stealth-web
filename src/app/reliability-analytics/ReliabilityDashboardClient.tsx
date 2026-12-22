@@ -1127,6 +1127,17 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [hasHoveredCell, activeChartTab, handleCloseCell]);
 
+  const focusRadarAxisWithoutTooltip = useCallback((targetId: string) => {
+    const axisEl = document.getElementById(targetId);
+    if (!axisEl) return;
+    suppressRadarTooltipOnFocusRef.current = true;
+    try {
+      axisEl.focus();
+    } finally {
+      suppressRadarTooltipOnFocusRef.current = false;
+    }
+  }, []);
+
   // Escape key listener to unpin active radar category
   const hasActiveRadar = Boolean(pinnedRadarCategory || hoveredRadarCategory);
   useEffect(() => {
@@ -1142,21 +1153,13 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
         setPinnedRadarCategory(null);
         setHoveredRadarCategory(null);
         if (wasInTooltip && returnFocusId) {
-          const axisEl = document.getElementById(returnFocusId);
-          if (axisEl) {
-            suppressRadarTooltipOnFocusRef.current = true;
-            try {
-              axisEl.focus();
-            } finally {
-              suppressRadarTooltipOnFocusRef.current = false;
-            }
-          }
+          focusRadarAxisWithoutTooltip(returnFocusId);
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasActiveRadar, activeChartTab, activeRadarCode]);
+  }, [hasActiveRadar, activeChartTab, activeRadarCode, focusRadarAxisWithoutTooltip]);
 
   // Escape key listener to dismiss hovered SVG brand detail card
   const hoveredSvgBrandId = hoveredSvgBrand?.id || null;
@@ -2227,7 +2230,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                                 const targetId = `radar-axis-${activeRadarItem.code}`;
                                 setPinnedRadarCategory(null);
                                 setHoveredRadarCategory(null);
-                                document.getElementById(targetId)?.focus();
+                                focusRadarAxisWithoutTooltip(targetId);
                               }}
                               aria-label={`${activeRadarItem.label} 상세 고정 해제`}
                               className="min-h-[44px] min-w-[44px] px-2.5 py-1 inline-flex items-center justify-center rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"

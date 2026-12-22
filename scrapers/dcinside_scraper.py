@@ -638,7 +638,12 @@ class DCInsideScraper:
         if not title:
             raw_doc_title = clean_html_text(extract_first_balanced_tag(html_content, "title", lambda _a: True))
             if raw_doc_title:
-                title = re.sub(r"\s*[-|:]\s*(?:디시인사이드|[^-]+갤러리)\s*$", "", raw_doc_title).strip()
+                title = re.sub(
+                    r"[-|:](?=[^-\n|:]*(?:갤러리|디시인사이드|dcinside))[^-\n|:]*$",
+                    "",
+                    raw_doc_title,
+                    flags=re.IGNORECASE,
+                ).strip()
 
         # Author / IP Badge extraction
         author_badge = ""

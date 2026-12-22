@@ -1393,7 +1393,7 @@ class DCInsideCrawler(BaseCrawler):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text:
+        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
             # If rate-limited (HTTP 429) or circuit breaker fast-fail (HTTP 503 / OPEN), degrade without hammering mobile endpoint
             if status in (429, 503) or self.is_circuit_open(eff_url):
                 logger.warning(f"Rate-limited or circuit-open (HTTP {status}) fetching DCInside post: {eff_url}. Degrading gracefully.")
@@ -1428,7 +1428,7 @@ class DCInsideCrawler(BaseCrawler):
                         if m_status == 429:
                             logger.warning(f"Rate-limited (HTTP 429) on DCInside mobile fallback ({mobile_url}).")
                             return self._fallback_cached_post(eff_url)
-                        if m_status == 200 and m_text:
+                        if m_status == 200 and m_text and (not isinstance(m_text, str) or m_text.strip()):
                             m_blocked, m_reason = is_deleted_or_restricted(m_text)
                             if m_blocked:
                                 logger.warning(f"DCInside mobile post {mobile_url} is unavailable ({m_reason})")
@@ -1571,7 +1571,7 @@ class DCInsideCrawler(BaseCrawler):
             if isinstance(text, (bytes, bytearray, memoryview)):
                 text = robust_decode(text)
 
-            if status != 200 or not text:
+            if status != 200 or not text or (isinstance(text, str) and not text.strip()):
                 logger.warning(f"Failed to fetch list for DC [{gallery_id}] page {page} (status: {status})")
                 break
 

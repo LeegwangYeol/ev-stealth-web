@@ -581,7 +581,7 @@ export function copySafeOwnFields<T extends object>(source: T): T {
   return out as T;
 }
 
-function normalizeYearEvaluation(y: YearEvaluation, fallbackDsi = 0): YearEvaluation {
+function normalizeYearEvaluation(y: YearEvaluation, fallbackDsi = 50.0): YearEvaluation {
   const parsedYear = parseFiniteNumber(y.year);
   const parsedIncident = parseFiniteNumber(y.incident_rate);
   return {
@@ -613,12 +613,12 @@ function enrichModelItem(brand: BrandReliability, model: ModelReliability): Enri
     segment: typeof model.segment === 'string' ? model.segment : '',
     brand_id: modelBrandId ? modelBrandId : safeBrandId,
     overall_grade: sanitizeGrade(model.overall_grade),
-    avg_dsi: normalizeReliabilityScore(model.avg_dsi, 0),
+    avg_dsi: normalizeReliabilityScore(model.avg_dsi, 50.0),
     top_category: sanitizeCategoryKey(model.top_category),
     year_evaluations: Array.isArray(model.year_evaluations)
       ? model.year_evaluations
           .filter((y): y is YearEvaluation => isPlainRecord(y))
-          .map((y) => normalizeYearEvaluation(y, 0))
+          .map((y) => normalizeYearEvaluation(y, 50.0))
       : [],
     brand_name_ko: typeof brand.name_ko === 'string' ? brand.name_ko : '',
     brand_name_en: typeof brand.name_en === 'string' ? brand.name_en : '',
@@ -852,7 +852,7 @@ export function getDefectsForModel(
     .filter((y): y is YearEvaluation =>
       Boolean(isPlainRecord(y) && typeof y.verdict === 'string' && y.verdict.trim())
     )
-    .map((y) => normalizeYearEvaluation(y, 0));
+    .map((y) => normalizeYearEvaluation(y, 50.0));
 }
 
 const SHORT_ASCII_BRAND_REGEX_CACHE = new Map<string, RegExp>();
