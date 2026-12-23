@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface ErrorProps {
   error: Error & { digest?: string };
@@ -10,6 +11,7 @@ interface ErrorProps {
 
 export default function HyundaiKiaGuideError({ error, reset }: ErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled Hyundai/Kia Guide route error:', error);
@@ -18,13 +20,14 @@ export default function HyundaiKiaGuideError({ error, reset }: ErrorProps) {
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        if (typeof reset === 'function') {
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
           reset();
-        } else if (typeof window !== 'undefined') {
-          window.location.reload();
-        }
-      });
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -91,7 +94,7 @@ export default function HyundaiKiaGuideError({ error, reset }: ErrorProps) {
             type="button"
             onClick={handleReload}
             aria-label="페이지 새로고침"
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🔃</span> 새로고침
           </button>
@@ -99,7 +102,7 @@ export default function HyundaiKiaGuideError({ error, reset }: ErrorProps) {
             href="/"
             prefetch={false}
             aria-label="메인 홈으로 이동"
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
             <span aria-hidden="true">🏠</span> 홈으로 이동
           </Link>

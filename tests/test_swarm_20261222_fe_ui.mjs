@@ -298,3 +298,57 @@ test('AdminDashboardClient & error.tsx: colorScheme light, dedup/URL memoization
     'error.tsx must call router.refresh() alongside reset() and expose focus-visible ring on alert container'
   );
 });
+
+test('Cross-file Phase 3 hardening: brand error boundaries, resolveSiteUrl, Suspense loading parity, and URL/SSR guards', async () => {
+  const brandErrorRoutes = ['2026-latest', 'hyundai-kia', 'tesla', 'byd', 'global-brands'];
+  for (const route of brandErrorRoutes) {
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app', route, 'error.tsx'), 'utf-8');
+    assert.ok(
+      src.includes('useRouter') && src.includes('router.refresh()'),
+      `${route}/error.tsx must call router.refresh() alongside reset()`
+    );
+    assert.equal(
+      (src.match(/border-slate-500/g) || []).length >= 2,
+      true,
+      `${route}/error.tsx secondary controls must use WCAG 1.4.11 border-slate-500`
+    );
+  }
+
+  const { resolveSiteUrl } = await import('../src/lib/sanitizeUrl.ts');
+  assert.equal(resolveSiteUrl('https://example.com/subpath/'), 'https://example.com');
+  assert.equal(resolveSiteUrl('javascript:alert(1)'), 'https://ev-stealth-web.vercel.app');
+  assert.equal(resolveSiteUrl('https://user:pass@example.com'), 'https://ev-stealth-web.vercel.app');
+
+  for (const [route, loadingName] of [
+    ['subsidy-tracker', 'SubsidyTrackerLoading'],
+    ['recall-portal', 'RecallPortalLoading'],
+    ['reliability-analytics', 'ReliabilityAnalyticsLoading'],
+  ]) {
+    const pageSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app', route, 'page.tsx'), 'utf-8');
+    assert.ok(
+      pageSrc.includes(`<Suspense fallback={<${loadingName} />}>`),
+      `${route}/page.tsx must use ${loadingName} for Suspense fallback parity`
+    );
+  }
+  const pdiPageSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app/pdi-checklist/page.tsx'), 'utf-8');
+  assert.ok(pdiPageSrc.includes('resolveSiteUrl('), 'pdi-checklist/page.tsx must validate NEXT_PUBLIC_SITE_URL via resolveSiteUrl');
+
+  const getRecallSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src/lib/getRecallData.ts'), 'utf-8');
+  assert.ok(
+    getRecallSrc.includes("sanitizeWhitelistedUrl(r.official_link, ['government', 'manufacturer', 'internal'])"),
+    'getRecallData.ts must whitelist official_link domains'
+  );
+
+  assert.ok(
+    adminClientSrc.includes('const safeUrl = sanitizeReportUrl(url);') &&
+      adminClientSrc.includes('Boolean(precomputedIsExternal) && isExternalUrl(safeUrl)'),
+    'AdminDashboardClient.getSourceBadge must always sanitize url even when precomputedIsExternal is provided'
+  );
+
+  assert.ok(
+    subsidyClientSrc.includes('useIsomorphicLayoutEffect') &&
+      !subsidyClientSrc.includes('setSelectedModelId(canonical || urlModel)') &&
+      !subsidyClientSrc.includes('setSelectedRegionId(canonical || urlRegion)'),
+    'SubsidyTrackerClient must use useIsomorphicLayoutEffect and ignore unmatched query params'
+  );
+});

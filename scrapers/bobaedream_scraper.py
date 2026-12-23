@@ -25,6 +25,8 @@ from scrapers.common_utils import (
     COMMON_VEHICLE_PATTERNS,
     ComplaintRecord,
     SafeHttpClient,
+    _find_tag_end,
+    _is_self_closing_attrs,
     _strip_lone_surrogates,
     attrs_has_class,
     bounded_cache_set,
@@ -41,6 +43,7 @@ from scrapers.common_utils import (
     extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
+    normalize_max_pages,
     is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
@@ -184,10 +187,7 @@ class BobaedreamScraper:
         clean_s_key = _strip_lone_surrogates(str(s_key or "")).strip() or "sub_bod"
         safe_code = urllib.parse.quote(clean_code, safe="")
         safe_s_key = urllib.parse.quote(clean_s_key, safe="")
-        try:
-            eff_pages = max(1, int(max_pages))
-        except (ValueError, TypeError, OverflowError):
-            eff_pages = 1
+        eff_pages = normalize_max_pages(max_pages, default=1)
 
         seen_nos = set()
         for page in range(1, eff_pages + 1):
@@ -199,14 +199,19 @@ class BobaedreamScraper:
             search_url = f"{BOBAE_LIST_URL}?code={safe_code}&s_cate=&s_key={safe_s_key}&search={encoded_kw}&page={page}"
             logger.info(f"Searching Bobaedream [{board_code}] for '{kw_str}' (Page {page})...")
 
-            status, text, raw = self.client.request(
-                search_url,
-                method="GET",
-                referer=f"{BOBAE_BASE_URL}/",
-                encoding=None,
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    search_url,
+                    method="GET",
+                    referer=f"{BOBAE_BASE_URL}/",
+                    encoding=None,
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Board search request error for [{board_code}] keyword '{keyword}' on page {page}: {e}")
+                self._last_search_failed = True
+                break
 
             if status != 200 or not text:
                 logger.warning(f"Board search request failed for [{board_code}] keyword '{keyword}' on page {page}")
@@ -291,10 +296,7 @@ class BobaedreamScraper:
         self._last_search_failed = False
         results = []
         kw_str = _strip_lone_surrogates(str(keyword or ""))
-        try:
-            eff_pages = max(1, int(max_pages))
-        except (ValueError, TypeError, OverflowError):
-            eff_pages = 1
+        eff_pages = normalize_max_pages(max_pages, default=1)
 
         seen_keys = set()
         for page in range(1, eff_pages + 1):
@@ -305,16 +307,21 @@ class BobaedreamScraper:
                 "page": page,
             })
 
-            status, text, raw = self.client.request(
-                BOBAE_SEARCH_URL,
-                method="POST",
-                data=post_data,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                referer=BOBAE_BASE_URL + "/",
-                encoding=None,
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    BOBAE_SEARCH_URL,
+                    method="POST",
+                    data=post_data,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    referer=BOBAE_BASE_URL + "/",
+                    encoding=None,
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Search request error for keyword '{keyword}' on page {page}: {e}")
+                self._last_search_failed = True
+                break
 
             if status != 200 or not text:
                 logger.warning(f"Search request failed for keyword '{keyword}' on page {page}")
@@ -358,39 +365,39 @@ class BobaedreamScraper:
 
         for dt_inner in dt_blocks:
             dt_trimmed = dt_inner.lstrip()
-            a_attrs, raw_title = extract_first_balanced_tag(
+            dt_anchors = extract_all_balanced_tag_contents(
                 dt_trimmed,
                 "a",
                 lambda attrs: bool(view_href_re.search(extract_tag_attr(attrs, "href"))),
                 include_attrs=True,
                 include_unclosed=False,
             )
-            if not a_attrs:
-                continue
-            href = extract_tag_attr(a_attrs, "href").strip()
-            clean_title = clean_html_text(raw_title)
-            if not clean_title or len(clean_title) < 2:
-                continue
+            for a_attrs, raw_title in dt_anchors:
+                href = extract_tag_attr(a_attrs, "href").strip()
+                clean_title = clean_html_text(raw_title)
+                if not clean_title or len(clean_title) < 2:
+                    continue
 
-            full_url = normalize_scraper_url(href, BOBAE_BASE_URL)
-            if not full_url or not is_allowed_domain_url(full_url, ("bobaedream.co.kr",)):
-                continue
-            code_match = re.search(r"[?&]code=([a-zA-Z0-9_]+)", full_url, re.IGNORECASE)
-            no_match = re.search(r"[?&]no=([0-9]+)", full_url, re.IGNORECASE)
-            board_code = code_match.group(1) if code_match else "community"
-            post_no = no_match.group(1) if no_match else ""
-            dedup_key = f"{board_code}:{post_no}" if post_no else full_url
-            if dedup_key in seen_keys:
-                continue
-            seen_keys.add(dedup_key)
+                full_url = normalize_scraper_url(href, BOBAE_BASE_URL)
+                if not full_url or not is_allowed_domain_url(full_url, ("bobaedream.co.kr",)):
+                    continue
+                code_match = re.search(r"[?&]code=([a-zA-Z0-9_-]+)", full_url, re.IGNORECASE)
+                no_match = re.search(r"[?&]no=([0-9]+)", full_url, re.IGNORECASE)
+                board_code = code_match.group(1) if code_match else "community"
+                post_no = no_match.group(1) if no_match else ""
+                dedup_key = f"{board_code}:{post_no}" if post_no else full_url
+                if dedup_key in seen_keys:
+                    break
+                seen_keys.add(dedup_key)
 
-            items.append({
-                "title": clean_title,
-                "url": full_url,
-                "board_code": board_code,
-                "board_name": BOBAE_BOARDS.get(board_code, f"보배드림 ({board_code})"),
-                "post_no": post_no
-            })
+                items.append({
+                    "title": clean_title,
+                    "url": full_url,
+                    "board_code": board_code,
+                    "board_name": BOBAE_BOARDS.get(board_code, f"보배드림 ({board_code})"),
+                    "post_no": post_no
+                })
+                break
 
         return items
 
@@ -401,14 +408,21 @@ class BobaedreamScraper:
             logger.warning(f"Invalid or off-domain Bobaedream post_url provided: {post_url!r}")
             return {}
         self.ensure_warm_up()
-        status, text, raw = self.client.request(
-            norm_url,
-            method="GET",
-            referer=BOBAE_BASE_URL + "/",
-            encoding=None,
-            connect_timeout=self.connect_timeout,
-            read_timeout=self.read_timeout,
-        )
+        try:
+            status, text, raw = self.client.request(
+                norm_url,
+                method="GET",
+                referer=BOBAE_BASE_URL + "/",
+                encoding=None,
+                connect_timeout=self.connect_timeout,
+                read_timeout=self.read_timeout,
+            )
+        except Exception as e:
+            logger.warning(f"Network error fetching Bobaedream post detail ({norm_url}): {e}")
+            if norm_url in self.post_cache:
+                logger.warning(f"Falling back to cached post for {norm_url} after request error.")
+                return self.post_cache[norm_url]
+            return {}
 
         if status != 200 or not text:
             if norm_url in self.post_cache:
@@ -432,7 +446,8 @@ class BobaedreamScraper:
                         return self.post_cache[norm_url]
                     return {}
                 if not is_truncated:
-                    bounded_cache_set(self.post_cache, norm_url, detail)
+                    if self.enable_cache:
+                        bounded_cache_set(self.post_cache, norm_url, detail)
                 elif norm_url in self.post_cache:
                     logger.warning(
                         f"Truncated Bobaedream response for {norm_url}; falling back to cached post."
@@ -458,18 +473,18 @@ class BobaedreamScraper:
 
         # Title extraction (O(N))
         title = ""
-        title_html = extract_first_balanced_tag(
-            body_html_region,
-            "strong",
-            lambda attrs: attrs_has_class(attrs, "title"),
-        )
-        if not title_html:
-            title_html = extract_first_balanced_tag(
+        for tag_n, cls_list in (("strong", ("title",)), ("dt", ("tit",))):
+            cand_html = extract_first_balanced_tag(
                 body_html_region,
-                "dt",
-                lambda attrs: attrs_has_class(attrs, "tit"),
+                tag_n,
+                lambda attrs, cl=cls_list: attrs_has_class(attrs, *cl),
             )
-        if not title_html:
+            if cand_html:
+                cand_title = clean_html_text(cand_html)
+                if cand_title:
+                    title = cand_title
+                    break
+        if not title:
             title_area_html = extract_first_balanced_tag(
                 body_html_region,
                 "div",
@@ -477,20 +492,24 @@ class BobaedreamScraper:
             )
             if title_area_html:
                 for h_tag in ("h1", "h2", "h3", "strong", "dt"):
-                    title_html = extract_first_balanced_tag(title_area_html, h_tag, lambda _a: True)
-                    if title_html:
-                        break
-        if not title_html:
+                    cand_html = extract_first_balanced_tag(title_area_html, h_tag, lambda _a: True)
+                    if cand_html:
+                        cand_title = clean_html_text(cand_html)
+                        if cand_title:
+                            title = cand_title
+                            break
+        if not title:
             for h_tag in ("h1", "h2", "h3"):
-                title_html = extract_first_balanced_tag(
+                cand_html = extract_first_balanced_tag(
                     body_html_region,
                     h_tag,
                     lambda attrs: attrs_has_class(attrs, "title", "tit", "subject", "bbs_title"),
                 )
-                if title_html:
-                    break
-        if title_html:
-            title = clean_html_text(title_html)
+                if cand_html:
+                    cand_title = clean_html_text(cand_html)
+                    if cand_title:
+                        title = cand_title
+                        break
         if not title:
             title = extract_meta_content(html_content, "og:title")
         if not title:
@@ -500,19 +519,17 @@ class BobaedreamScraper:
 
         # Metadata extraction (author, date, views)
         author = ""
-        author_html = extract_first_balanced_tag(
-            body_html_region,
-            "span",
-            lambda attrs: attrs_has_class(attrs, "author"),
-        )
-        if not author_html:
+        for cls_name in ("author", "userNick"):
             author_html = extract_first_balanced_tag(
                 body_html_region,
                 "span",
-                lambda attrs: attrs_has_class(attrs, "userNick"),
+                lambda attrs, c=cls_name: attrs_has_class(attrs, c),
             )
-        if author_html:
-            author = clean_html_text(author_html)
+            if author_html:
+                cand_author = clean_html_text(author_html)
+                if cand_author:
+                    author = cand_author
+                    break
 
         def _extract_bobae_date(fragment: str) -> str:
             if not fragment:
@@ -638,44 +655,83 @@ class BobaedreamScraper:
                 or attrs_has_class(attrs, "cmt_list", "comment_list")
             ),
             include_unclosed=True,
-        )
+        ).strip()
+        scoped_comments = bool(comment_region)
         if not comment_region:
-            for dl_inner in extract_all_balanced_tag_contents(body_html_region, "dl", lambda _attrs: True):
-                if cmt_cls_re.search(dl_inner) or cmt_id_re.search(dl_inner):
-                    comment_region = dl_inner
-                    break
+            matching_dls = [
+                dl_inner
+                for dl_inner in extract_all_balanced_tag_contents(body_html_region, "dl", lambda _attrs: True)
+                if cmt_cls_re.search(dl_inner) or cmt_id_re.search(dl_inner)
+            ]
+            if matching_dls:
+                comment_region = "\n".join(matching_dls).strip()
+                scoped_comments = bool(comment_region)
         if not comment_region:
             comment_region = body_html_region
 
         unclosed_dd_mode = "</dd>" not in comment_region.lower()
         if unclosed_dd_mode:
-            first_dd_match = re.search(r"<dd(?=[\s>/])", comment_region, re.IGNORECASE)
-            if first_dd_match:
-                tail_stop = re.search(
-                    r"</dl\s*>|<footer(?=[\s>/])",
-                    comment_region[first_dd_match.start():],
-                    re.IGNORECASE,
-                )
-                if tail_stop:
-                    comment_region = comment_region[: first_dd_match.start() + tail_stop.start()]
+            dd_dt_boundary_re = re.compile(
+                r"<(dd|dt)(?=[\s>/])|</dl\s*>|<footer(?=[\s>/])",
+                re.IGNORECASE,
+            )
+            boundaries: List[Tuple[int, str, int, str]] = []
+            pos = 0
+            region_len = len(comment_region)
+            while pos < region_len:
+                bm = dd_dt_boundary_re.search(comment_region, pos)
+                if not bm:
+                    break
+                if bm.group(1) is None:
+                    boundaries.append((bm.start(), "stop", bm.end(), ""))
+                    pos = bm.end()
+                    continue
+                gt_idx = _find_tag_end(comment_region, bm.end())
+                if gt_idx == -1:
+                    break
+                attrs = comment_region[bm.end() : gt_idx]
+                boundaries.append((bm.start(), bm.group(1).lower(), gt_idx + 1, attrs))
+                pos = gt_idx + 1
 
-        comment_matches = extract_all_balanced_tag_contents(
-            comment_region,
-            "dd",
-            lambda attrs: bool(cmt_cls_re.search(attrs)),
-            close_unclosed_at_next=unclosed_dd_mode,
-        )
-        if not comment_matches:
+            comment_matches = []
+            for idx, (_t_start, tag_kind, b_start, attrs) in enumerate(boundaries):
+                if tag_kind != "dd" or _is_self_closing_attrs(attrs):
+                    continue
+                if not (cmt_cls_re.search(attrs) or cmt_id_re.search(attrs)):
+                    continue
+                end_idx = boundaries[idx + 1][0] if idx + 1 < len(boundaries) else region_len
+                comment_matches.append(comment_region[b_start:end_idx])
+        else:
             comment_matches = extract_all_balanced_tag_contents(
                 comment_region,
                 "dd",
-                lambda attrs: bool(cmt_id_re.search(attrs)),
-                close_unclosed_at_next=unclosed_dd_mode,
+                lambda attrs: bool(cmt_cls_re.search(attrs) or cmt_id_re.search(attrs)),
+                close_unclosed_at_next=False,
+            )
+
+        if not comment_matches and scoped_comments:
+            comment_matches = extract_all_balanced_tag_contents(
+                comment_region,
+                "div",
+                lambda attrs: any(tok.startswith("comment_memo") for tok in extract_tag_attr(attrs, "class").lower().split()),
+                include_unclosed=False,
+            )
+        if not comment_matches and scoped_comments:
+            comment_matches = extract_all_balanced_tag_contents(
+                comment_region,
+                "li",
+                lambda attrs: bool(cmt_cls_re.search(attrs)),
+                include_unclosed=False,
             )
 
         for c_html in comment_matches:
             cleaned_c = clean_html_text(c_html)
-            if cleaned_c and len(cleaned_c) > 5 and not cleaned_c.startswith("신고"):
+            if (
+                cleaned_c
+                and len(cleaned_c) > 5
+                and not cleaned_c.startswith(("신고", "삭제된"))
+                and "삭제된 댓글입니다" not in cleaned_c
+            ):
                 comments.append(cleaned_c)
 
         if is_deleted_or_blocked_post_html(html_content, has_body_or_comments=bool(len(body_text.strip()) > 50 or comments)):
@@ -713,16 +769,16 @@ class BobaedreamScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "").strip()
-        title = str(post_data.get("title") or "").strip()
-        body = str(post_data.get("body") or "").strip()
+        url = _strip_lone_surrogates(str(post_data.get("url") or "").strip())
+        title = _strip_lone_surrogates(str(post_data.get("title") or "").strip())
+        body = _strip_lone_surrogates(str(post_data.get("body") or "").strip())
         if not url or not title:
             return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
-        b_name = board_name or "보배드림 커뮤니티"
-        published_at = str(post_data.get("published_at") or "")
-        author = str(post_data.get("author") or "").strip() or "보배드림 유저"
+        b_name = _strip_lone_surrogates(str(board_name or "보배드림 커뮤니티"))
+        published_at = _strip_lone_surrogates(str(post_data.get("published_at") or ""))
+        author = _strip_lone_surrogates(str(post_data.get("author") or "").strip()) or "보배드림 유저"
 
         # Check post body
         combined_post = f"{title}\n{body}"
@@ -761,7 +817,7 @@ class BobaedreamScraper:
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            comment_clean = comment.strip()
+            comment_clean = _strip_lone_surrogates(comment.strip())
             c_veh, c_cat = self.classify_text(comment_clean)
             if c_cat and len(comment_clean) >= 15:
                 c_slang = extract_slang_terms(comment_clean, self.slang_dict)

@@ -16,8 +16,10 @@ import logging
 import math
 import os
 import random
+import re
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -42,6 +44,70 @@ from scripts.compile_database import CompiledDatabaseResult, compile_database
 from tracker.atomic_writer import FileLock, atomic_write_json, get_lock_path
 
 logger = logging.getLogger("CommunityDataMiner")
+
+
+def _canonicalize_mining_url(url: str) -> str:
+    """Canonicalize forum URLs for mining deduplication (normalize host, strip paging params/fragment)."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        if not parsed.scheme or not parsed.netloc:
+            return raw
+        params = [
+            (k, v)
+            for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            if k.lower() not in ("page", "po", "s_page")
+        ]
+        params.sort(key=lambda kv: (kv[0].lower(), kv[0], kv[1]))
+        norm_query = urllib.parse.urlencode(params, doseq=True)
+        norm_path = parsed.path.rstrip("/") or "/"
+        return urllib.parse.urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), norm_path, norm_query, ""))
+    except Exception:
+        return raw
+
+
+def _bobaedream_dedup_key(item: Dict[str, Any], item_url: str, fallback_board: str) -> Optional[Tuple[str, ...]]:
+    """Build a canonical deduplication key for Bobaedream list items."""
+    raw_no = item.get("post_no")
+    post_no = str(raw_no).strip() if raw_no is not None and not isinstance(raw_no, bool) else ""
+    if not post_no and item_url:
+        m_no = re.search(r"[?&]no=(\d+)", item_url, re.IGNORECASE)
+        if m_no:
+            post_no = m_no.group(1)
+    board_code = str(item.get("board_code") or "").strip()
+    if not board_code and item_url:
+        m_code = re.search(r"[?&]code=([a-zA-Z0-9_]+)", item_url, re.IGNORECASE)
+        if m_code:
+            board_code = m_code.group(1)
+    board_code = (board_code or fallback_board or "").strip().lower()
+    if post_no and board_code:
+        return ("bobae_post", board_code, post_no)
+    canon_url = _canonicalize_mining_url(item_url)
+    return ("url", canon_url) if canon_url else None
+
+
+def _cafe_dedup_key(
+    platform_name: str,
+    post_no: Any,
+    item_url: str,
+) -> Optional[Tuple[str, ...]]:
+    """Build a canonical deduplication key for cafe/portal items."""
+    plat = str(platform_name or "").strip().lower()
+    pno = str(post_no).strip() if post_no is not None and not isinstance(post_no, bool) else ""
+    if not pno and item_url:
+        m_pomppu = re.search(r"[?&]no=(\d+)", item_url, re.IGNORECASE)
+        if m_pomppu:
+            pno = m_pomppu.group(1)
+        else:
+            m_clien = re.search(r"/service/board/[^/]+/(\d+)", item_url, re.IGNORECASE)
+            if m_clien:
+                pno = m_clien.group(1)
+    if plat and pno:
+        return ("cafe_post", plat, pno)
+    canon_url = _canonicalize_mining_url(item_url)
+    return ("url", canon_url) if canon_url else None
 
 
 class CommunityDataMiningOrchestrator:
@@ -69,12 +135,20 @@ class CommunityDataMiningOrchestrator:
         )
         self.min_delay = max(0.0, safe_min)
         self.max_delay = max(self.min_delay, safe_max)
-        self.slang_path = slang_path or os.path.join(
+        default_slang = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "slang_dict.json"
         )
-        self.output_path = output_path or os.path.join(
+        default_output = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "compiled_complaints.json"
         )
+        cleaned_slang = str(slang_path).strip() if slang_path is not None else ""
+        if "\x00" in cleaned_slang:
+            raise ValueError("slang_path cannot contain null bytes")
+        cleaned_output = str(output_path).strip() if output_path is not None else ""
+        if "\x00" in cleaned_output:
+            raise ValueError("output_path cannot contain null bytes")
+        self.slang_path = cleaned_slang or default_slang
+        self.output_path = cleaned_output or default_output
         self.client = SafeHttpClient(
             min_delay=self.min_delay,
             max_delay=self.max_delay,
@@ -91,7 +165,12 @@ class CommunityDataMiningOrchestrator:
         self.cafe_miner = CafeForumMiner(client=self.client, slang_path=self.slang_path)
 
     def _load_slang_dict(self) -> Dict[str, Any]:
-        if os.path.exists(self.slang_path):
+        if (
+            self.slang_path
+            and "\x00" not in str(self.slang_path)
+            and os.path.isfile(self.slang_path)
+            and not os.path.islink(self.slang_path)
+        ):
             try:
                 def _reject_const(c: str) -> Any:
                     raise ValueError(f"Non-standard JSON constant: {c}")
@@ -122,8 +201,16 @@ class CommunityDataMiningOrchestrator:
         """
         if isinstance(limit_per_target, bool) or not isinstance(limit_per_target, int) or limit_per_target < 1:
             limit_per_target = 5
+        default_keywords = ["BYD", "아토3", "씰", "T4K", "중국 전기차", "마사다"]
         target_platforms = platforms or ["bobaedream", "dcinside", "blind", "cafe_portal"]
-        target_keywords = keywords or ["BYD", "아토3", "씰", "T4K", "중국 전기차", "마사다"]
+        if keywords is None:
+            target_keywords = default_keywords
+        else:
+            target_keywords = [
+                str(k).strip()
+                for k in keywords
+                if k is not None and not isinstance(k, bool) and str(k).strip()
+            ] or default_keywords
 
         logger.info("=" * 70)
         logger.info(f"STARTING DATA MINING ORCHESTRATOR at {datetime.now(timezone.utc).isoformat()}")
@@ -144,20 +231,24 @@ class CommunityDataMiningOrchestrator:
                     if not dry_run:
                         self.sleep_polite()
                         try:
-                            items = self.bobae_scraper.search_board(b_code, kw, max_pages=1)
+                            items = self.bobae_scraper.search_board(b_code, kw, max_pages=1) or []
                             for item in items[:limit_per_target]:
                                 if not isinstance(item, dict):
                                     continue
                                 item_url = str(item.get("url") or "").strip()
-                                if not item_url or item_url in seen_bobae_urls:
+                                if not item_url:
                                     continue
-                                seen_bobae_urls.add(item_url)
+                                bobae_key = _bobaedream_dedup_key(item, item_url, b_code)
+                                if not bobae_key or bobae_key in seen_bobae_urls:
+                                    continue
+                                seen_bobae_urls.add(bobae_key)
                                 post_data = self.bobae_scraper.fetch_post_detail(item_url)
                                 if post_data:
                                     recs = self.bobae_scraper.extract_complaint_records(
                                         post_data, board_name=BOBAE_BOARDS.get(b_code)
                                     )
-                                    mined_records.extend(recs)
+                                    if recs:
+                                        mined_records.extend(recs)
                         except Exception as ex:
                             logger.warning(f"Bobaedream search for [{b_code}/{kw}] encountered note: {ex}")
 
@@ -171,7 +262,7 @@ class CommunityDataMiningOrchestrator:
                     if not dry_run:
                         self.sleep_polite()
                         try:
-                            items = self.dc_scraper.search_gallery(gall_id, kw, max_pages=1)
+                            items = self.dc_scraper.search_gallery(gall_id, kw, max_pages=1) or []
                             for item in items[:limit_per_target]:
                                 if not isinstance(item, dict):
                                     continue
@@ -198,7 +289,8 @@ class CommunityDataMiningOrchestrator:
                                         post_data,
                                         board_name=b_name,
                                     )
-                                    mined_records.extend(recs)
+                                    if recs:
+                                        mined_records.extend(recs)
                         except Exception as ex:
                             logger.warning(f"DC Inside search for [{gall_id}/{kw}] encountered note: {ex}")
 
@@ -208,7 +300,7 @@ class CommunityDataMiningOrchestrator:
             if not dry_run:
                 self.sleep_polite()
                 try:
-                    topic_items = self.blind_scraper.fetch_topic_posts(topic_name="자동차", max_pages=1)
+                    topic_items = self.blind_scraper.fetch_topic_posts(topic_name="자동차", max_pages=1) or []
                     seen_blind_urls = set()
                     for kw in target_keywords[:3]:
                         logger.info(f"Filtering Blind Automotive feed for '{kw}'...")
@@ -223,14 +315,24 @@ class CommunityDataMiningOrchestrator:
                             )
                         ]
                         for item in matched_items[:limit_per_target]:
-                            item_url = item.get("url")
+                            raw_url = item.get("url")
+                            item_url = (
+                                raw_url.strip()
+                                if isinstance(raw_url, str)
+                                else (
+                                    str(raw_url).strip()
+                                    if raw_url is not None and not isinstance(raw_url, (bool, dict, list, tuple, set))
+                                    else ""
+                                )
+                            )
                             if not item_url or item_url in seen_blind_urls:
                                 continue
                             seen_blind_urls.add(item_url)
                             post_data = self.blind_scraper.fetch_post_detail(item_url)
                             if post_data:
                                 recs = self.blind_scraper.extract_complaint_records(post_data)
-                                mined_records.extend(recs)
+                                if recs:
+                                    mined_records.extend(recs)
                 except Exception as ex:
                     logger.warning(f"Blind topic mining encountered note: {ex}")
 
@@ -241,25 +343,42 @@ class CommunityDataMiningOrchestrator:
                 seen_cafe_urls = set()
                 for kw in target_keywords:
                     self.sleep_polite()
+                    p_items: List[Any] = []
+                    c_items: List[Any] = []
                     try:
-                        p_items = self.cafe_miner.mine_pomppu(keyword=kw, max_pages=1)
-                        c_items = self.cafe_miner.mine_clien(keyword=kw, max_pages=1)
+                        p_items = self.cafe_miner.mine_pomppu(keyword=kw, max_pages=1) or []
+                    except Exception as ex:
+                        logger.warning(f"Pomppu mining for [{kw}] encountered note: {ex}")
+                    try:
+                        c_items = self.cafe_miner.mine_clien(keyword=kw, max_pages=1) or []
+                    except Exception as ex:
+                        logger.warning(f"Clien mining for [{kw}] encountered note: {ex}")
+                    try:
                         for item in [*p_items[:limit_per_target], *c_items[:limit_per_target]]:
                             if isinstance(item, ComplaintRecord):
                                 rec_url = str(item.post_url or "").strip()
-                                if rec_url and rec_url in seen_cafe_urls:
+                                rec_meta = item.platform_metadata if isinstance(item.platform_metadata, dict) else {}
+                                rec_key = _cafe_dedup_key(
+                                    item.platform,
+                                    rec_meta.get("post_no") or rec_meta.get("post_id"),
+                                    rec_url,
+                                )
+                                if rec_key and rec_key in seen_cafe_urls:
                                     continue
-                                if rec_url:
-                                    seen_cafe_urls.add(rec_url)
+                                if rec_key:
+                                    seen_cafe_urls.add(rec_key)
                                 mined_records.append(item)
                                 continue
                             if not isinstance(item, dict):
                                 continue
                             item_url = str(item.get("post_url") or item.get("url") or "").strip()
-                            if item_url and item_url in seen_cafe_urls:
+                            platform_name = str(item.get("platform") or "").strip()
+                            post_no = item.get("post_no") or item.get("post_id") or ""
+                            item_key = _cafe_dedup_key(platform_name or "pomppu", post_no, item_url)
+                            if item_key and item_key in seen_cafe_urls:
                                 continue
-                            if item_url:
-                                seen_cafe_urls.add(item_url)
+                            if item_key:
+                                seen_cafe_urls.add(item_key)
                             if "raw_quote" in item:
                                 raw_payload = dict(item)
                                 if item_url and not raw_payload.get("post_url"):
@@ -276,12 +395,11 @@ class CommunityDataMiningOrchestrator:
                                 vehicle_patterns=VEHICLE_PATTERNS,
                                 category_keywords=CATEGORY_KEYWORDS,
                             )
-                            platform_name = str(item.get("platform") or "pomppu")
-                            default_board = "클리앙 굴러간당" if platform_name == "clien" else "뽐뿌 자동차포럼"
-                            post_no = item.get("post_no") or item.get("post_id") or ""
+                            platform_name = platform_name or "pomppu"
+                            default_board = "클리앙 굴러간당" if platform_name.lower() == "clien" else "뽐뿌 자동차포럼"
                             rec = self.cafe_miner.normalize_record({
                                 "platform": platform_name,
-                                "board_name": item.get("board_name", default_board),
+                                "board_name": item.get("board_name") or default_board,
                                 "post_url": item_url,
                                 "post_title": title,
                                 "target_vehicle": veh,
@@ -302,29 +420,37 @@ class CommunityDataMiningOrchestrator:
         # If live scraping produces fewer records than required standard,
         # compile full comprehensive database using master verified casebook
         # under advisory FileLock, preserving any previously mined records.
-        raw_out = str(self.output_path).strip()
-        target_out = os.path.abspath(raw_out)
-        if os.path.isdir(target_out) or raw_out.endswith(("/", "\\")):
-            target_out = os.path.join(target_out, "compiled_complaints.json")
+        raw_out = str(self.output_path or "").strip()
+        if "\x00" in raw_out:
+            raise ValueError("output_path cannot contain null bytes")
+        if raw_out:
+            target_out = os.path.abspath(raw_out)
+            if os.path.isdir(target_out) or raw_out.endswith(("/", "\\")):
+                target_out = os.path.join(target_out, "compiled_complaints.json")
+        else:
+            target_out = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "compiled_complaints.json"
+            )
         os.makedirs(os.path.dirname(target_out), exist_ok=True)
 
         def _reject_const(c: str) -> Any:
             raise ValueError(f"Non-standard JSON constant: {c}")
 
+        def _read_existing_list(path_str: str) -> List[Dict[str, Any]]:
+            if os.path.isfile(path_str) and not os.path.islink(path_str):
+                try:
+                    with open(path_str, "r", encoding="utf-8-sig") as f:
+                        existing_data = json.load(f, parse_constant=_reject_const)
+                    if isinstance(existing_data, list):
+                        return [r for r in existing_data if isinstance(r, dict)]
+                except Exception as exc:
+                    logger.warning(f"Failed to read existing complaints from {path_str}: {exc}")
+            return []
+
         lock_file = get_lock_path(target_out)
         with FileLock(lock_file, timeout=15.0, fail_on_timeout=False) as lock:
             if not getattr(lock, "acquired", True):
                 raise TimeoutError(f"Failed to acquire lock on {target_out}")
-
-            existing_records: List[Dict[str, Any]] = []
-            if os.path.isfile(target_out) and not os.path.islink(target_out):
-                try:
-                    with open(target_out, "r", encoding="utf-8-sig") as f:
-                        existing_data = json.load(f, parse_constant=_reject_const)
-                    if isinstance(existing_data, list):
-                        existing_records = [r for r in existing_data if isinstance(r, dict)]
-                except Exception as exc:
-                    logger.warning(f"Failed to read existing complaints from {target_out}: {exc}")
 
             try:
                 compiled_records = compile_database(
@@ -338,56 +464,71 @@ class CommunityDataMiningOrchestrator:
                     slang_path=self.slang_path,
                 )
 
-            merged_records: List[Dict[str, Any]] = []
-            seen_ids = set()
-            seen_fallback = set()
+            raw_out_file = getattr(compiled_records, "file_path", target_out)
+            out_file = os.path.abspath(str(raw_out_file or target_out))
+            out_lock_file = get_lock_path(out_file)
 
-            def _append_unique(rec_dict: Dict[str, Any]) -> bool:
-                rec_id = str(rec_dict.get("id") or "").strip()
-                rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
-                rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
-                if rec_id and rec_id in seen_ids:
-                    return False
-                has_fb = bool(rec_url and rec_quote)
-                fb_key = (rec_url, rec_quote)
-                if (has_fb or not rec_id) and fb_key in seen_fallback:
-                    return False
-                if rec_id:
-                    seen_ids.add(rec_id)
-                if has_fb or not rec_id:
-                    seen_fallback.add(fb_key)
-                merged_records.append(rec_dict)
-                return True
+            def _merge_and_write(existing_recs: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], int]:
+                merged: List[Dict[str, Any]] = []
+                seen_ids = set()
+                seen_fallback = set()
 
-            for r in compiled_records:
-                if isinstance(r, ComplaintRecord):
-                    _append_unique(r.to_dict())
-                elif isinstance(r, dict):
-                    _append_unique(dict(r))
+                def _append_unique(rec_dict: Dict[str, Any]) -> bool:
+                    rec_id = str(rec_dict.get("id") or "").strip()
+                    rec_url = str(rec_dict.get("post_url") or rec_dict.get("url") or "").strip()
+                    rec_quote = str(rec_dict.get("raw_quote") or "").strip()[:80]
+                    if rec_id and rec_id in seen_ids:
+                        return False
+                    has_fb = bool(rec_url and rec_quote)
+                    fb_key = (rec_url, rec_quote)
+                    if (has_fb or not rec_id) and fb_key in seen_fallback:
+                        return False
+                    if rec_id:
+                        seen_ids.add(rec_id)
+                    if has_fb or not rec_id:
+                        seen_fallback.add(fb_key)
+                    merged.append(rec_dict)
+                    return True
 
-            for er in existing_records:
-                _append_unique(dict(er))
+                for r in (compiled_records or []):
+                    if isinstance(r, ComplaintRecord):
+                        _append_unique(r.to_dict())
+                    elif isinstance(r, dict):
+                        _append_unique(dict(r))
 
-            added_count = 0
-            for rec in mined_records:
-                rec_dict = (
-                    rec.to_dict()
-                    if isinstance(rec, ComplaintRecord)
-                    else (dict(rec) if isinstance(rec, dict) else None)
+                for er in existing_recs:
+                    _append_unique(dict(er))
+
+                added = 0
+                for rec in mined_records:
+                    rec_dict = (
+                        rec.to_dict()
+                        if isinstance(rec, ComplaintRecord)
+                        else (dict(rec) if isinstance(rec, dict) else None)
+                    )
+                    if rec_dict and _append_unique(rec_dict):
+                        added += 1
+
+                os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
+                atomic_write_json(
+                    merged,
+                    out_file,
+                    indent=2,
+                    ensure_ascii=False,
+                    mode=0o644,
+                    temp_prefix=".tmp_compile_",
                 )
-                if rec_dict and _append_unique(rec_dict):
-                    added_count += 1
+                return merged, added
 
-            out_file = getattr(compiled_records, "file_path", target_out)
-            os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
-            atomic_write_json(
-                merged_records,
-                out_file,
-                indent=2,
-                ensure_ascii=False,
-                mode=0o644,
-                temp_prefix=".tmp_compile_",
-            )
+            if out_lock_file != lock_file:
+                with FileLock(out_lock_file, timeout=15.0, fail_on_timeout=False) as out_lock:
+                    if not getattr(out_lock, "acquired", True):
+                        raise TimeoutError(f"Failed to acquire lock on {out_file}")
+                    existing_records = _read_existing_list(out_file)
+                    merged_records, added_count = _merge_and_write(existing_records)
+            else:
+                existing_records = _read_existing_list(out_file)
+                merged_records, added_count = _merge_and_write(existing_records)
 
         logger.info(
             f"Final normalized database compiled: {len(merged_records)} total validated cases ({added_count} newly mined)."

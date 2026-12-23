@@ -163,51 +163,87 @@ def normalize_category(category: Any, default: str = "BUILD_QUALITY") -> str:
 
 def _safe_round(val: Any, decimals: int = 4, default: float = 0.0) -> float:
     """Safely round numeric value, catching None, bool, NaN, Inf, -0.0, and non-numeric inputs."""
+    safe_default = 0.0
+    if default is not None and not isinstance(default, bool):
+        try:
+            df = float(default)
+            if math.isfinite(df) and df != 0.0:
+                safe_default = df
+        except (ValueError, TypeError, OverflowError):
+            pass
+
     if val is None or isinstance(val, bool):
-        return 0.0 if default == 0.0 else default
+        return safe_default
     try:
         f = float(val)
         if math.isnan(f) or math.isinf(f):
-            return 0.0 if default == 0.0 else default
+            return safe_default
         res = round(f, decimals)
         return 0.0 if res == 0.0 else res
     except (ValueError, TypeError, OverflowError):
-        return 0.0 if default == 0.0 else default
+        return safe_default
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
     """Safely convert value to int, catching None, bool, NaN, Inf, and non-numeric inputs."""
+    safe_default = 0
+    if default is not None and not isinstance(default, bool):
+        if isinstance(default, int):
+            safe_default = default
+        else:
+            try:
+                df = float(default)
+                if math.isfinite(df):
+                    safe_default = int(df)
+            except (ValueError, TypeError, OverflowError):
+                pass
+
     if val is None or isinstance(val, bool):
-        return default
+        return safe_default
+    if isinstance(val, int):
+        return val
     try:
         f = float(val)
         if math.isnan(f) or math.isinf(f):
-            return default
+            return safe_default
         return int(f)
     except (ValueError, TypeError, OverflowError):
-        return default
+        return safe_default
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
     """Safely convert value to float, catching None, bool, NaN, Inf, -0.0, and non-numeric inputs."""
+    safe_default = 0.0
+    if default is not None and not isinstance(default, bool):
+        try:
+            df = float(default)
+            if math.isfinite(df) and df != 0.0:
+                safe_default = df
+        except (ValueError, TypeError, OverflowError):
+            pass
+
     if val is None or isinstance(val, bool):
-        return 0.0 if default == 0.0 else default
+        return safe_default
     try:
         f = float(val)
         if math.isnan(f) or math.isinf(f):
-            return 0.0 if default == 0.0 else default
+            return safe_default
         return 0.0 if f == 0.0 else f
     except (ValueError, TypeError, OverflowError):
-        return 0.0 if default == 0.0 else default
+        return safe_default
 
 
 def _safe_clamp(val: Any, min_val: float = -1.0, max_val: float = 1.0, default: float = 0.0) -> float:
     """Safely convert numeric value and clamp to [min_val, max_val]."""
+    lo = _safe_float(min_val, -1.0)
+    hi = _safe_float(max_val, 1.0)
+    if lo > hi:
+        lo, hi = hi, lo
     f = _safe_float(val, default)
-    if f < min_val:
-        f = min_val
-    elif f > max_val:
-        f = max_val
+    if f < lo:
+        f = lo
+    elif f > hi:
+        f = hi
     return 0.0 if f == 0.0 else f
 
 
@@ -1072,9 +1108,9 @@ class ComplaintRecord:
             "slang_terms_detected": list(self.slang_terms_detected or []),
             "sentiment_polarity": _safe_round(_safe_clamp(self.sentiment_polarity, -1.0, 1.0, 0.0), 4),
             "negativity_score": _safe_round(_safe_clamp(self.negativity_score, 0.0, 1.0, 0.0), 4),
-            "severity_index": _safe_round(self.severity_index, 2),
+            "severity_index": _safe_round(_safe_clamp(self.severity_index, 0.0, 100.0, 0.0), 2),
             "is_authentic_defect": self.is_authentic_defect,
-            "confidence_score": _safe_round(self.confidence_score, 4),
+            "confidence_score": _safe_round(_safe_clamp(self.confidence_score, 0.0, 1.0, 0.0), 4),
         }
 
     def to_admin_report_dict(self) -> Dict[str, Any]:
@@ -1105,9 +1141,9 @@ class ComplaintRecord:
             "negativity_score": _safe_round(_safe_clamp(self.negativity_score, 0.0, 1.0, 0.0), 4),
             "sentiment_tier": self.sentiment_tier,
             "severity": self.severity_tier,
-            "severity_index": _safe_round(self.severity_index, 2),
+            "severity_index": _safe_round(_safe_clamp(self.severity_index, 0.0, 100.0, 0.0), 2),
             "is_authentic_defect": self.is_authentic_defect,
-            "confidence_score": _safe_round(self.confidence_score, 4),
+            "confidence_score": _safe_round(_safe_clamp(self.confidence_score, 0.0, 1.0, 0.0), 4),
         }
         if self.dsi_breakdown:
             res["dsi_breakdown"] = self.dsi_breakdown.to_dict()
@@ -1370,9 +1406,9 @@ class ComplaintRecord:
             elif key in ("severity", "severity_tier"):
                 return self.severity_tier
             elif key == "severity_index":
-                return _safe_round(self.severity_index, 2)
+                return _safe_round(_safe_clamp(self.severity_index, 0.0, 100.0, 0.0), 2)
             elif key == "confidence_score":
-                return _safe_round(self.confidence_score, 4)
+                return _safe_round(_safe_clamp(self.confidence_score, 0.0, 1.0, 0.0), 4)
             elif key == "is_authentic_defect":
                 return self.is_authentic_defect
             elif key == "dsi_breakdown":
@@ -1544,7 +1580,11 @@ def _sanitize_json_value(val: Any, seen: Optional[Set[int]] = None) -> Any:
         seen.add(obj_id)
         try:
             return {
-                (sanitize_string(k, 256) if isinstance(k, (str, bytes, bytearray)) else str(k)): _sanitize_json_value(v, seen)
+                (
+                    sanitize_string(k, 256)
+                    if isinstance(k, (str, bytes, bytearray))
+                    else sanitize_string(str(k), 256)
+                ): _sanitize_json_value(v, seen)
                 for k, v in val.items()
             }
         finally:

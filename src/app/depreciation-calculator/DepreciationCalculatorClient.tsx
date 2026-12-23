@@ -370,7 +370,7 @@ const ModelGridCard = memo(function ModelGridCard({
     <button
       type="button"
       aria-pressed={isSelected}
-      aria-label={`${model.brand_name_ko} ${model.model_name}, ${model.segment}, 배터리 ${model.battery_specs?.chemistry ?? 'NCM'}, 잔존가치 방어 Tier ${model.resale_defense_tier}, 실구매가 ${netManWon.toLocaleString('ko-KR')}만 원`}
+      aria-label={`${model.brand_name_ko} ${model.model_name}, ${model.segment}, 배터리 ${model.battery_specs?.chemistry ?? 'NCM'}, 잔존가치 방어 Tier ${model.resale_defense_tier || 'D'}, 실구매가 ${netManWon.toLocaleString('ko-KR')}만 원`}
       onClick={() => onSelect(model)}
       className={`text-left p-3.5 min-h-[44px] rounded-xl border transition relative flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
         isSelected
@@ -435,11 +435,14 @@ const ModelGridCard = memo(function ModelGridCard({
 export default function DepreciationCalculatorClient({
   initialDatabase,
 }: DepreciationCalculatorClientProps) {
-  // Defensive guard against empty/undefined models array
+  // Defensive guard against empty/undefined or malformed models array
   const models = useMemo(() => {
-    return Array.isArray(initialDatabase?.models) && initialDatabase.models.length > 0
-      ? initialDatabase.models
-      : [FALLBACK_MODEL];
+    const valid = Array.isArray(initialDatabase?.models)
+      ? initialDatabase.models.filter(
+          (m): m is EvModelDepreciation => Boolean(m && typeof m === 'object')
+        )
+      : [];
+    return valid.length > 0 ? valid : [FALLBACK_MODEL];
   }, [initialDatabase?.models]);
 
   // ----------------------------------------------------
@@ -1682,7 +1685,7 @@ export default function DepreciationCalculatorClient({
             aria-label="연차별 잔존가치 프로젝션 비교 차트 스크롤 영역"
             className="w-full overflow-x-auto table-scroll-container rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           >
-            <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-400 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 1~5년 차트 비교</span><span className="text-[10px] text-blue-400 font-semibold">차트 스크롤 ↔</span></div>
+            <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-400 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 1~5년 차트 비교</span><span className="text-[10px] text-blue-400 font-semibold">차트 스크롤 ↔</span></div>
             <svg
               className="w-full min-w-[550px] h-64 select-none"
               viewBox="0 0 700 280"
@@ -1846,7 +1849,9 @@ export default function DepreciationCalculatorClient({
                     <th scope="col">보유 연차</th>
                     <th scope="col">선택 차량 잔존 시세</th>
                     <th scope="col">선택 차량 잔존율</th>
+                    <th scope="col">전기차 전체 평균 잔존 시세</th>
                     <th scope="col">전기차 전체 평균 잔존율</th>
+                    <th scope="col">동급 내연기관 잔존 시세</th>
                     <th scope="col">동급 내연기관 잔존율</th>
                   </tr>
                 </thead>
@@ -1856,7 +1861,9 @@ export default function DepreciationCalculatorClient({
                       <th scope="row">{pt.year}년차{pt.isCurrent ? ' (현재 선택)' : ''}</th>
                       <td>{formatChartPriceValue(pt.evResidualPriceKrw, currentPurchasePrice, 'full')}</td>
                       <td>{(Number.isFinite(pt.evResidualPct) ? pt.evResidualPct : 0).toFixed(1)}%</td>
+                      <td>{formatChartPriceValue(pt.evClassAvgPrice, currentPurchasePrice, 'full')}</td>
                       <td>{(Number.isFinite(pt.evClassAvgPct) ? pt.evClassAvgPct : 0).toFixed(1)}%</td>
+                      <td>{formatChartPriceValue(pt.iceBenchmarkPrice, currentPurchasePrice, 'full')}</td>
                       <td>{(Number.isFinite(pt.iceBenchmarkPct) ? pt.iceBenchmarkPct : 0).toFixed(1)}%</td>
                     </tr>
                   ))}
@@ -2088,8 +2095,16 @@ export default function DepreciationCalculatorClient({
             >
               <div>
                 <div className="text-xs font-bold uppercase tracking-wide">
-                  제조사 공식 배터리 보증 상태: {safeFiniteNumber(selectedModel.warranty?.years ?? 10, 10)}년 /{' '}
-                  {safeFiniteNumber(selectedModel.warranty?.km ?? 200_000, 200_000).toLocaleString('ko-KR')} km
+                  제조사 공식 배터리 보증 상태:{' '}
+                  {Number.isFinite(selectedModel.warranty?.years) && (selectedModel.warranty?.years ?? -1) >= 0
+                    ? selectedModel.warranty.years
+                    : 10}
+                  년 /{' '}
+                  {(Number.isFinite(selectedModel.warranty?.km) && (selectedModel.warranty?.km ?? -1) >= 0
+                    ? selectedModel.warranty.km
+                    : 200_000
+                  ).toLocaleString('ko-KR')}{' '}
+                  km
                 </div>
                 <div className="text-sm font-semibold mt-0.5">
                   {depResult.warrantyStatus.isExpired ? (
@@ -2113,7 +2128,11 @@ export default function DepreciationCalculatorClient({
               <div className="text-right text-xs">
                 <span className="text-slate-700">보증 기준 잔존율:</span>{' '}
                 <strong className="text-slate-950 font-extrabold">
-                  {safeFiniteNumber(selectedModel.warranty?.guarantee_retention_pct ?? 70, 70)}% 이상
+                  {Number.isFinite(selectedModel.warranty?.guarantee_retention_pct) &&
+                  (selectedModel.warranty?.guarantee_retention_pct ?? -1) >= 0
+                    ? selectedModel.warranty.guarantee_retention_pct
+                    : 70}
+                  % 이상
                 </strong>
               </div>
             </div>
@@ -2457,7 +2476,7 @@ export default function DepreciationCalculatorClient({
               aria-label="8단계 법정 의무운행기간 보조금 회수요율표 스크롤 영역"
               className="mt-3 overflow-x-auto table-scroll-container rounded-xl border border-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
-              <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 법정 환수율 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+              <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 법정 환수율 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
               <table className="w-full min-w-[480px] text-left border-collapse" aria-label="8단계 법정 의무운행기간 보조금 회수요율표">
                 <caption className="sr-only">대기환경보전법 시행규칙 8단계 의무운행 회수요율표</caption>
                 <thead>
@@ -2470,10 +2489,12 @@ export default function DepreciationCalculatorClient({
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {effectiveClawbackTiers.map((tier) => {
+                    const minMonths = safeFiniteNumber(tier.min_months, 0);
                     const isCurrentTier =
-                      (tier.max_months_exclusive === null && heldMonths >= tier.min_months) ||
-                      (tier.max_months_exclusive !== null &&
-                        heldMonths >= tier.min_months &&
+                      (tier.max_months_exclusive == null && heldMonths >= minMonths) ||
+                      (typeof tier.max_months_exclusive === 'number' &&
+                        Number.isFinite(tier.max_months_exclusive) &&
+                        heldMonths >= minMonths &&
                         heldMonths < tier.max_months_exclusive);
 
                     const safeRate = Math.max(0, Math.min(1, safeFiniteNumber(tier.clawback_rate, 0)));
@@ -2492,7 +2513,12 @@ export default function DepreciationCalculatorClient({
                         }
                       >
                         <th scope="row" className="py-2 px-3 text-left font-medium">
-                          {tier.label_ko} {isCurrentTier && '◀ 현재 해당'}
+                          {tier.label_ko}{' '}
+                          {isCurrentTier && (
+                            <span>
+                              <span aria-hidden="true">◀ </span>현재 해당
+                            </span>
+                          )}
                         </th>
                         <td className="py-2 px-3 text-center">
                           {(safeRate * 100).toFixed(0)}%
@@ -2536,6 +2562,7 @@ export default function DepreciationCalculatorClient({
                 setIceDisplacementCc(Number.isFinite(val) && val >= 600 && val <= 8000 ? val : 1998);
               }}
               aria-describedby="ice-displacement-hint"
+              style={{ colorScheme: 'light' }}
               className="w-full sm:w-auto px-3 py-2 min-h-[44px] rounded-lg border border-slate-500 font-medium bg-white text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
               aria-label="비교 내연기관 배기량 선택"
             >
@@ -2610,7 +2637,7 @@ export default function DepreciationCalculatorClient({
           aria-label="5개년 총소유비용(TCO) 및 유지비 절감 내역 표 스크롤 영역"
           className="overflow-x-auto table-scroll-container rounded-xl border border-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
-          <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 5개년 누적 비용 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+          <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 5개년 누적 비용 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
           <table className="w-full min-w-[640px] text-xs text-left border-collapse" aria-label="5개년 총소유비용(TCO) 및 유지비 절감 내역">
             <caption className="sr-only">5개년 총소유비용(TCO) 및 내연기관 대비 유지비 절감 내역</caption>
             <thead>
@@ -2651,10 +2678,10 @@ export default function DepreciationCalculatorClient({
                         safeFiniteNumber(row.maintenanceSavingsKrw, 0)
                     ).toLocaleString('ko-KR')}만 원
                   </td>
-                  <td className="py-2 px-3 text-right font-semibold text-emerald-800">
+                  <td className={`py-2 px-3 text-right font-semibold ${row.annualNetSavingsKrw < 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
                     {formatSignedManWon(row.annualNetSavingsKrw)}만 원
                   </td>
-                  <td className="py-2 px-3 text-right font-extrabold text-blue-800">
+                  <td className={`py-2 px-3 text-right font-extrabold ${row.cumulativeNetSavingsKrw < 0 ? 'text-rose-700' : 'text-blue-800'}`}>
                     {formatSignedManWon(row.cumulativeNetSavingsKrw)}만 원
                   </td>
                 </tr>

@@ -253,10 +253,13 @@ def format_daily_report_payload(
                 category = raw_cat_str.upper()
             else:
                 norm_cat = normalize_category(raw_cat_str, default="")
-                category = norm_cat if norm_cat else raw_cat_str
+                clean_raw_cat = re.sub(r"[\r\n\x00]+", " ", raw_cat_str).strip()
+                category = norm_cat if norm_cat else (clean_raw_cat or "BUILD_QUALITY")
             record_dict["defect_category"] = category
 
             ko_val = _non_empty_str(record_dict.get("defect_category_ko"))
+            if ko_val:
+                ko_val = re.sub(r"[\r\n\x00]+", " ", ko_val).strip()
             if not ko_val:
                 ko_val = _ko_cat_map.get(category.upper(), "기타 결함")
             record_dict["defect_category_ko"] = ko_val
@@ -264,15 +267,25 @@ def format_daily_report_payload(
             if not _non_empty_str(record_dict.get("summary")):
                 record_dict["summary"] = f"[{model_val}] {ko_val}: {title_val}"
 
-            # Ensure deterministic ID if missing/blank
+            # Ensure deterministic ID if missing/blank/non-finite
             raw_id = record_dict.get("id")
-            if raw_id is None or isinstance(raw_id, bool) or not str(raw_id).strip():
+            if (
+                raw_id is None
+                or isinstance(raw_id, bool)
+                or (isinstance(raw_id, float) and not math.isfinite(raw_id))
+                or not str(raw_id).strip()
+            ):
                 raw_pid = record_dict.get("post_id")
-                if raw_pid is not None and not isinstance(raw_pid, bool) and str(raw_pid).strip():
+                if (
+                    raw_pid is not None
+                    and not isinstance(raw_pid, bool)
+                    and not (isinstance(raw_pid, float) and not math.isfinite(raw_pid))
+                    and str(raw_pid).strip()
+                ):
                     record_dict["id"] = str(raw_pid).strip()
                 else:
                     basis = f"{src_val}|{url_val}|{title_val}|{quote_val[:80]}"
-                    record_dict["id"] = f"defect_{hashlib.sha256(basis.encode('utf-8')).hexdigest()[:10]}"
+                    record_dict["id"] = f"defect_{hashlib.sha256(basis.encode('utf-8', errors='replace')).hexdigest()[:10]}"
 
             # Coerce slang_tags to list[str]
             raw_tags = record_dict.get("slang_tags")
@@ -416,6 +429,8 @@ def write_daily_reports(
 
     if not output_path or not str(output_path).strip():
         raise ValueError("output_path cannot be empty")
+    if "\x00" in str(output_path):
+        raise ValueError("output_path cannot contain null bytes")
 
     raw_dest = Path(output_path)
     if os.path.islink(raw_dest):

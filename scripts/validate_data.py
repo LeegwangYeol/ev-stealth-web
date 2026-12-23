@@ -1174,16 +1174,24 @@ def validate_all_datasets(
     """
     Comprehensive validator executing data integrity and parity checks across all modules.
     """
+    for label, p_val in (
+        ("project_root", project_root),
+        ("custom_complaints", custom_complaints),
+        ("custom_slang", custom_slang),
+    ):
+        if p_val is not None and "\x00" in os.fspath(p_val):
+            return False, [f"Invalid {label} path containing null byte"], {"strict": bool(strict)}
+
     root = Path(project_root) if project_root else _find_repo_root()
-    if not (root / "ev-stealth-web").is_dir() and (root.parent / "ev-stealth-web").is_dir() and (root.parent / "data").is_dir():
+    if not _safe_is_dir(root / "ev-stealth-web") and _safe_is_dir(root.parent / "ev-stealth-web") and _safe_is_dir(root.parent / "data"):
         root = root.parent
-    elif not (root / "data").is_dir() and (root.parent / "data").is_dir():
+    elif not _safe_is_dir(root / "data") and _safe_is_dir(root.parent / "data"):
         root = root.parent
     root_data = root / "data"
-    if (root / "ev-stealth-web" / "src" / "data").is_dir() or (root / "ev-stealth-web").is_dir():
+    if _safe_is_dir(root / "ev-stealth-web" / "src" / "data") or _safe_is_dir(root / "ev-stealth-web"):
         web_src_data = root / "ev-stealth-web" / "src" / "data"
         web_pub_data = root / "ev-stealth-web" / "public" / "data"
-    elif (root / "src" / "data").is_dir():
+    elif _safe_is_dir(root / "src" / "data"):
         web_src_data = root / "src" / "data"
         web_pub_data = root / "public" / "data"
     else:
@@ -1194,13 +1202,13 @@ def validate_all_datasets(
     summary_stats: Dict[str, Any] = {"strict": bool(strict)}
 
     extra_dirs = []
-    known_resolved = {p.resolve() for p in (root_data, web_src_data, web_pub_data) if p.exists()}
+    known_resolved = {p.resolve() for p in (root_data, web_src_data, web_pub_data) if _safe_path_exists(p)}
     web_data = root / "ev-stealth-web" / "data"
-    if web_data.is_dir() and web_data.resolve() not in known_resolved:
+    if _safe_is_dir(web_data) and web_data.resolve() not in known_resolved:
         extra_dirs.append(("web_data", web_data))
         known_resolved.add(web_data.resolve())
     root_public = root / "public" / "data"
-    if root_public.is_dir() and root_public.resolve() not in known_resolved:
+    if _safe_is_dir(root_public) and root_public.resolve() not in known_resolved:
         extra_dirs.append(("root_public", root_public))
 
     should_repair = bool(sync_web and not dry_run)
@@ -1261,19 +1269,26 @@ def validate_all_datasets(
     if strict:
         strict_subsidy_errors: List[str] = []
         if v2 and s2.get("total_regions", 0) != 17:
+            v2 = False
             strict_subsidy_errors.append(
                 f"Strict mode: ev_subsidy_data.json must contain exactly 17 regions, got {s2.get('total_regions', 0)}"
             )
         if v2 and s2.get("popular_models_count", 0) == 0:
+            v2 = False
             strict_subsidy_errors.append(
                 "Strict mode: ev_subsidy_data.json popular_models_matrix must be non-empty"
             )
         if v3 and s3.get("total_regions", 0) != 17:
+            v3 = False
             strict_subsidy_errors.append(
                 f"Strict mode: subsidy_depletion_data.json must contain exactly 17 regions, got {s3.get('total_regions', 0)}"
             )
+        if v3 and s3.get("popular_models_count", 0) == 0:
+            v3 = False
+            strict_subsidy_errors.append(
+                "Strict mode: subsidy_depletion_data.json popular_models_matrix must be non-empty"
+            )
         if strict_subsidy_errors:
-            v2 = False
             all_errors.extend(strict_subsidy_errors)
 
         if v5 and reports_file.is_file() and not _is_leaf_symlink(reports_file):
@@ -1400,7 +1415,16 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Enable detailed debug logging.",
     )
-    return parser.parse_args(args)
+    parsed = parser.parse_args(args)
+    for opt_name, raw_val in (
+        ("--output", parsed.output),
+        ("--root", parsed.root),
+        ("--complaints", parsed.complaints),
+        ("--slang", parsed.slang),
+    ):
+        if raw_val is not None and "\x00" in os.fspath(raw_val):
+            parser.error(f"{opt_name} path cannot contain null bytes")
+    return parsed
 
 
 def main(argv: Optional[List[str]] = None) -> int:

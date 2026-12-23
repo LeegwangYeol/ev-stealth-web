@@ -13,12 +13,12 @@ const __dirname = path.dirname(__filename);
 // Read getRecallData.ts and inject 'with { type: "json" }' into memory for testing
 let sourcePath = path.resolve(__dirname, '../src/lib/getRecallData.ts');
 let jsonImport = "import rawRecallData from '../src/data/ev_recall_database.json' with { type: 'json' };";
-let sanitizeImport = "import { sanitizeSafeUrl } from '../src/lib/sanitizeUrl.ts';";
+let sanitizeImportPath = '../src/lib/sanitizeUrl.ts';
 let typesImport = "from '../src/types/recall.ts';";
 if (!fs.existsSync(sourcePath)) {
   sourcePath = path.resolve(__dirname, '../ev-stealth-web/src/lib/getRecallData.ts');
   jsonImport = "import rawRecallData from '../ev-stealth-web/src/data/ev_recall_database.json' with { type: 'json' };";
-  sanitizeImport = "import { sanitizeSafeUrl } from '../ev-stealth-web/src/lib/sanitizeUrl.ts';";
+  sanitizeImportPath = '../ev-stealth-web/src/lib/sanitizeUrl.ts';
   typesImport = "from '../ev-stealth-web/src/types/recall.ts';";
 }
 const originalSource = fs.readFileSync(sourcePath, 'utf-8');
@@ -28,8 +28,8 @@ const patchedSource = originalSource
     jsonImport
   )
   .replace(
-    /import\s*\{\s*sanitizeSafeUrl\s*\}\s*from\s*['"]\.\/sanitizeUrl(?:\.ts)?['"];?/,
-    sanitizeImport
+    /import\s*\{([^}]+)\}\s*from\s*['"]\.\/sanitizeUrl(?:\.ts)?['"];?/,
+    (_, imports) => `import {${imports}} from '${sanitizeImportPath}';`
   )
   .replace(
     /from\s*['"](?:@\/types\/recall|\.\.\/types\/recall(?:\.ts)?)['"];?/g,

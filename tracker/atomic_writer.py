@@ -815,8 +815,15 @@ def cleanup_stale_lock_files(
                             continue
                         try:
                             fcntl.flock(test_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            entry.unlink(missing_ok=True)
-                            cleaned += 1
+                            f_st = os.fstat(test_fd)
+                            p_st = os.lstat(entry)
+                            if (
+                                f_st.st_nlink > 0
+                                and stat.S_ISREG(p_st.st_mode)
+                                and (f_st.st_ino == 0 or (f_st.st_ino == p_st.st_ino and f_st.st_dev == p_st.st_dev))
+                            ):
+                                entry.unlink(missing_ok=True)
+                                cleaned += 1
                         except (BlockingIOError, OSError):
                             pass
                     except OSError:
@@ -840,6 +847,17 @@ def cleanup_stale_lock_files(
                         try:
                             os.lseek(test_fd, 0, os.SEEK_SET)
                             msvcrt.locking(test_fd, msvcrt.LK_NBLCK, 1)
+                            inode_matches = False
+                            try:
+                                f_st = os.fstat(test_fd)
+                                p_st = os.lstat(entry)
+                                inode_matches = (
+                                    f_st.st_nlink > 0
+                                    and stat.S_ISREG(p_st.st_mode)
+                                    and (f_st.st_ino == 0 or (f_st.st_ino == p_st.st_ino and f_st.st_dev == p_st.st_dev))
+                                )
+                            except OSError:
+                                inode_matches = False
                             try:
                                 os.lseek(test_fd, 0, os.SEEK_SET)
                                 msvcrt.locking(test_fd, msvcrt.LK_UNLCK, 1)
@@ -850,8 +868,9 @@ def cleanup_stale_lock_files(
                             except OSError:
                                 pass
                             test_fd = None
-                            entry.unlink(missing_ok=True)
-                            cleaned += 1
+                            if inode_matches:
+                                entry.unlink(missing_ok=True)
+                                cleaned += 1
                         except (BlockingIOError, OSError):
                             pass
                     except OSError:
@@ -981,10 +1000,18 @@ def quarantine_corrupted_file(
                         except OSError:
                             pass
                     except OSError:
+                        if os.path.islink(p) or os.path.islink(quarantine_path):
+                            raise OSError(errno.ELOOP, f"Refusing to follow symlink during quarantine: {p}")
                         shutil.copyfile(str(p), str(quarantine_path))
                         try:
-                            with open(quarantine_path, "a+b") as qf:
-                                durable_fsync(qf.fileno())
+                            q_flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+                            if hasattr(os, "O_BINARY"):
+                                q_flags |= os.O_BINARY
+                            q_fd = os.open(str(quarantine_path), q_flags)
+                            try:
+                                durable_fsync(q_fd)
+                            finally:
+                                os.close(q_fd)
                         except OSError:
                             pass
                         try:
@@ -1102,15 +1129,15 @@ def sanitize_nan_inf(obj: Any, seen: Optional[set[int]] = None) -> Any:
                 elif isinstance(k, (date, datetime)):
                     sanitized_k = k.isoformat()
                 elif isinstance(k, Enum):
-                    sanitized_k = str(k.value)
+                    sanitized_k = _sanitize_surrogates(str(k.value))
                 elif isinstance(k, Path):
-                    sanitized_k = str(k)
+                    sanitized_k = _sanitize_surrogates(str(k))
                 elif isinstance(k, uuid.UUID):
                     sanitized_k = str(k)
                 elif isinstance(k, (bytes, bytearray)):
                     sanitized_k = k.decode("utf-8", errors="replace")
                 elif isinstance(k, (complex, tuple, frozenset)):
-                    sanitized_k = str(k)
+                    sanitized_k = _sanitize_surrogates(str(k))
                 elif not isinstance(k, (str, int, bool)) and k is not None:
                     sanitized_k = _sanitize_surrogates(str(k))
                 elif isinstance(k, str):
@@ -1251,8 +1278,8 @@ def atomic_write_json(
     Returns:
         Path: The absolute path of the written file.
     """
-    if not target_path or not str(target_path).strip():
-        raise ValueError("target_path cannot be empty")
+    if not target_path or not str(target_path).strip() or "\x00" in str(target_path):
+        raise ValueError("target_path cannot be empty or contain null bytes")
     raw_dest = Path(target_path)
     if os.path.islink(raw_dest):
         raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
@@ -1300,13 +1327,15 @@ def atomic_write_json(
 
     _maybe_cleanup_global_temp_locks()
 
-    with FileLock(lock_file):
+    with FileLock(lock_file, fail_on_timeout=True) as lock:
+        if not getattr(lock, "acquired", True):
+            raise TimeoutError(f"Failed to acquire file lock for {dest}")
         try:
             if os.path.islink(dest):
                 raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
-            if mode is None and preserve_permissions and dest.exists():
+            if mode is None and preserve_permissions and os.path.lexists(dest):
                 try:
-                    target_mode = dest.stat().st_mode & 0o777
+                    target_mode = dest.lstat().st_mode & 0o777
                 except OSError:
                     target_mode = 0o644
 
@@ -1344,10 +1373,10 @@ def atomic_write_json(
             except OSError:
                 pass
 
-            if preserve_permissions and dest.exists():
+            if preserve_permissions and os.path.lexists(dest) and not os.path.islink(dest):
                 try:
-                    st = dest.stat()
-                    if hasattr(os, "chown") and os.geteuid() == 0:
+                    st = dest.lstat()
+                    if hasattr(os, "chown") and hasattr(os, "geteuid") and os.geteuid() == 0:
                         try:
                             os.chown(temp_name, st.st_uid, st.st_gid)
                         except OSError:
@@ -1381,10 +1410,18 @@ def atomic_write_json(
                             staging_name = None
                         except OSError:
                             # Direct copy fallback if directory does not permit temporary replacement
+                            if os.path.islink(dest):
+                                raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
                             shutil.copyfile(temp_name, str(dest))
                             try:
-                                with open(dest, "a+b") as df:
-                                    durable_fsync(df.fileno())
+                                d_flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+                                if hasattr(os, "O_BINARY"):
+                                    d_flags |= os.O_BINARY
+                                d_fd = os.open(str(dest), d_flags)
+                                try:
+                                    durable_fsync(d_fd)
+                                finally:
+                                    os.close(d_fd)
                             except OSError:
                                 pass
                         finally:
@@ -1469,8 +1506,8 @@ def atomic_write_json_multiple(
 
     # Validate target_paths early to fail fast on invalid arguments
     for p in paths:
-        if not p or not str(p).strip():
-            raise ValueError("target_path cannot be empty")
+        if not p or not str(p).strip() or "\x00" in str(p):
+            raise ValueError("target_path cannot be empty or contain null bytes")
         raw_p = Path(p)
         if os.path.islink(raw_p):
             raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_p}")
@@ -1502,20 +1539,27 @@ def atomic_write_json_multiple(
         allow_nan=False,
     ).encode("utf-8")
 
+    # Acquire sorted per-target FileLocks across all destinations to prevent multi-file mirror skew
+    unique_locks = sorted({get_lock_path(_resolve_leaf_target(Path(p))) for p in paths})
     written_paths: List[Path] = []
-    for p in paths:
-        written = atomic_write_json(
-            payload,
-            p,
-            indent=indent,
-            ensure_ascii=ensure_ascii,
-            default=serializer,
-            preserve_mtime=preserve_mtime,
-            mode=mode,
-            preserve_permissions=preserve_permissions,
-            _pre_encoded_content=encoded,
-        )
-        written_paths.append(written)
+    with contextlib.ExitStack() as lock_stack:
+        for lp in unique_locks:
+            lock = lock_stack.enter_context(FileLock(lp, fail_on_timeout=True))
+            if not getattr(lock, "acquired", True):
+                raise TimeoutError(f"Failed to acquire file lock: {lp}")
+        for p in paths:
+            written = atomic_write_json(
+                payload,
+                p,
+                indent=indent,
+                ensure_ascii=ensure_ascii,
+                default=serializer,
+                preserve_mtime=preserve_mtime,
+                mode=mode,
+                preserve_permissions=preserve_permissions,
+                _pre_encoded_content=encoded,
+            )
+            written_paths.append(written)
     return written_paths
 
 
@@ -1554,8 +1598,8 @@ def atomic_write_text(
     Returns:
         Path: The absolute path of the written file.
     """
-    if not target_path or not str(target_path).strip():
-        raise ValueError("target_path cannot be empty")
+    if not target_path or not str(target_path).strip() or "\x00" in str(target_path):
+        raise ValueError("target_path cannot be empty or contain null bytes")
     raw_dest = Path(target_path)
     if os.path.islink(raw_dest):
         raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {raw_dest}")
@@ -1589,13 +1633,15 @@ def atomic_write_text(
 
     _maybe_cleanup_global_temp_locks()
 
-    with FileLock(lock_file):
+    with FileLock(lock_file, fail_on_timeout=True) as lock:
+        if not getattr(lock, "acquired", True):
+            raise TimeoutError(f"Failed to acquire file lock for {dest}")
         try:
             if os.path.islink(dest):
                 raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
-            if mode is None and preserve_permissions and dest.exists():
+            if mode is None and preserve_permissions and os.path.lexists(dest):
                 try:
-                    target_mode = dest.stat().st_mode & 0o777
+                    target_mode = dest.lstat().st_mode & 0o777
                 except OSError:
                     target_mode = 0o644
 
@@ -1620,10 +1666,10 @@ def atomic_write_text(
             except OSError:
                 pass
 
-            if preserve_permissions and dest.exists():
+            if preserve_permissions and os.path.lexists(dest) and not os.path.islink(dest):
                 try:
-                    st = dest.stat()
-                    if hasattr(os, "chown") and os.geteuid() == 0:
+                    st = dest.lstat()
+                    if hasattr(os, "chown") and hasattr(os, "geteuid") and os.geteuid() == 0:
                         try:
                             os.chown(temp_name, st.st_uid, st.st_gid)
                         except OSError:
@@ -1657,10 +1703,18 @@ def atomic_write_text(
                             os.replace(staging_name, dest)
                             staging_name = None
                         except OSError:
+                            if os.path.islink(dest):
+                                raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {dest}")
                             shutil.copyfile(temp_name, str(dest))
                             try:
-                                with open(dest, "a+b") as df:
-                                    durable_fsync(df.fileno())
+                                d_flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+                                if hasattr(os, "O_BINARY"):
+                                    d_flags |= os.O_BINARY
+                                d_fd = os.open(str(dest), d_flags)
+                                try:
+                                    durable_fsync(d_fd)
+                                finally:
+                                    os.close(d_fd)
                             except OSError:
                                 pass
                         finally:

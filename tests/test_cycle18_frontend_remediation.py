@@ -224,7 +224,10 @@ class TestCycle18FrontendRemediations(unittest.TestCase):
         self.assertIn("onSelectVin?: (vin: string) => void", src)
 
         # 2. SearchParamsWatcher checks ?vin= parameter
-        self.assertIn("searchParams.get('vin')", src)
+        self.assertTrue(
+            "searchParams.get('vin')" in src or "searchParams?.get?.('vin')" in src,
+            "Must inspect ?vin= parameter",
+        )
         self.assertIn("onSelectVin(vinParam)", src)
 
         # 3. handleSelectVinFromParams handles 17-char VIN

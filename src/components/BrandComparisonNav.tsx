@@ -29,6 +29,8 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
   currentBrand,
   pageTitle,
 }: BrandComparisonNavProps) {
+  const safePageTitle =
+    typeof pageTitle === 'string' && pageTitle.trim() ? pageTitle.trim() : '브랜드별 가이드';
   return (
     <div className="space-y-4 mb-6">
       {/* Top Breadcrumb & Back Nav */}
@@ -52,7 +54,7 @@ export const BrandComparisonNav = memo(function BrandComparisonNav({
             </li>
             <li className="inline-flex items-center">
               <span className="text-slate-900 font-semibold break-keep" aria-current="page">
-                {pageTitle}
+                {safePageTitle}
               </span>
             </li>
           </ol>
@@ -141,7 +143,7 @@ export const OtherBrandsCrossNav = memo(function OtherBrandsCrossNav({
       className="pt-8 border-t border-slate-200 space-y-4"
     >
       <div className="space-y-1">
-        <h2 id="heading-other-brands" className="text-xl font-bold text-slate-900">
+        <h2 id="heading-other-brands" className="text-xl font-bold text-slate-900 scroll-mt-24 md:scroll-mt-36">
           다른 제조사 연식별 가이드 비교하기
         </h2>
         <p className="text-xs sm:text-sm text-slate-600">
@@ -151,12 +153,12 @@ export const OtherBrandsCrossNav = memo(function OtherBrandsCrossNav({
 
       <ul className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 list-none p-0 m-0" role="list">
         {otherBrands.map((brand) => (
-          <li key={brand.key} className="flex">
+          <li key={brand.key} className="flex min-w-0">
             <Link
               href={brand.href}
               prefetch={false}
               aria-label={`${brand.label}${brand.badge ? ` ${brand.badge}` : ''} 가이드 보기 (연식별 결함)`}
-              className="w-full group p-3 sm:p-4 rounded-xl border border-slate-500 bg-white hover:border-blue-600 hover:shadow-md transition flex flex-col justify-between gap-2 min-h-[72px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+              className="w-full min-w-0 group p-3 sm:p-4 rounded-xl border border-slate-500 bg-white hover:border-blue-600 hover:shadow-md transition flex flex-col justify-between gap-2 min-h-[72px] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-2 min-w-0">

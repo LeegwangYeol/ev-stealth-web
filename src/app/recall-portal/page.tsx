@@ -2,11 +2,13 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { getRecallDatabase } from '@/lib/getRecallData';
 import RecallPortalClient from './RecallPortalClient';
+import RecallPortalLoading from './loading';
 import JsonLd from '@/components/JsonLd';
+import { resolveSiteUrl } from '@/lib/sanitizeUrl';
 
 export const dynamic = 'force-static';
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ev-stealth-web.vercel.app').replace(/\/+$/, '');
+const SITE_URL = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL);
 
 const recallJsonLd = {
   '@context': 'https://schema.org',
@@ -264,18 +266,7 @@ export default function RecallPortalPage() {
   return (
     <>
       <JsonLd data={recallJsonLd} />
-      <Suspense
-        fallback={
-          <div role="status" aria-live="polite" className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-8">
-            <div className="text-center space-y-3">
-              <div className="text-3xl animate-pulse motion-reduce:animate-none" aria-hidden="true">⚡</div>
-              <div className="text-sm font-semibold text-slate-300">
-                전기차 리콜 & 배터리 데이터베이스 로딩 중...
-              </div>
-            </div>
-          </div>
-        }
-      >
+      <Suspense fallback={<RecallPortalLoading />}>
         <RecallPortalClient initialDatabase={database} />
       </Suspense>
     </>

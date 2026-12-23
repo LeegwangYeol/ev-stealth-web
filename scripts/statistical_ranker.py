@@ -319,13 +319,15 @@ class StatisticalRanker:
             if isinstance(raw_dsi, bool) or not isinstance(raw_dsi, (int, float)) or not math.isfinite(raw_dsi):
                 dsi = 0.0
             else:
-                dsi = 0.0 if raw_dsi == 0.0 else float(raw_dsi)
+                dsi = max(0.0, min(10.0, 0.0 if raw_dsi == 0.0 else float(raw_dsi)))
             self.doc_sentiments.append(sent_res)
             self.doc_dsi_scores.append(dsi)
             doc_stems: List[str] = []
 
-            for tok in tokens:
-                stem = tok["stem"]
+            for tok in (tokens or []):
+                if not isinstance(tok, dict):
+                    continue
+                stem = str(tok.get("stem") or "").strip()
                 if len(stem) < 2 or stem in KOREAN_STOPWORDS:
                     continue
                 doc_stems.append(stem)
@@ -504,9 +506,9 @@ class StatisticalRanker:
                 tfidf = round(raw_count * smooth_idf, 2)
 
                 if matching_dsi_vals:
-                    mean_dsi = round(sum(matching_dsi_vals) / len(matching_dsi_vals), 1) + 0.0
+                    mean_dsi = max(0.0, min(10.0, round(sum(matching_dsi_vals) / len(matching_dsi_vals), 1) + 0.0))
                 else:
-                    mean_dsi = default_dsi
+                    mean_dsi = max(0.0, min(10.0, default_dsi))
 
                 ccs_score = round((raw_count ** 0.85) * smooth_idf * domain_weight, 2) + 0.0
 
@@ -681,12 +683,12 @@ class StatisticalRanker:
         for term, count in sub_term_freq.items():
             if term in KOREAN_STOPWORDS or len(term) < 2:
                 continue
-            df = sub_doc_freq.get(term, 1)
-            smooth_idf = math.log((1.0 + sub_num_docs) / (1.0 + df)) + 1.0 if sub_num_docs > 0 else 1.0
+            df = min(sub_num_docs, sub_doc_freq.get(term, 1)) if sub_num_docs > 0 else 1
+            smooth_idf = max(1.0, math.log((1.0 + sub_num_docs) / (1.0 + df)) + 1.0) if sub_num_docs > 0 else 1.0
             weight = DOMAIN_SEVERITY_MAP.get(term, 1.2)
             ccs = (count ** 0.85) * smooth_idf * weight
             dsi_vals = sub_term_dsi_values.get(term, [7.0])
-            mean_dsi = (round(sum(dsi_vals) / len(dsi_vals), 1) + 0.0) if dsi_vals else 7.0
+            mean_dsi = max(0.0, min(10.0, round(sum(dsi_vals) / len(dsi_vals), 1) + 0.0)) if dsi_vals else 7.0
             category = TERM_CATEGORY_MAP.get(term, "General Defect")
             quotes = sub_term_sample_quotes.get(term, [])
             sample_q = _WHITESPACE_RE.sub(' ', quotes[0]).strip() if quotes else f"{term} 관련 결함 이슈"

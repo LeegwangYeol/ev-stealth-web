@@ -6,6 +6,7 @@ cookie session warm-up, encoding helpers (EUC-KR/UTF-8), and standard schema def
 
 import bisect
 import email.utils
+import errno
 import hashlib
 import html
 from html.parser import HTMLParser
@@ -21,6 +22,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import tempfile
 import threading
 import time
@@ -68,6 +70,29 @@ USER_AGENT_POOL = [
 # Safe memory and resource boundaries
 MAX_RESPONSE_BYTES: int = 10 * 1024 * 1024  # 10MB per HTTP response to prevent OOM
 MAX_COOKIEJAR_ENTRIES: int = 500  # Prune cookie jar beyond 500 entries to prevent memory growth
+MAX_REQUEST_DELAY: float = 300.0
+MAX_HTTP_RETRIES: int = 20
+MAX_COOLDOWN_TIME: float = 3600.0
+
+
+def _reject_json_constant(constant: str) -> Any:
+    """Reject non-standard JSON constants (NaN, Infinity, -Infinity) during cache deserialization."""
+    raise ValueError(f"Invalid JSON constant: {constant!r}")
+
+
+def normalize_max_pages(pages: Any, default: int = 1, upper_bound: int = 1000) -> int:
+    """Normalize a page count into an integer in [1, upper_bound], rejecting bool/NaN/Inf/overflow."""
+    if pages is None or isinstance(pages, bool):
+        return default
+    if isinstance(pages, int):
+        return min(upper_bound, max(1, pages))
+    try:
+        num = float(pages)
+    except (ValueError, TypeError, OverflowError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return min(upper_bound, max(1, int(num)))
 
 # SSRF Defense constants
 DISALLOWED_HOSTS: Set[str] = {
@@ -217,6 +242,8 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
         return None
     if not base_url or not isinstance(base_url, str):
         return None
+    if any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in base_url):
+        return None
     stripped_raw = raw_url.strip()
     if not stripped_raw or any(
         ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in stripped_raw
@@ -243,21 +270,24 @@ def normalize_scraper_url(raw_url: Any, base_url: str) -> Optional[str]:
         return None
     if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
         return None
-    if eff_url.startswith("//"):
-        base_scheme = (urllib.parse.urlsplit(base_url).scheme or "https").lower()
-        if base_scheme not in ("http", "https"):
-            base_scheme = "https"
-        candidate = f"{base_scheme}:{eff_url}"
-    elif eff_url.lower().startswith(("http://", "https://")):
-        candidate = eff_url
-    elif parsed.scheme:
-        # Malformed scheme-relative or schemed URL without '//' (e.g. 'https:evil.com')
+    try:
+        if eff_url.startswith("//"):
+            base_scheme = (urllib.parse.urlsplit(base_url).scheme or "https").lower()
+            if base_scheme not in ("http", "https"):
+                base_scheme = "https"
+            candidate = f"{base_scheme}:{eff_url}"
+        elif eff_url.lower().startswith(("http://", "https://")):
+            candidate = eff_url
+        elif parsed.scheme:
+            # Malformed scheme-relative or schemed URL without '//' (e.g. 'https:evil.com')
+            return None
+        elif eff_url.startswith("/"):
+            candidate = urllib.parse.urljoin(base_url, eff_url)
+        else:
+            base_dir = base_url.rstrip("/") + "/"
+            candidate = urllib.parse.urljoin(base_dir, eff_url)
+    except ValueError:
         return None
-    elif eff_url.startswith("/"):
-        candidate = urllib.parse.urljoin(base_url, eff_url)
-    else:
-        base_dir = base_url.rstrip("/") + "/"
-        candidate = urllib.parse.urljoin(base_dir, eff_url)
 
     try:
         cand_parsed = urllib.parse.urlsplit(candidate)
@@ -866,8 +896,13 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target_url = str(newurl or "").strip()
         if target_url and not target_url.lower().startswith(("http://", "https://")):
-            if not urllib.parse.urlsplit(target_url).scheme:
-                target_url = urllib.parse.urljoin(req.full_url, target_url)
+            try:
+                if not urllib.parse.urlsplit(target_url).scheme:
+                    target_url = urllib.parse.urljoin(req.full_url, target_url)
+            except ValueError as exc:
+                raise urllib.error.HTTPError(
+                    newurl, 403, f"SSRF Blocked: Malformed redirect target ({exc})", headers, fp
+                ) from exc
         is_safe, reason = is_safe_url(
             target_url,
             allow_private_ips=self.allow_private_ips,
@@ -1323,11 +1358,27 @@ class SafeHttpClient:
         allow_private_ips: bool = False,
         allowed_ports: Optional[Set[int]] = None,
     ):
-        self.min_delay = min_delay
-        self.max_delay = max_delay
-        self.max_retries = max_retries
-        self.cooldown_interval = cooldown_interval
-        self.cooldown_time = cooldown_time
+        self.min_delay = min(MAX_REQUEST_DELAY, _non_negative_finite_float(min_delay, 1.5))
+        self.max_delay = min(MAX_REQUEST_DELAY, _non_negative_finite_float(max_delay, 3.5))
+        try:
+            mr = (
+                int(max_retries)
+                if max_retries is not None and not isinstance(max_retries, bool)
+                else 3
+            )
+        except (ValueError, TypeError, OverflowError):
+            mr = 3
+        self.max_retries = min(MAX_HTTP_RETRIES, max(1, mr))
+        try:
+            ci = (
+                int(cooldown_interval)
+                if cooldown_interval is not None and not isinstance(cooldown_interval, bool)
+                else 18
+            )
+        except (ValueError, TypeError, OverflowError):
+            ci = 18
+        self.cooldown_interval = max(0, ci)
+        self.cooldown_time = min(MAX_COOLDOWN_TIME, _non_negative_finite_float(cooldown_time, 6.0))
         self.timeout = timeout
         try:
             mrs = (
@@ -1353,10 +1404,10 @@ class SafeHttpClient:
         self.allowed_ports = set(allowed_ports) if allowed_ports is not None else None
         self.request_count = 0
         self.last_request_time = 0.0
-        self.last_response_from_cache = False
-        self.last_response_truncated = False
+        self._thread_state = threading.local()
         self._memory_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._cache_lock = threading.Lock()
+        self._disk_cache_lock = threading.Lock()
         self._rate_lock = threading.Lock()
         eff_cooldown = cooldown_seconds if cooldown_seconds is not None else circuit_cooldown
         self.circuit_breaker = circuit_breaker or CircuitBreaker(
@@ -1417,6 +1468,24 @@ class SafeHttpClient:
             )
 
     @property
+    def last_response_from_cache(self) -> bool:
+        """Whether the last request on the current thread was served from cache."""
+        return bool(getattr(self._thread_state, "last_response_from_cache", False))
+
+    @last_response_from_cache.setter
+    def last_response_from_cache(self, value: bool) -> None:
+        self._thread_state.last_response_from_cache = bool(value)
+
+    @property
+    def last_response_truncated(self) -> bool:
+        """Whether the last response on the current thread was truncated."""
+        return bool(getattr(self._thread_state, "last_response_truncated", False))
+
+    @last_response_truncated.setter
+    def last_response_truncated(self, value: bool) -> None:
+        self._thread_state.last_response_truncated = bool(value)
+
+    @property
     def connect_timeout(self) -> float:
         """Connect timeout in seconds."""
         return self._connect_timeout
@@ -1432,7 +1501,7 @@ class SafeHttpClient:
 
     def get_cached_response(self, url: str) -> Optional[Tuple[int, str, bytes]]:
         """Retrieve cached (status_code, decoded_text, raw_bytes) if present."""
-        if not self.enable_cache or not url:
+        if not self.enable_cache or not url or not str(url).strip():
             return None
         key = self._cache_key(url)
         with self._cache_lock:
@@ -1441,16 +1510,44 @@ class SafeHttpClient:
                 self._memory_cache.move_to_end(key)
                 return entry.get("status", 200), entry.get("text", ""), entry.get("raw", b"")
 
-        if self.cache_dir:
+        if self.cache_dir and not os.path.islink(self.cache_dir):
             file_path = os.path.join(self.cache_dir, f"{key}.json")
-            if os.path.isfile(file_path):
+            data = None
+            with self._disk_cache_lock:
+                if not os.path.islink(self.cache_dir) and not os.path.islink(file_path) and os.path.isfile(file_path):
+                    fd = -1
+                    try:
+                        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                        if hasattr(os, "O_BINARY"):
+                            flags |= os.O_BINARY
+                        fd = os.open(file_path, flags)
+                        st = os.fstat(fd)
+                        if not stat.S_ISREG(st.st_mode):
+                            raise OSError(errno.EINVAL, f"Cache path is not a regular file: {file_path}")
+                        max_cache_bytes = 64 * 1024 * 1024
+                        if st.st_size > max_cache_bytes:
+                            raise ValueError(f"Cache file exceeds max size: {st.st_size}")
+                        with os.fdopen(fd, "r", encoding="utf-8") as f:
+                            fd = -1
+                            data = json.load(f, parse_constant=_reject_json_constant)
+                    except Exception as e:
+                        logger.debug(f"Cache read error for {url}: {e}")
+                        data = None
+                    finally:
+                        if fd != -1:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+            if isinstance(data, dict):
                 try:
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    status = int(data.get("status", 200))
+                    raw_status = data.get("status", 200)
+                    if isinstance(raw_status, bool):
+                        raise ValueError("Invalid boolean status in cache")
+                    status = int(raw_status)
                     text = str(data.get("text", ""))
                     raw_hex = data.get("raw_hex", "")
-                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8", errors="replace")
+                    raw_bytes = bytes.fromhex(raw_hex) if isinstance(raw_hex, str) and raw_hex else text.encode("utf-8", errors="replace")
                     with self._cache_lock:
                         self._memory_cache[key] = {
                             "status": status,
@@ -1475,17 +1572,19 @@ class SafeHttpClient:
         raw_bytes: bytes,
     ) -> None:
         """Cache response data in-memory and persistently to disk."""
-        if not self.enable_cache or not url or not decoded_text:
+        if not self.enable_cache or not url or not str(url).strip() or not decoded_text:
             return
         key = self._cache_key(url)
         now_ts = time.time()
-        raw_copy = bytes(raw_bytes)
+        safe_url = _strip_lone_surrogates(str(url))
+        safe_text = _strip_lone_surrogates(str(decoded_text))
+        raw_copy = bytes(raw_bytes) if raw_bytes is not None else b""
         entry = {
             "status": int(status_code),
-            "text": str(decoded_text),
+            "text": safe_text,
             "raw": raw_copy,
             "time": now_ts,
-            "url": str(url),
+            "url": safe_url,
         }
         with self._cache_lock:
             self._memory_cache[key] = entry
@@ -1493,45 +1592,50 @@ class SafeHttpClient:
             while len(self._memory_cache) > 500:
                 self._memory_cache.popitem(last=False)
 
-        if self.cache_dir:
-            temp_path = None
-            try:
-                os.makedirs(self.cache_dir, exist_ok=True)
-                file_path = os.path.join(self.cache_dir, f"{key}.json")
-                payload = {
-                    "url": str(url),
-                    "status": int(status_code),
-                    "text": str(decoded_text),
-                    "raw_hex": raw_copy.hex(),
-                    "time": now_ts,
-                }
-                temp_fd, temp_path = tempfile.mkstemp(
-                    dir=self.cache_dir,
-                    prefix=f".tmp_cache_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:8]}_",
-                    suffix=".json",
-                )
-                with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
-                    json.dump(payload, f)
-                os.replace(temp_path, file_path)
+        if self.cache_dir and not os.path.islink(self.cache_dir):
+            with self._disk_cache_lock:
+                if os.path.islink(self.cache_dir):
+                    return
                 temp_path = None
-            except Exception as e:
-                logger.debug(f"Failed to persist cache file for {url}: {e}")
-            finally:
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.unlink(temp_path)
-                    except OSError:
-                        pass
+                try:
+                    os.makedirs(self.cache_dir, exist_ok=True)
+                    file_path = os.path.join(self.cache_dir, f"{key}.json")
+                    payload = {
+                        "url": safe_url,
+                        "status": int(status_code),
+                        "text": safe_text,
+                        "raw_hex": raw_copy.hex(),
+                        "time": now_ts,
+                    }
+                    temp_fd, temp_path = tempfile.mkstemp(
+                        dir=self.cache_dir,
+                        prefix=f".tmp_cache_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:8]}_",
+                        suffix=".json",
+                    )
+                    with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
+                        json.dump(payload, f, allow_nan=False)
+                    os.replace(temp_path, file_path)
+                    temp_path = None
+                except Exception as e:
+                    logger.debug(f"Failed to persist cache file for {url}: {e}")
+                finally:
+                    if temp_path and os.path.exists(temp_path):
+                        try:
+                            os.unlink(temp_path)
+                        except OSError:
+                            pass
 
     def clear_cache(self) -> None:
         """Clear memory and disk HTTP response caches."""
         with self._cache_lock:
             self._memory_cache.clear()
-        if self.cache_dir and os.path.isdir(self.cache_dir):
-            try:
-                shutil.rmtree(self.cache_dir, ignore_errors=True)
-            except Exception:
-                pass
+        if self.cache_dir and not os.path.islink(self.cache_dir):
+            with self._disk_cache_lock:
+                if not os.path.islink(self.cache_dir) and os.path.isdir(self.cache_dir):
+                    try:
+                        shutil.rmtree(self.cache_dir, ignore_errors=True)
+                    except Exception:
+                        pass
 
     def clear_cookies(self) -> None:
         """Clear all stored cookies from the session cookie jar."""
@@ -1639,8 +1743,8 @@ class SafeHttpClient:
             raw_min = 0.0
         if not math.isfinite(raw_max) or raw_max < 0:
             raw_max = 0.0
-        min_d = min(raw_min, raw_max)
-        max_d = max(raw_min, raw_max)
+        min_d = min(MAX_REQUEST_DELAY, min(raw_min, raw_max))
+        max_d = min(MAX_REQUEST_DELAY, max(raw_min, raw_max))
         if max_d <= 0:
             with self._rate_lock:
                 self.last_request_time = time.time()
@@ -1668,7 +1772,8 @@ class SafeHttpClient:
                 except (ValueError, TypeError):
                     ct = 6.0
                 if math.isfinite(ct) and ct > 0:
-                    extra_cooldown = random.uniform(ct * 0.8, ct * 1.3)
+                    ct_bounded = min(MAX_COOLDOWN_TIME, ct)
+                    extra_cooldown = random.uniform(ct_bounded * 0.8, ct_bounded * 1.3)
                     logger.info(f"Cooldown triggered after {req_num} requests. Sleeping {extra_cooldown:.2f}s...")
                     time.sleep(extra_cooldown)
 
@@ -1868,7 +1973,7 @@ class SafeHttpClient:
             return 0, "", b""
 
         eff_method = (method or "GET").upper()
-        is_cacheable_method = eff_method in ("GET", "HEAD")
+        is_cacheable_method = eff_method == "GET"
 
         # Host-level Circuit Breaker guard (atomic check + HALF_OPEN probe reservation)
         cb_allowed = (
@@ -1946,7 +2051,11 @@ class SafeHttpClient:
 
             eff_timeout = eff_read_timeout
             try:
-                eff_retries = max(1, int(self.max_retries)) if self.max_retries is not None and not isinstance(self.max_retries, bool) else 3
+                eff_retries = (
+                    min(MAX_HTTP_RETRIES, max(1, int(self.max_retries)))
+                    if self.max_retries is not None and not isinstance(self.max_retries, bool)
+                    else 3
+                )
             except (ValueError, TypeError, OverflowError):
                 eff_retries = 3
 
@@ -1986,18 +2095,25 @@ class SafeHttpClient:
                         chunks = []
                         bytes_read = 0
                         stream_truncated = False
-                        start_stream_time = time.time()
+                        incomplete_from_error = False
+                        start_stream_time = time.monotonic()
                         max_stream_duration = max(30.0, eff_read_timeout * 3.0)
                         while True:
-                            if time.time() - start_stream_time > max_stream_duration:
+                            if time.monotonic() - start_stream_time > max_stream_duration:
                                 logger.warning(
                                     f"Response stream from {norm_url} exceeded wall-clock deadline ({max_stream_duration}s). Truncating."
                                 )
                                 stream_truncated = True
+                                incomplete_from_error = True
                                 break
                             single_read = False
+                            read_chunk_size = (
+                                min(65536, (self.max_response_size - bytes_read) + 1)
+                                if self.max_response_size > 0
+                                else 65536
+                            )
                             try:
-                                chunk = resp.read(65536)
+                                chunk = resp.read(read_chunk_size)
                             except TypeError:
                                 chunk = resp.read()
                                 single_read = True
@@ -2008,11 +2124,20 @@ class SafeHttpClient:
                                     f"{len(partial_bytes)} partial bytes received before disconnect."
                                 )
                                 if partial_bytes:
-                                    chunks.append(bytes(partial_bytes))
-                                    bytes_read += len(partial_bytes)
+                                    if self.max_response_size > 0:
+                                        remaining = self.max_response_size - bytes_read
+                                        if remaining > 0:
+                                            partial_slice = bytes(partial_bytes[:remaining])
+                                            chunks.append(partial_slice)
+                                            bytes_read += len(partial_slice)
+                                    else:
+                                        partial_slice = bytes(partial_bytes)
+                                        chunks.append(partial_slice)
+                                        bytes_read += len(partial_slice)
                                 if attempt < eff_retries:
                                     raise
                                 stream_truncated = True
+                                incomplete_from_error = True
                                 break
                             if not chunk or not isinstance(chunk, (bytes, bytearray, memoryview, str)):
                                 break
@@ -2022,17 +2147,18 @@ class SafeHttpClient:
                                 chunk = bytes(chunk)
                             chunks.append(chunk)
                             bytes_read += len(chunk)
-                            if self.max_response_size > 0 and bytes_read >= self.max_response_size:
+                            if self.max_response_size > 0 and bytes_read > self.max_response_size:
                                 logger.warning(
                                     f"Response from {norm_url} exceeded max size ({self.max_response_size} bytes). Truncating."
                                 )
                                 stream_truncated = True
                                 break
-                            if single_read or len(chunk) > 65536:
+                            if single_read or len(chunk) > read_chunk_size:
                                 break
                         raw_bytes = b"".join(chunks)
                         if self.max_response_size > 0 and len(raw_bytes) > self.max_response_size:
                             raw_bytes = raw_bytes[: self.max_response_size]
+                            stream_truncated = True
 
                         # Detect charset from response headers (case-insensitive for plain dicts)
                         content_type = self._get_header_ci(getattr(resp, "headers", None), "Content-Type")
@@ -2041,12 +2167,19 @@ class SafeHttpClient:
 
                         transient_failure_codes = (403, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
                         if 200 <= status_code < 400:
-                            self.circuit_breaker.record_success(norm_url)
-                            cb_resolved = True
-                            if is_cacheable_method and status_code == 200 and decoded_text and not stream_truncated:
-                                self.set_cached_response(norm_url, status_code, decoded_text, raw_bytes)
+                            if not incomplete_from_error:
+                                self.circuit_breaker.record_success(norm_url)
+                                cb_resolved = True
+                                if is_cacheable_method and status_code == 200 and decoded_text and not stream_truncated:
+                                    self.set_cached_response(norm_url, status_code, decoded_text, raw_bytes)
+                            elif self.circuit_breaker.get_state(norm_url) == CircuitBreakerState.HALF_OPEN:
+                                self.circuit_breaker.record_failure(norm_url, status_code=status_code)
+                                cb_resolved = True
                         elif status_code in transient_failure_codes:
-                            self.circuit_breaker.record_failure(norm_url, status_code=status_code)
+                            retry_after = self._parse_retry_after(resp) if status_code in (429, 503) else None
+                            self.circuit_breaker.record_failure(
+                                norm_url, status_code=status_code, retry_after=retry_after
+                            )
                             cb_resolved = True
                         elif self.circuit_breaker.get_state(norm_url) == CircuitBreakerState.HALF_OPEN:
                             self.circuit_breaker.record_success(norm_url)
@@ -2152,6 +2285,12 @@ class SafeHttpClient:
                     OSError,
                     Exception,
                 ) as ex:
+                    ex_reason = getattr(ex, "reason", None)
+                    if "ssrf blocked:" in str(ex).lower() or (
+                        ex_reason and "ssrf blocked:" in str(ex_reason).lower()
+                    ):
+                        logger.warning(f"SSRF defense aborted connection to {norm_url}: {ex}")
+                        return 0, "", b""
                     logger.warning(f"Request error on {norm_url} (Attempt {attempt}/{eff_retries}): {ex}")
                     if attempt < eff_retries:
                         backoff = min(30.0, (2 ** attempt) * 1.5 + random.uniform(0.5, 1.5))
@@ -2349,7 +2488,7 @@ def extract_balanced_tag_content(
     """Extract inner HTML of a balanced container tag matched by open_tag_pattern in O(N) time."""
     if not html_content or not isinstance(html_content, str):
         return ""
-    if ">" not in html_content[start_pos:]:
+    if html_content.find(">", start_pos) == -1:
         return ""
     if isinstance(open_tag_pattern, re.Pattern):
         m = open_tag_pattern.search(html_content, start_pos)
@@ -2411,11 +2550,13 @@ def extract_balanced_tag_content(
 
 
 def bounded_cache_set(cache: Dict[str, Any], key: str, value: Any, max_size: int = 500) -> None:
-    """Store key/value in an in-memory cache dict with FIFO eviction beyond max_size."""
-    if max_size <= 0:
+    """Store key/value in an in-memory cache dict with FIFO/LRU eviction beyond max_size."""
+    if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size <= 0:
         return
     if key in cache:
         cache[key] = value
+        if isinstance(cache, OrderedDict):
+            cache.move_to_end(key)
         return
     while len(cache) >= max_size:
         try:

@@ -1,5 +1,5 @@
 import rawRecallData from '../data/ev_recall_database.json' with { type: 'json' };
-import { sanitizeSafeUrl } from './sanitizeUrl.ts';
+import { sanitizeWhitelistedUrl } from './sanitizeUrl.ts';
 
 import type {
   RecallRiskLevel,
@@ -438,7 +438,11 @@ export function validateRecallDatabaseSchema(raw: unknown): {
 
   const db = raw as Partial<RecallDatabase>;
 
-  if (!db.metadata || typeof db.metadata !== 'object' || Array.isArray(db.metadata)) {
+  const rawMeta =
+    db.metadata && typeof db.metadata === 'object' && !Array.isArray(db.metadata)
+      ? (db.metadata as Partial<RecallDatabaseMetadata>)
+      : undefined;
+  if (!rawMeta) {
     errors.push('Database: Missing metadata object');
   }
 
@@ -487,41 +491,41 @@ export function validateRecallDatabaseSchema(raw: unknown): {
   const valid = errors.length === 0;
   const database: RecallDatabase = {
     metadata: {
-      version: typeof db.metadata?.version === 'string' && db.metadata.version.trim() ? db.metadata.version : '1.0.0',
+      version: typeof rawMeta?.version === 'string' && rawMeta.version.trim() ? rawMeta.version : '1.0.0',
       updated_at:
-        typeof db.metadata?.updated_at === 'string' && db.metadata.updated_at.trim()
-          ? db.metadata.updated_at
+        typeof rawMeta?.updated_at === 'string' && rawMeta.updated_at.trim()
+          ? rawMeta.updated_at
           : DEFAULT_RECALL_METADATA.updated_at,
-      ...(typeof db.metadata?.last_updated === 'string' && db.metadata.last_updated.trim()
-        ? { last_updated: db.metadata.last_updated }
+      ...(typeof rawMeta?.last_updated === 'string' && rawMeta.last_updated.trim()
+        ? { last_updated: rawMeta.last_updated }
         : {}),
       total_campaigns:
-        typeof db.metadata?.total_campaigns === 'number' && Number.isFinite(db.metadata.total_campaigns) && db.metadata.total_campaigns >= 0
-          ? db.metadata.total_campaigns + 0
+        typeof rawMeta?.total_campaigns === 'number' && Number.isFinite(rawMeta.total_campaigns) && rawMeta.total_campaigns >= 0
+          ? rawMeta.total_campaigns + 0
           : validRecalls.length,
       total_affected_vehicles_kdm:
-        typeof db.metadata?.total_affected_vehicles_kdm === 'number' && Number.isFinite(db.metadata.total_affected_vehicles_kdm) && db.metadata.total_affected_vehicles_kdm >= 0
-          ? db.metadata.total_affected_vehicles_kdm + 0
+        typeof rawMeta?.total_affected_vehicles_kdm === 'number' && Number.isFinite(rawMeta.total_affected_vehicles_kdm) && rawMeta.total_affected_vehicles_kdm >= 0
+          ? rawMeta.total_affected_vehicles_kdm + 0
           : validRecalls.reduce((sum, r) => {
               const units = Number.isFinite(r.affected_kdm_units) && r.affected_kdm_units > 0 ? r.affected_kdm_units : 0;
               const next = sum + units;
               return Number.isFinite(next) ? next : Number.MAX_VALUE;
             }, 0),
       active_fire_campaigns:
-        typeof db.metadata?.active_fire_campaigns === 'number' && Number.isFinite(db.metadata.active_fire_campaigns) && db.metadata.active_fire_campaigns >= 0
-          ? db.metadata.active_fire_campaigns + 0
+        typeof rawMeta?.active_fire_campaigns === 'number' && Number.isFinite(rawMeta.active_fire_campaigns) && rawMeta.active_fire_campaigns >= 0
+          ? rawMeta.active_fire_campaigns + 0
           : validRecalls.filter((r) => r.risk_level === 'FIRE_HAZARD' && r.status === 'ACTIVE').length,
       ota_remedy_rate_pct:
-        typeof db.metadata?.ota_remedy_rate_pct === 'number' &&
-        Number.isFinite(db.metadata.ota_remedy_rate_pct) &&
-        db.metadata.ota_remedy_rate_pct >= 0 &&
-        db.metadata.ota_remedy_rate_pct <= 100
-          ? db.metadata.ota_remedy_rate_pct + 0
+        typeof rawMeta?.ota_remedy_rate_pct === 'number' &&
+        Number.isFinite(rawMeta.ota_remedy_rate_pct) &&
+        rawMeta.ota_remedy_rate_pct >= 0 &&
+        rawMeta.ota_remedy_rate_pct <= 100
+          ? rawMeta.ota_remedy_rate_pct + 0
           : (validRecalls.length > 0
               ? Math.round((validRecalls.filter((r) => r.remedy_type === 'OTA_WIRELESS').length / validRecalls.length) * 1000) / 10 + 0
               : 0),
-      ...(Array.isArray(db.metadata?.data_sources)
-        ? { data_sources: db.metadata.data_sources.filter((s): s is string => typeof s === 'string') }
+      ...(Array.isArray(rawMeta?.data_sources)
+        ? { data_sources: rawMeta.data_sources.filter((s): s is string => typeof s === 'string') }
         : {}),
     },
     vin_prefixes: validPrefixes,
@@ -578,10 +582,10 @@ export function getRecallDatabase(): RecallDatabase {
   try {
     const validated = validateRecallDatabaseSchema(rawRecallData);
     if (validated.database) {
-      // Ensure official URLs are safely sanitized
+      // Ensure official URLs are safely sanitized and restricted to trusted official/manufacturer domains
       const sanitizedRecalls = validated.database.recalls.map((r) => ({
         ...r,
-        official_link: sanitizeSafeUrl(r.official_link),
+        official_link: sanitizeWhitelistedUrl(r.official_link, ['government', 'manufacturer', 'internal']),
       }));
       cachedRecallDatabase = {
         ...validated.database,
@@ -915,7 +919,7 @@ export function parseRecallDate(dateStr?: string | null): Date | null {
 
   // 1. Try standard regex pattern for YYYY.MM.DD, YYYY-MM-DD, YYYY/MM/DD (with optional validated time suffix)
   const delimiterMatch = clean.match(
-    /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:$|(?:T|\s+)(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):?(\d{2}))?$)/i
+    /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:$|(?:T|\s+)(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)?$)/i
   );
   if (delimiterMatch) {
     const year = parseInt(delimiterMatch[1], 10);
@@ -935,7 +939,7 @@ export function parseRecallDate(dateStr?: string | null): Date | null {
       let offsetMinutes = 0;
       if (delimiterMatch[8] !== undefined) {
         const tzHour = parseInt(delimiterMatch[8], 10);
-        const tzMin = parseInt(delimiterMatch[9], 10);
+        const tzMin = delimiterMatch[9] !== undefined ? parseInt(delimiterMatch[9], 10) : 0;
         if (tzHour > 23 || tzMin > 59) {
           return null;
         }
@@ -1886,14 +1890,14 @@ export function getModelsForBrand(brand: string, customDb?: RecallDatabase): str
   const recalls = Array.isArray(db.recalls) ? db.recalls : [];
 
   batteryProfiles
-    .filter((bp) => bp && isBrandMatch(bp?.brand))
+    .filter((bp) => bp && typeof bp === 'object' && isBrandMatch(bp?.brand))
     .forEach((bp) => {
       const m = typeof bp?.model_name === 'string' ? bp.model_name.trim() : '';
       if (m) models.add(m);
     });
 
   vinPrefixes
-    .filter((vp) => vp && isBrandMatch(vp?.brand))
+    .filter((vp) => vp && typeof vp === 'object' && isBrandMatch(vp?.brand))
     .forEach((vp) => {
       const m = typeof vp?.model_name === 'string' ? vp.model_name.trim() : '';
       if (m) models.add(m);
@@ -1903,7 +1907,7 @@ export function getModelsForBrand(brand: string, customDb?: RecallDatabase): str
   const customVehicles = (db as unknown as Record<string, unknown>)?.vehicles;
   if (Array.isArray(customVehicles)) {
     (customVehicles as Array<{ brand?: string; model_name?: string; model?: string }>)
-      .filter((v) => v && isBrandMatch(v?.brand))
+      .filter((v) => v && typeof v === 'object' && isBrandMatch(v?.brand))
       .forEach((v) => {
         const mn = typeof v?.model_name === 'string' ? v.model_name.trim() : '';
         const md = typeof v?.model === 'string' ? v.model.trim() : '';
@@ -1914,7 +1918,7 @@ export function getModelsForBrand(brand: string, customDb?: RecallDatabase): str
 
   // Include models explicitly tracked in recall campaigns for this brand
   recalls
-    .filter((r) => r && (isBrandMatch(r?.brand) || (canonicalBrand === '제네시스' && r?.brand && normalizeManufacturer(r.brand) === '현대자동차')))
+    .filter((r) => r && typeof r === 'object' && (isBrandMatch(r?.brand) || (canonicalBrand === '제네시스' && r?.brand && normalizeManufacturer(r.brand) === '현대자동차')))
     .forEach((r) => {
       const directBrandMatch = isBrandMatch(r?.brand);
       if (typeof r?.target_model === 'string' && r.target_model) {

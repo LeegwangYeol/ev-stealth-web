@@ -145,11 +145,11 @@ test('Subsidy & Recall components pass explicit ko-KR locale to numeric toLocale
     'RecallPortalClient.tsx must have 0 bare .toLocaleString() calls'
   );
 
-  // SubsidyTrackerClient: only the 2 backward-compat test-pinned expressions on the sr-only RegionCard line may omit 'ko-KR'
+  // SubsidyTrackerClient: 0 bare .toLocaleString() calls now that RegionCard sr-only metrics also pass 'ko-KR'
   const bareMatches = subsidySource.match(/[A-Za-z0-9_?.()]+\.toLocaleString\(\)/g) || [];
   assert.deepEqual(
     bareMatches,
-    ['safeRemaining.toLocaleString()', 'announcedUnits.toLocaleString()'],
+    [],
     `Unexpected bare .toLocaleString() calls in SubsidyTrackerClient.tsx: ${JSON.stringify(bareMatches)}`
   );
   assert.ok(

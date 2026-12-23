@@ -1663,17 +1663,17 @@ _RE_DEFECT_GOJANG: re.Pattern[str] = re.compile(r"(?<![출입])고장")
 _RE_DEFECT_IEUM: re.Pattern[str] = re.compile(r"이음(?!새)")
 
 _BOUNDED_ASCII_SLANG_REGEXES: Dict[str, re.Pattern[str]] = {
-    "ICCU 폭탄": re.compile(r"(?<![a-zA-Z0-9])iccu 폭탄", re.IGNORECASE),
+    "ICCU 폭탄": re.compile(r"(?<![a-zA-Z0-9])iccu\s+폭탄", re.IGNORECASE),
     "ICCU폭탄": re.compile(r"(?<![a-zA-Z0-9])iccu폭탄", re.IGNORECASE),
     "ICCU": _RE_BOUNDED_ICCU,
     "V2L": _RE_BOUNDED_V2L,
-    "BMS 에러": re.compile(r"(?<![a-zA-Z0-9])bms 에러", re.IGNORECASE),
-    "TCAM 먹통": re.compile(r"(?<![a-zA-Z0-9])tcam 먹통", re.IGNORECASE),
-    "MCU 블랙아웃": re.compile(r"(?<![a-zA-Z0-9])mcu 블랙아웃", re.IGNORECASE),
-    "OTA 벽돌": re.compile(r"(?<![a-zA-Z0-9])ota 벽돌", re.IGNORECASE),
-    "DSM 블랙아웃": re.compile(r"(?<![a-zA-Z0-9])dsm 블랙아웃", re.IGNORECASE),
-    "12V 방전 지옥": re.compile(r"(?<![a-zA-Z0-9])12v 방전 지옥", re.IGNORECASE),
-    "12V 방전": re.compile(r"(?<![a-zA-Z0-9])12v 방전", re.IGNORECASE),
+    "BMS 에러": re.compile(r"(?<![a-zA-Z0-9])bms\s+에러", re.IGNORECASE),
+    "TCAM 먹통": re.compile(r"(?<![a-zA-Z0-9])tcam\s+먹통", re.IGNORECASE),
+    "MCU 블랙아웃": re.compile(r"(?<![a-zA-Z0-9])mcu\s+블랙아웃", re.IGNORECASE),
+    "OTA 벽돌": re.compile(r"(?<![a-zA-Z0-9])ota\s+벽돌", re.IGNORECASE),
+    "DSM 블랙아웃": re.compile(r"(?<![a-zA-Z0-9])dsm\s+블랙아웃", re.IGNORECASE),
+    "12V 방전 지옥": re.compile(r"(?<![a-zA-Z0-9])12v\s+방전\s+지옥", re.IGNORECASE),
+    "12V 방전": re.compile(r"(?<![a-zA-Z0-9])12v\s+방전", re.IGNORECASE),
 }
 
 

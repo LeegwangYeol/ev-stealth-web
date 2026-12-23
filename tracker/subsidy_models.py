@@ -16,6 +16,16 @@ from typing import Any, Dict, List, Optional, Union
 import unicodedata
 
 _RE_PLAIN_INT = re.compile(r"^[+-]?\d+$")
+_RE_FIXED_DECIMAL = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)$")
+_RE_ISO_KR_CODE = re.compile(r"^kr[\s_-]?(\d{2})$", re.IGNORECASE)
+
+
+def _normalize_iso_kr_code(val: str) -> str:
+    """Canonicalize compact/underscore/space KR ISO codes (e.g. 'kr11', 'KR_11') to 'kr-11'."""
+    m = _RE_ISO_KR_CODE.match(val)
+    if m:
+        return f"kr-{m.group(1)}"
+    return val
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
@@ -42,6 +52,14 @@ def _safe_int(val: Any, default: int = 0) -> int:
             try:
                 return int(val)
             except (ValueError, OverflowError):
+                return default
+        if _RE_FIXED_DECIMAL.match(val):
+            try:
+                d = Decimal(val)
+                if not d.is_finite() or d.adjusted() > 4300:
+                    return default
+                return int(d)
+            except (InvalidOperation, ValueError, TypeError, OverflowError):
                 return default
     try:
         f = float(val)
@@ -143,13 +161,14 @@ def _safe_rate_percent(numerator: Any, denominator: Any) -> float:
     d_den = _to_finite_decimal(clean_den)
     if d_num is None or d_den is None or d_den <= 0 or d_num <= 0:
         return 0.0
+    needed_prec = max(34, min(2000, len(d_num.as_tuple().digits) + len(d_den.as_tuple().digits) + 16))
     try:
         with localcontext() as ctx:
-            ctx.prec = 34
+            ctx.prec = needed_prec
             raw_dec = (d_num / d_den) * Decimal(100)
             if not raw_dec.is_finite():
                 return 0.0
-            needs_float_round = raw_dec.adjusted() >= 30
+            needs_float_round = raw_dec.adjusted() >= needed_prec - 4
             if not needs_float_round:
                 raw_dec = raw_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
         raw = float(raw_dec)
@@ -179,13 +198,14 @@ def _krw_to_billion_rounded(krw_amount: Any) -> float:
     d_val = _to_finite_decimal(krw_amount)
     if d_val is None or d_val <= 0:
         return 0.0
+    needed_prec = max(50, min(2000, len(d_val.as_tuple().digits) + 16))
     try:
         with localcontext() as ctx:
-            ctx.prec = 50
+            ctx.prec = needed_prec
             billions = d_val / Decimal(1_000_000_000)
             if not billions.is_finite():
                 return 0.0
-            needs_float_round = billions.adjusted() >= 48
+            needs_float_round = billions.adjusted() >= needed_prec - 2
             if not needs_float_round:
                 billions = billions.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
         res = float(billions)
@@ -753,8 +773,31 @@ class RegionRecord:
 
         # 2. Parenthetical base name, administrative suffix, or token match (len >= 2)
         if len(target) >= 2:
-            ko_variants = (target, f"{target}시", f"{target}군", f"{target}구")
-            en_variants = (target, f"{target}-si", f"{target}-gu", f"{target}-gun")
+            compact_target = re.sub(r"\s+", "", target)
+            ko_stems = [target]
+            if compact_target != target and len(compact_target) >= 2:
+                ko_stems.append(compact_target)
+            if len(compact_target) >= 3 and compact_target.endswith(("시", "군", "구")):
+                stripped_ko = compact_target[:-1]
+                if len(stripped_ko) >= 2 and stripped_ko not in ko_stems:
+                    ko_stems.append(stripped_ko)
+            ko_variants = tuple(
+                cand
+                for stem in ko_stems
+                for cand in (stem, f"{stem}시", f"{stem}군", f"{stem}구")
+            )
+            en_base = re.sub(r"[\s_]+", "-", target)
+            for en_sfx in ("-si", "-gu", "-gun"):
+                if en_base.endswith(en_sfx) and len(en_base) > len(en_sfx) + 1:
+                    en_base = en_base[: -len(en_sfx)]
+                    break
+            en_variants = tuple(
+                dict.fromkeys(
+                    cand
+                    for stem in (target, en_base)
+                    for cand in (stem, f"{stem}-si", f"{stem}-gu", f"{stem}-gun")
+                )
+            )
             for m in self.municipalities:
                 fields = _extract_fields(m)
                 if fields is None:
@@ -767,7 +810,7 @@ class RegionRecord:
                     tokens = [tok for tok in re.split(r"[\s()·,/]+", m_ko) if tok]
                     if target in tokens or any(tok in ko_variants for tok in tokens):
                         return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
-                if m_en and m_en in en_variants:
+                if m_en and (m_en in en_variants or re.sub(r"[\s_]+", "-", m_en) in en_variants):
                     return MunicipalityMetrics.from_dict(m) if isinstance(m, dict) else m
         return None
 
@@ -957,6 +1000,8 @@ _REGION_LOOKUP_ALIAS_MAP: Dict[str, tuple[str, ...]] = {
     "울산시": ("kr-31", "울산광역시", "ulsan"),
     "세종": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
     "세종시": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
+    "세종자치시": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
+    "세종특별시": ("kr-36", "kr-50", "세종특별자치시", "sejong"),
     "kr-36": ("kr-50", "세종특별자치시", "sejong"),
     "kr-50": ("kr-36", "세종특별자치시", "sejong"),
     "경기": ("kr-41", "경기도", "gyeonggi"),
@@ -1028,6 +1073,11 @@ _REGION_LOOKUP_ALIAS_MAP: Dict[str, tuple[str, ...]] = {
     "jeju-do": ("kr-49", "제주특별자치도", "jeju"),
     "jeju province": ("kr-49", "제주특별자치도", "jeju"),
 }
+for _alias_vals in list(_REGION_LOOKUP_ALIAS_MAP.values()):
+    if _alias_vals:
+        _en_canonical = _alias_vals[-1]
+        if _en_canonical not in _REGION_LOOKUP_ALIAS_MAP:
+            _REGION_LOOKUP_ALIAS_MAP[_en_canonical] = _alias_vals
 
 _EN_FULL_PROVINCE_ALIASES: Dict[str, str] = {
     "chungcheongbuk": "chungbuk",
@@ -1136,27 +1186,40 @@ class PopularModelEntry:
         code_str = unicodedata.normalize("NFC", str(raw_code)).strip()
         if not code_str:
             return 0
-        entry = self.regional_subsidy_samples.get(raw_code)
+        try:
+            entry = self.regional_subsidy_samples.get(raw_code)
+        except TypeError:
+            entry = None
         if entry is None and code_str != raw_code:
             entry = self.regional_subsidy_samples.get(code_str)
         if entry is None:
             code_upper = code_str.upper()
+            canon_iso_upper = _normalize_iso_kr_code(code_str).upper()
             for k, v in self.regional_subsidy_samples.items():
-                if unicodedata.normalize("NFC", str(k)).strip().upper() == code_upper:
+                k_upper = unicodedata.normalize("NFC", str(k)).strip().upper()
+                if k_upper == code_upper or k_upper == canon_iso_upper:
                     entry = v
                     break
         if entry is None:
             code_lower = code_str.lower()
+            compact_code = re.sub(r"\s+", "", code_str)
+            compact_lower = compact_code.lower()
+            canon_iso_upper = _normalize_iso_kr_code(code_str).upper()
             candidate_en_keys: List[str] = []
-            mapped_en = _ISO_ALIAS_MAP.get(code_str.upper())
+            mapped_en = _ISO_ALIAS_MAP.get(canon_iso_upper) or _ISO_ALIAS_MAP.get(code_str.upper())
             if mapped_en:
                 candidate_en_keys.append(mapped_en)
             else:
                 for ko_key, en_key in _KO_REGION_ALIAS_MAP.items():
-                    if (ko_key in code_str or en_key in code_lower) and en_key not in candidate_en_keys:
+                    if (
+                        ko_key in code_str
+                        or ko_key in compact_code
+                        or en_key in code_lower
+                        or en_key in compact_lower
+                    ) and en_key not in candidate_en_keys:
                         candidate_en_keys.append(en_key)
                 for full_en, short_en in _EN_FULL_PROVINCE_ALIASES.items():
-                    if full_en in code_lower and short_en not in candidate_en_keys:
+                    if (full_en in code_lower or full_en in compact_lower) and short_en not in candidate_en_keys:
                         candidate_en_keys.append(short_en)
             for en_key in candidate_en_keys:
                 en_cands = _EN_SHORT_TO_ALL_EN_ALIASES.get(en_key, (en_key,))
@@ -1369,11 +1432,15 @@ class NationwideSummary:
             and _to_finite_decimal(self._disbursed_budget_krw) is not None
         ):
             return max(0, _safe_int(self._disbursed_budget_krw, 0))
-        f = _safe_float(self.disbursed_budget_billion_krw, 0.0)
-        try:
-            return max(0, int(round(f * 1_000_000_000)))
-        except (ValueError, TypeError, OverflowError):
-            return 0
+        d_val = _to_finite_decimal(self.disbursed_budget_billion_krw)
+        if d_val is not None and d_val > 0:
+            try:
+                krw_dec = (d_val * Decimal(1_000_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN)
+                if krw_dec.is_finite() and krw_dec.adjusted() <= 4300:
+                    return max(0, int(krw_dec))
+            except (DecimalException, ValueError, TypeError, OverflowError):
+                return 0
+        return 0
 
     @property
     def total_budget_krw(self) -> int:
@@ -1384,11 +1451,15 @@ class NationwideSummary:
             and _to_finite_decimal(self._total_budget_krw) is not None
         ):
             return max(0, _safe_int(self._total_budget_krw, 0))
-        f = _safe_float(self.total_budget_billion_krw, 0.0)
-        try:
-            return max(0, int(round(f * 1_000_000_000)))
-        except (ValueError, TypeError, OverflowError):
-            return 0
+        d_val = _to_finite_decimal(self.total_budget_billion_krw)
+        if d_val is not None and d_val > 0:
+            try:
+                krw_dec = (d_val * Decimal(1_000_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN)
+                if krw_dec.is_finite() and krw_dec.adjusted() <= 4300:
+                    return max(0, int(krw_dec))
+            except (DecimalException, ValueError, TypeError, OverflowError):
+                return 0
+        return 0
 
     @classmethod
     def from_dict(cls, data: Any) -> NationwideSummary:
@@ -1582,6 +1653,8 @@ class SubsidyPayload:
         target = unicodedata.normalize("NFC", str(raw_target)).strip().lower()
         if not target:
             return None
+        canon_iso = _normalize_iso_kr_code(target)
+        compact_target = re.sub(r"\s+", "", target)
 
         # 1. Exact match on ID, ISO code, code, Korean name, or English name
         for r in self.regions:
@@ -1591,7 +1664,11 @@ class SubsidyPayload:
                 r_code = unicodedata.normalize("NFC", str(r.get("code") or "")).strip().lower()
                 r_ko = unicodedata.normalize("NFC", str(r.get("name_ko") or r.get("name") or r.get("region_name") or "")).strip().lower()
                 r_en = unicodedata.normalize("NFC", str(r.get("name_en") or "")).strip().lower()
-                if target in (r_id, r_iso, r_code, r_ko, r_en):
+                if (
+                    target in (r_id, r_iso, r_code, r_ko, r_en)
+                    or canon_iso in (r_id, r_iso, r_code)
+                    or (compact_target and compact_target == re.sub(r"\s+", "", r_ko))
+                ):
                     return RegionRecord.from_dict(r)
             elif hasattr(r, "region_id"):
                 r_id = unicodedata.normalize("NFC", str(r.region_id or "")).strip().lower()
@@ -1599,21 +1676,53 @@ class SubsidyPayload:
                 r_code = unicodedata.normalize("NFC", str(getattr(r, "code", "") or "")).strip().lower()
                 r_ko = unicodedata.normalize("NFC", str(r.name_ko or "")).strip().lower()
                 r_en = unicodedata.normalize("NFC", str(r.name_en or "")).strip().lower()
-                if target in (r_id, r_iso, r_code, r_ko, r_en):
+                if (
+                    target in (r_id, r_iso, r_code, r_ko, r_en)
+                    or canon_iso in (r_id, r_iso, r_code)
+                    or (compact_target and compact_target == re.sub(r"\s+", "", r_ko))
+                ):
                     return r
 
         # 2. Known statutory alias mapping (normalize suffixes and romanized province prefixes)
-        mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(target)
+        mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(canon_iso) or _REGION_LOOKUP_ALIAS_MAP.get(target)
         if not mapped_keys and target not in _GENERIC_REGION_QUERY_TERMS:
-            norm_target = target
-            for suffix in (" province", "-do"):
-                if norm_target.endswith(suffix):
-                    norm_target = norm_target[: -len(suffix)].strip()
-                    break
-            if norm_target.endswith("자치도") and not norm_target.endswith("특별자치도"):
-                norm_target = norm_target[:-3] + "특별자치도"
-            norm_target = _EN_FULL_PROVINCE_ALIASES.get(norm_target, norm_target)
-            mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(norm_target)
+            if compact_target not in _GENERIC_REGION_QUERY_TERMS:
+                mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(compact_target)
+            if not mapped_keys:
+                norm_target = target
+                for suffix in (
+                    " special self-governing province",
+                    " special self-governing city",
+                    " metropolitan city",
+                    " special city",
+                    " province",
+                    " city",
+                    "-do",
+                    "_do",
+                    " do",
+                    "-si",
+                    "_si",
+                    " si",
+                ):
+                    if norm_target.endswith(suffix):
+                        norm_target = norm_target[: -len(suffix)].strip()
+                        break
+                if norm_target.endswith("do") and len(norm_target) > 4:
+                    stem_without_do = norm_target[:-2]
+                    if stem_without_do in _EN_FULL_PROVINCE_ALIASES or stem_without_do in _REGION_LOOKUP_ALIAS_MAP:
+                        norm_target = stem_without_do
+                compact_norm = re.sub(r"\s+", "", norm_target)
+                if compact_norm.endswith("자치도") and not compact_norm.endswith("특별자치도"):
+                    compact_norm = compact_norm[:-3] + "특별자치도"
+                elif compact_norm.endswith("자치시") and not compact_norm.endswith("특별자치시"):
+                    compact_norm = compact_norm[:-3] + "특별자치시"
+                norm_target = _EN_FULL_PROVINCE_ALIASES.get(compact_norm, compact_norm)
+                if norm_target not in _GENERIC_REGION_QUERY_TERMS:
+                    mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(norm_target)
+                if not mapped_keys:
+                    spaced_norm = _EN_FULL_PROVINCE_ALIASES.get(norm_target, norm_target)
+                    if spaced_norm not in _GENERIC_REGION_QUERY_TERMS:
+                        mapped_keys = _REGION_LOOKUP_ALIAS_MAP.get(spaced_norm)
         if mapped_keys:
             for cand in mapped_keys:
                 for r in self.regions:

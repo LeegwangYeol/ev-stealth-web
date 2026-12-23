@@ -423,6 +423,8 @@ export function parseSafeQueryParams(input?: unknown): Record<string, string> {
 
   if (qmarkIndex !== -1) {
     searchStr = searchStr.slice(qmarkIndex + 1);
+  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(searchStr) || searchStr.startsWith('/')) {
+    return result;
   }
   const trailingHashIndex = searchStr.indexOf('#');
   if (trailingHashIndex !== -1) {
@@ -948,6 +950,31 @@ export function safeJsonParse<T = unknown>(jsonString?: unknown, fallback: T = {
   } catch {
     return fallback;
   }
+}
+
+export function resolveSiteUrl(
+  rawUrl?: string | null,
+  fallback = 'https://ev-stealth-web.vercel.app'
+): string {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim().replace(/\/+$/, '') : '';
+  if (!trimmed) return fallback;
+  const withScheme =
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith('//')
+      ? trimmed
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    // fallback below
+  }
+  return fallback;
 }
 
 /**

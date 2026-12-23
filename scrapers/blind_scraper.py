@@ -43,6 +43,7 @@ from scrapers.common_utils import (
     extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
+    normalize_max_pages,
     is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
@@ -73,6 +74,14 @@ def _is_deleted_next_post(obj: Dict[str, Any]) -> bool:
 BLIND_BASE_URL = "https://www.teamblind.com"
 BLIND_KR_URL = "https://www.teamblind.com/kr"
 BLIND_AUTO_TOPIC_URL = "https://www.teamblind.com/kr/topics/자동차"
+MAX_TOPIC_PAGES = 1000
+
+_RE_NEXT_OPEN = re.compile(r"<!--|<script(?=[\s>/])", re.IGNORECASE)
+_RE_NEXT_CLOSE_SCRIPT = re.compile(r"</script\s*>", re.IGNORECASE)
+_RE_BLIND_POST_HREF = re.compile(
+    r"^(?:(?:https?:)?//(?:www\.)?teamblind\.com)?/kr/post/.+",
+    re.IGNORECASE,
+)
 
 # Keyword dictionary for category classification across all 5 categories
 CATEGORY_KEYWORDS = COMMON_CATEGORY_KEYWORDS
@@ -189,18 +198,13 @@ class BlindScraper:
         """
         self.ensure_warm_up()
         results: List[Dict[str, Any]] = []
-        seen_keys = set()
+        seen_ids = set()
+        seen_urls = set()
         clean_topic = _strip_lone_surrogates(str(topic_name or "")).strip() or "자동차"
         encoded_topic = urllib.parse.quote(clean_topic, safe="")
         base_topic_url = f"{BLIND_KR_URL}/topics/{encoded_topic}"
 
-        if isinstance(max_pages, bool):
-            eff_pages = 1
-        else:
-            try:
-                eff_pages = max(1, int(max_pages))
-            except (ValueError, TypeError, OverflowError):
-                eff_pages = 1
+        eff_pages = normalize_max_pages(max_pages, default=1, upper_bound=MAX_TOPIC_PAGES)
 
         for page in range(1, eff_pages + 1):
             topic_url = base_topic_url if page == 1 else f"{base_topic_url}?page={page}"
@@ -223,11 +227,14 @@ class BlindScraper:
 
             new_items = []
             for it in items:
-                dedup_key = str(it.get("post_id") or it.get("url") or "")
-                if dedup_key and dedup_key in seen_keys:
+                pid = str(it.get("post_id") or "").strip()
+                item_url = str(it.get("url") or "").strip()
+                if (pid and pid in seen_ids) or (item_url and item_url in seen_urls):
                     continue
-                if dedup_key:
-                    seen_keys.add(dedup_key)
+                if pid:
+                    seen_ids.add(pid)
+                if item_url:
+                    seen_urls.add(item_url)
                 new_items.append(it)
 
             if not new_items:
@@ -247,16 +254,10 @@ class BlindScraper:
         if "__next_data__" not in lower_html or "</script" not in lower_html:
             return None
         last_comment_end = html_content.rfind("-->")
-        open_re = re.compile(r"<!--|<script(?=[\s>/])", re.IGNORECASE)
-        close_script_re = re.compile(r"</script\s*>", re.IGNORECASE)
-        id_re = re.compile(
-            r'(?<![\w-])id\s*=\s*(?:"__NEXT_DATA__"|\'__NEXT_DATA__\'|__NEXT_DATA__(?=[\s>/]|$))',
-            re.IGNORECASE,
-        )
         pos = 0
         n = len(html_content)
         while pos < n:
-            m = open_re.search(html_content, pos)
+            m = _RE_NEXT_OPEN.search(html_content, pos)
             if not m:
                 break
             if m.group(0) == "<!--":
@@ -276,10 +277,10 @@ class BlindScraper:
             if _is_self_closing_attrs(attrs):
                 pos = gt_idx + 1
                 continue
-            close_m = close_script_re.search(html_content, gt_idx + 1)
+            close_m = _RE_NEXT_CLOSE_SCRIPT.search(html_content, gt_idx + 1)
             if not close_m:
                 break
-            if id_re.search(attrs):
+            if extract_tag_attr(attrs, "id").strip().lower() == "__next_data__":
                 try:
                     data = json.loads(html_content[gt_idx + 1 : close_m.start()])
                     return data if isinstance(data, dict) else None
@@ -364,21 +365,17 @@ class BlindScraper:
 
         # Fallback to linear O(N) DOM extraction on comment/script-stripped HTML
         body_html_region = strip_non_body_html(html_content)
-        post_href_re = re.compile(
-            r"^(?:https?://(?:www\.)?teamblind\.com)?/kr/post/.+",
-            re.IGNORECASE,
-        )
         matches = extract_all_balanced_tag_contents(
             body_html_region,
             "a",
-            lambda attrs: bool(post_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            lambda attrs: bool(_RE_BLIND_POST_HREF.match(html.unescape(extract_tag_attr(attrs, "href")).strip())),
             include_attrs=True,
             include_unclosed=False,
         )
         seen_urls = set()
 
         for attrs, inner in matches:
-            href = extract_tag_attr(attrs, "href").strip()
+            href = html.unescape(extract_tag_attr(attrs, "href")).strip()
             full_url = normalize_scraper_url(href, BLIND_BASE_URL)
             if not full_url or not is_allowed_domain_url(full_url, ("teamblind.com",)) or full_url in seen_urls:
                 continue
@@ -434,7 +431,8 @@ class BlindScraper:
                         return self.post_cache[norm_url]
                     return {}
                 if not is_truncated:
-                    bounded_cache_set(self.post_cache, norm_url, detail)
+                    if self.enable_cache:
+                        bounded_cache_set(self.post_cache, norm_url, detail)
                 elif norm_url in self.post_cache:
                     logger.warning(
                         f"Truncated Blind response for {norm_url}; falling back to cached post."
@@ -473,7 +471,9 @@ class BlindScraper:
                     if _is_deleted_next_post(post):
                         return {}
                     title = str(post.get("title") or "")
-                    body = str(post.get("body") or post.get("content") or "")
+                    body = str(post.get("body") or "")
+                    if not body.strip():
+                        body = str(post.get("content") or "")
                     user_obj = post.get("user") if isinstance(post.get("user"), dict) else {}
                     author_obj = post.get("author") if isinstance(post.get("author"), dict) else {}
                     company = _strip_lone_surrogates(
@@ -487,9 +487,23 @@ class BlindScraper:
                             )
                         )
                     ).strip() or "블라인드 인증유저"
-                    published_at = _strip_lone_surrogates(str(post.get("created_at") or post.get("registered_at") or ""))
-                    view_count = safe_non_negative_int(post.get("view_count") or post.get("count_views"), 0)
-                    upvote_count = safe_non_negative_int(post.get("like_count") or post.get("count_likes"), 0)
+                    published_at = _strip_lone_surrogates(
+                        str(post.get("created_at") or "").strip()
+                        or str(post.get("registered_at") or "").strip()
+                        or str(post.get("createdAt") or "").strip()
+                    )
+                    raw_views = post.get("view_count")
+                    if raw_views is None:
+                        raw_views = post.get("count_views")
+                    if raw_views is None:
+                        raw_views = post.get("viewCount")
+                    raw_likes = post.get("like_count")
+                    if raw_likes is None:
+                        raw_likes = post.get("count_likes")
+                    if raw_likes is None:
+                        raw_likes = post.get("likeCount")
+                    view_count = safe_non_negative_int(raw_views, 0)
+                    upvote_count = safe_non_negative_int(raw_likes, 0)
 
                     comments = []
                     raw_comments = post.get("comments") or page_props.get("comments") or []
@@ -500,7 +514,9 @@ class BlindScraper:
                             continue
                         if _is_deleted_next_post(c):
                             continue
-                        c_body = str(c.get("body") or c.get("content") or "")
+                        c_body = str(c.get("body") or "")
+                        if not c_body.strip():
+                            c_body = str(c.get("content") or "")
                         c_user_obj = c.get("user") if isinstance(c.get("user"), dict) else {}
                         c_author_obj = c.get("author") if isinstance(c.get("author"), dict) else {}
                         c_comp = (
@@ -648,7 +664,7 @@ class BlindScraper:
                 fragment,
             ):
                 y, mo, da, tm = dm.groups()
-                if 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
+                if 1990 <= int(y) <= 2100 and 1 <= int(mo) <= 12 and 1 <= int(da) <= 31:
                     base = f"{y}-{int(mo):02d}-{int(da):02d}"
                     return f"{base} {tm}" if tm else base
             return ""
@@ -666,7 +682,12 @@ class BlindScraper:
                     if published_at:
                         break
         if not published_at:
-            header_text = clean_html_text(body_html_region.split("article-content", 1)[0])
+            header_region = body_html_region
+            for marker in ("article-content", "post-desc"):
+                if marker in header_region:
+                    header_region = header_region.split(marker, 1)[0]
+                    break
+            header_text = clean_html_text(header_region)
             published_at = _extract_valid_blind_date(header_text)
 
         return {
@@ -837,7 +858,10 @@ def main():
             ordered_items = topic_items
 
         for item in ordered_items[:10]:
-            post_data = scraper.fetch_post_detail(item["url"])
+            item_url = item.get("url") if isinstance(item, dict) else None
+            if not item_url:
+                continue
+            post_data = scraper.fetch_post_detail(item_url)
             if post_data:
                 if keywords:
                     searchable = "\n".join(

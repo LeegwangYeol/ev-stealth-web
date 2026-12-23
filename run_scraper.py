@@ -127,6 +127,15 @@ def _find_repo_root() -> Path:
 REPO_ROOT = _find_repo_root()
 
 
+def _get_env_web_dir() -> str:
+    """Return the first non-empty stripped web dir environment variable."""
+    for env_name in ("EV_SCRAPER_WEB_DIR", "EV_TRACKER_WEB_DIR", "EV_WEB_DIR"):
+        val = (os.getenv(env_name) or "").strip()
+        if val:
+            return val
+    return ""
+
+
 def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None) -> Path:
     if custom_web_dir is not None:
         raw_web = str(custom_web_dir).strip()
@@ -138,12 +147,7 @@ def _resolve_web_reports_path(custom_web_dir: Optional[Union[str, Path]] = None)
                 return w_cand / "src" / "data" / "daily_reports.json"
             return w_cand / "daily_reports.json"
     else:
-        env_dir = (
-            os.getenv("EV_SCRAPER_WEB_DIR")
-            or os.getenv("EV_TRACKER_WEB_DIR")
-            or os.getenv("EV_WEB_DIR")
-            or ""
-        ).strip()
+        env_dir = _get_env_web_dir()
         if "\x00" in env_dir:
             raise ValueError("web_dir environment variable cannot contain null bytes")
         if env_dir and env_dir != ".":
@@ -434,12 +438,7 @@ def create_parser() -> argparse.ArgumentParser:
         default=False,
         help=f"Directly write daily report JSON to Next.js admin data directory ({WEB_DATA_DAILY_REPORTS_PATH}).",
     )
-    web_dir_env = (
-        os.getenv("EV_SCRAPER_WEB_DIR")
-        or os.getenv("EV_TRACKER_WEB_DIR")
-        or os.getenv("EV_WEB_DIR")
-        or ""
-    ).strip()
+    web_dir_env = _get_env_web_dir()
     parser.add_argument(
         "--web-dir",
         type=str,
@@ -936,7 +935,7 @@ class ScraperPipeline:
             if isinstance(limit, bool):
                 clamped_limit = 20
             else:
-                clamped_limit = max(1, int(limit))
+                clamped_limit = min(500, max(1, int(limit)))
         except (ValueError, TypeError, OverflowError):
             clamped_limit = 20
 
@@ -977,12 +976,7 @@ class ScraperPipeline:
             if effective_web_dir is not None and "\x00" in str(effective_web_dir):
                 raise ValueError("web_dir cannot contain null bytes")
             if effective_web_dir is None:
-                env_web = (
-                    os.getenv("EV_SCRAPER_WEB_DIR")
-                    or os.getenv("EV_TRACKER_WEB_DIR")
-                    or os.getenv("EV_WEB_DIR")
-                    or ""
-                ).strip()
+                env_web = _get_env_web_dir()
                 if env_web and env_web != ".":
                     effective_web_dir = env_web
             elif str(effective_web_dir).strip() in ("", "."):

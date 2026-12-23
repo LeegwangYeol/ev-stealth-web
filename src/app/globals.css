@@ -125,6 +125,7 @@
   :where(.bg-slate-50, .bg-slate-100, .bg-white) {
     --ev-slate-400: #475569;
     --ev-slate-500: #334155;
+    --ev-focus-ring: #2563eb;
   }
   .dark,
   [data-theme="dark"],
@@ -142,6 +143,7 @@
   .from-slate-950 {
     --ev-slate-400: #cbd5e1;
     --ev-slate-500: #cbd5e1;
+    --ev-focus-ring: #60a5fa;
   }
 
   /* Light background guard: elevate low-contrast slate-400 (2.45:1) and slate-500 (4.49:1) to accessible slate-600/700 (>= 7:1) */
@@ -296,8 +298,13 @@
 
   /* Universal keyboard focus indicator (WCAG 2.4.7 AA & AAA) */
   :focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ev-focus-ring, #2563eb);
     outline-offset: 2px;
+  }
+
+  /* Light surface guard so nested light cards inside dark containers restore high-contrast dark focus outlines */
+  :where(.bg-slate-50, .bg-slate-100, .bg-white) :focus-visible {
+    outline-color: var(--ev-focus-ring, #2563eb);
   }
 
   /* Accessible focus indicators for dark backgrounds and high contrast environments */
@@ -305,8 +312,17 @@
   [data-theme="dark"] :focus-visible,
   .bg-slate-800 :focus-visible,
   .bg-slate-900 :focus-visible,
-  .bg-slate-950 :focus-visible {
-    outline-color: #60a5fa;
+  .bg-slate-950 :focus-visible,
+  [class^="bg-slate-800/"] :focus-visible,
+  [class*=" bg-slate-800/"] :focus-visible,
+  [class^="bg-slate-900/"] :focus-visible,
+  [class*=" bg-slate-900/"] :focus-visible,
+  [class^="bg-slate-950/"] :focus-visible,
+  [class*=" bg-slate-950/"] :focus-visible,
+  .from-slate-800 :focus-visible,
+  .from-slate-900 :focus-visible,
+  .from-slate-950 :focus-visible {
+    outline-color: var(--ev-focus-ring, #60a5fa);
   }
 
   /* Header navigation keyboard focus indicators */
@@ -364,6 +380,7 @@
 
   .dark :focus-visible,
   [data-theme="dark"] :focus-visible,
+  .bg-slate-800 :focus-visible,
   .bg-slate-900 :focus-visible,
   .bg-slate-950 :focus-visible {
     outline: 3px solid #ffffff !important;

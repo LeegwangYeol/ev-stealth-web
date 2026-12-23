@@ -702,7 +702,10 @@ class TestCycle18FrontendRemediationsAndContracts(unittest.TestCase):
     def test_20_recall_portal_vin_url_param_support(self) -> None:
         """Verifies RecallPortalClient.tsx SearchParamsWatcher inspects ?vin= parameter."""
         rec_src = (APP_DIR / "recall-portal" / "RecallPortalClient.tsx").read_text(encoding="utf-8")
-        self.assertIn("searchParams.get('vin')", rec_src, "Must inspect ?vin= parameter")
+        self.assertTrue(
+            "searchParams.get('vin')" in rec_src or "searchParams?.get?.('vin')" in rec_src,
+            "Must inspect ?vin= parameter",
+        )
         self.assertIn("onSelectVin", rec_src, "Must provide onSelectVin callback")
         self.assertIn("handleSelectVinFromParams", rec_src, "Must define handleSelectVinFromParams")
 

@@ -659,12 +659,15 @@ export function calculateDepreciation(
   const baselineAnnualMileageKm = Math.min(
     1_000_000,
     finitePosOr(
-      safeOptions?.baselineAnnualMileageKm ?? safeOptions?.annualAverageKm,
+      safeOptions?.baselineAnnualMileageKm,
       finitePosOr(
-        rawMileageSens?.baseline_annual_km,
+        safeOptions?.annualAverageKm,
         finitePosOr(
-          rawMileageSens?.base_km_per_year,
-          DEFAULT_BASELINE_ANNUAL_MILEAGE_KM
+          rawMileageSens?.baseline_annual_km,
+          finitePosOr(
+            rawMileageSens?.base_km_per_year,
+            DEFAULT_BASELINE_ANNUAL_MILEAGE_KM
+          )
         )
       )
     )
@@ -958,9 +961,11 @@ export function simulateBatteryHealth(
     model = findModelById(FALLBACK_MODELS, modelId);
   }
 
-  const chemistryKey: BatteryChemistryType = normalizeChemistry(
-    chemInput || model?.battery_specs?.chemistry || 'NCM_811'
-  );
+  const rawChemistry =
+    typeof chemInput === 'string' && chemInput.trim()
+      ? chemInput
+      : model?.battery_specs?.chemistry || 'NCM_811';
+  const chemistryKey: BatteryChemistryType = normalizeChemistry(rawChemistry);
 
   const defaultChem =
     DEFAULT_CHEMISTRY_PROFILES[chemistryKey] ||

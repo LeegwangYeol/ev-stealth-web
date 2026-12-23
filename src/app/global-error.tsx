@@ -53,6 +53,11 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
 
   return (
     <html lang="ko">
+      <head>
+        <meta charSet="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <title>시스템 오류가 발생했습니다 | Global EV Hub</title>
+      </head>
       <body className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 flex items-center justify-center p-4 antialiased font-sans">
         <main id="main-content" className="max-w-lg w-full">
           <div

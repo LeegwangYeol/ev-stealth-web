@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import PdiChecklistClient from './PdiChecklistClient';
 import JsonLd from '@/components/JsonLd';
+import { resolveSiteUrl } from '@/lib/sanitizeUrl';
 
 export const dynamic = 'force-static';
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ev-stealth-web.vercel.app').replace(/\/+$/, '');
+const SITE_URL = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL);
 
 const pdiJsonLd = {
   '@context': 'https://schema.org',

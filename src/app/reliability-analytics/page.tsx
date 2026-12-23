@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { getReliabilityTrendsData } from '@/lib/getReliabilityData';
 import ReliabilityDashboardClient from './ReliabilityDashboardClient';
+import ReliabilityAnalyticsLoading from './loading';
 import JsonLd from '@/components/JsonLd';
 
 export const dynamic = 'force-static';
@@ -248,25 +249,7 @@ export default function ReliabilityAnalyticsPage() {
       className="py-6 sm:py-8 space-y-6"
     >
       <JsonLd data={reliabilityJsonLd} />
-      <Suspense
-        fallback={
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex min-h-[400px] items-center justify-center rounded-3xl border border-slate-800 bg-slate-900 p-12 text-center"
-          >
-            <div className="space-y-4">
-              <div
-                className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-blue-400 border-t-transparent motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-              <p className="text-sm font-medium text-slate-200">
-                전기차 결함 통계 및 DSI 내구성 데이터를 불러오는 중...
-              </p>
-            </div>
-          </div>
-        }
-      >
+      <Suspense fallback={<ReliabilityAnalyticsLoading />}>
         <ReliabilityDashboardClient initialData={data} />
       </Suspense>
     </div>

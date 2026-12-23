@@ -6,6 +6,7 @@ nationwide aggregations, fallback resilience, and atomic persistence.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
@@ -555,6 +556,16 @@ def _clean_num(val: Any) -> Any:
 
 
 _RE_PLAIN_INT = re.compile(r"^[+-]?\d+$")
+_RE_FIXED_DECIMAL = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)$")
+_RE_ISO_KR_CODE = re.compile(r"^kr[\s_-]?(\d{2})$", re.IGNORECASE)
+
+
+def _normalize_iso_kr_upper(val: str) -> str:
+    """Canonicalize compact/underscore/space KR ISO codes (e.g. 'kr11', 'KR_11') to 'KR-11'."""
+    m = _RE_ISO_KR_CODE.match(val)
+    if m:
+        return f"KR-{m.group(1)}"
+    return val
 
 
 def _to_non_neg_int(val: Any) -> Optional[int]:
@@ -580,6 +591,15 @@ def _to_non_neg_int(val: Any) -> Optional[int]:
                 iv = int(cleaned)
                 return iv if iv > 0 else 0
             except (ValueError, OverflowError):
+                return None
+        if _RE_FIXED_DECIMAL.match(cleaned):
+            try:
+                d = Decimal(cleaned)
+                if not d.is_finite() or d.adjusted() > 4300:
+                    return None
+                iv = int(d)
+                return iv if iv > 0 else 0
+            except (InvalidOperation, ValueError, TypeError, OverflowError):
                 return None
     try:
         f = float(cleaned)
@@ -654,14 +674,15 @@ def calculate_depletion_rate(
             if d_quota is None or d_applied is None or d_quota <= 0 or d_applied <= 0:
                 return 0.0
             needs_float_round = False
+            needed_prec = max(34, min(2000, len(d_applied.as_tuple().digits) + len(d_quota.as_tuple().digits) + 16))
             try:
                 with localcontext() as ctx:
-                    ctx.prec = 34
+                    ctx.prec = needed_prec
                     raw_dec = (d_applied / d_quota) * Decimal(100)
                     if not raw_dec.is_finite():
                         raw_rate = float("inf")
                     else:
-                        needs_float_round = raw_dec.adjusted() >= 30
+                        needs_float_round = raw_dec.adjusted() >= needed_prec - 4
                         if not needs_float_round:
                             raw_dec = raw_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
                         raw_rate = float(raw_dec)
@@ -996,16 +1017,17 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
         ident = unicodedata.normalize("NFC", region).strip()
         if not ident:
             return REGIONAL_GROUP_OTHER
-        ident_upper = ident.upper()
+        ident_upper = _normalize_iso_kr_upper(ident.upper())
         if ident_upper in METROPOLITAN_CITY_CODES or ident_upper == "KR-50":
             return REGIONAL_GROUP_METROPOLITAN
         if ident_upper in PROVINCE_CODES:
             return REGIONAL_GROUP_PROVINCES
+        compact_ident = re.sub(r"\s+", "", ident)
         for prov in PROVINCE_PATTERNS_KO:
-            if prov in ident:
+            if prov in ident or prov in compact_ident:
                 return REGIONAL_GROUP_PROVINCES
         for city in METROPOLITAN_CITIES:
-            if city in ident:
+            if city in ident or city in compact_ident:
                 return REGIONAL_GROUP_METROPOLITAN
         ident_lower = ident.lower()
         if any(p in ident_lower for p in PROVINCE_PATTERNS_EN):
@@ -1014,24 +1036,28 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
             return REGIONAL_GROUP_METROPOLITAN
         return REGIONAL_GROUP_OTHER
 
-    iso_code = (
-        _metric_val(region, "iso_code", "")
-        or _metric_val(region, "region_id", "")
-        or _metric_val(region, "code", "")
-        or _metric_val(region, "id", "")
-    )
-    iso_upper = unicodedata.normalize("NFC", str(iso_code)).strip().upper()
-    if iso_upper in METROPOLITAN_CITY_CODES or iso_upper == "KR-50":
-        return REGIONAL_GROUP_METROPOLITAN
-    if iso_upper in PROVINCE_CODES:
-        return REGIONAL_GROUP_PROVINCES
+    iso_candidates: List[str] = []
+    for id_key in ("iso_code", "region_id", "code", "id"):
+        raw_id = _metric_val(region, id_key, "")
+        if raw_id is not None and not isinstance(raw_id, bool):
+            norm_id = _normalize_iso_kr_upper(unicodedata.normalize("NFC", str(raw_id)).strip().upper())
+            if norm_id:
+                iso_candidates.append(norm_id)
+                if norm_id in METROPOLITAN_CITY_CODES or norm_id == "KR-50":
+                    return REGIONAL_GROUP_METROPOLITAN
+                if norm_id in PROVINCE_CODES:
+                    return REGIONAL_GROUP_PROVINCES
 
-    name_ko = unicodedata.normalize("NFC", str(_metric_val(region, "name_ko", "") or _metric_val(region, "name", ""))).strip()
+    name_ko = unicodedata.normalize(
+        "NFC",
+        str(_metric_val(region, "name_ko", "") or _metric_val(region, "name", "") or _metric_val(region, "region_name", "")),
+    ).strip()
+    compact_ko = re.sub(r"\s+", "", name_ko)
     for prov in PROVINCE_PATTERNS_KO:
-        if prov in name_ko:
+        if prov in name_ko or prov in compact_ko:
             return REGIONAL_GROUP_PROVINCES
     for city in METROPOLITAN_CITIES:
-        if city in name_ko:
+        if city in name_ko or city in compact_ko:
             return REGIONAL_GROUP_METROPOLITAN
 
     name_en = unicodedata.normalize("NFC", str(_metric_val(region, "name_en", ""))).strip().lower()
@@ -1040,13 +1066,14 @@ def classify_region_group(region: Union[RegionRecord, Dict[str, Any], str, None]
     if any(c in name_en for c in METROPOLITAN_PATTERNS_EN):
         return REGIONAL_GROUP_METROPOLITAN
 
-    iso_lower = iso_upper.lower()
-    if any(p in iso_lower for p in PROVINCE_PATTERNS_EN):
-        return REGIONAL_GROUP_PROVINCES
-    if any(c in iso_lower for c in METROPOLITAN_PATTERNS_EN):
-        return REGIONAL_GROUP_METROPOLITAN
+    for iso_cand in iso_candidates:
+        iso_lower = iso_cand.lower()
+        if any(p in iso_lower for p in PROVINCE_PATTERNS_EN):
+            return REGIONAL_GROUP_PROVINCES
+        if any(c in iso_lower for c in METROPOLITAN_PATTERNS_EN):
+            return REGIONAL_GROUP_METROPOLITAN
 
-    tier = str(_metric_val(region, "tier", "")).strip().lower()
+    tier = re.sub(r"[\s-]+", "_", str(_metric_val(region, "tier", "")).strip().lower())
     if tier in ("special_city", "metropolitan_city", "special_self_governing_city"):
         return REGIONAL_GROUP_METROPOLITAN
     if tier in ("province", "special_self_governing_province"):
@@ -1151,6 +1178,14 @@ def _safe_int_metric(val: Any, default: int = 0) -> int:
             try:
                 return int(cleaned)
             except (ValueError, OverflowError):
+                return default
+        if _RE_FIXED_DECIMAL.match(cleaned):
+            try:
+                d = Decimal(cleaned)
+                if not d.is_finite() or d.adjusted() > 4300:
+                    return default
+                return int(d)
+            except (InvalidOperation, ValueError, TypeError, OverflowError):
                 return default
     try:
         f = float(cleaned)
@@ -1270,10 +1305,9 @@ class SubsidyTracker:
                     safe_rem_budget = 0
                 else:
                     prod = safe_total_budget * rem_ratio_units
-                    if prod < (1 << 52):
-                        scaled_rem_budget = int(round(prod / safe_ann))
-                    else:
-                        scaled_rem_budget = round(Fraction(prod, safe_ann))
+                    scaled_rem_budget, rem_b = divmod(prod, safe_ann)
+                    if 2 * rem_b > safe_ann or (2 * rem_b == safe_ann and (scaled_rem_budget & 1)):
+                        scaled_rem_budget += 1
                     safe_rem_budget = min(
                         safe_total_budget,
                         max(0, scaled_rem_budget),
@@ -1649,7 +1683,11 @@ class SubsidyTracker:
         if os.path.islink(leaf_p):
             logger.warning("Refusing to discard symlink cache file: %s", leaf_p)
             return False
-        if not leaf_p.exists() or leaf_p.is_dir():
+        try:
+            initial_stat = os.lstat(leaf_p)
+        except OSError:
+            return False
+        if not stat.S_ISREG(initial_stat.st_mode):
             return False
         lock_file = get_lock_path(leaf_p)
         try:
@@ -1657,10 +1695,21 @@ class SubsidyTracker:
                 if not getattr(lock, "acquired", True):
                     logger.warning("Failed to acquire lock to discard corrupted cache file %s", leaf_p)
                     return False
-                if os.path.islink(p) or os.path.islink(leaf_p) or not leaf_p.exists() or leaf_p.is_dir():
+                if os.path.islink(p) or os.path.islink(leaf_p):
                     return False
-                leaf_p.unlink()
-                logger.warning("Discarded corrupted cache file: %s", leaf_p)
+                rechecked_leaf = _resolve_leaf_target(p)
+                if rechecked_leaf != leaf_p or os.path.islink(rechecked_leaf):
+                    return False
+                cur_stat = os.lstat(rechecked_leaf)
+                if (
+                    not stat.S_ISREG(cur_stat.st_mode)
+                    or cur_stat.st_dev != initial_stat.st_dev
+                    or (initial_stat.st_ino != 0 and cur_stat.st_ino != initial_stat.st_ino)
+                ):
+                    logger.warning("Refusing to discard cache file replaced concurrently: %s", rechecked_leaf)
+                    return False
+                rechecked_leaf.unlink()
+                logger.warning("Discarded corrupted cache file: %s", rechecked_leaf)
                 return True
         except OSError as exc:
             logger.warning("Failed to discard corrupted cache file %s: %s", leaf_p, exc)
@@ -1939,9 +1988,10 @@ class SubsidyTracker:
                         candidate.metadata.generated_at = datetime.now(timezone.utc).isoformat()
                     return candidate
                 except Exception:
-                    self.quarantine_corrupted_cache(target_path)
+                    if rechecked_leaf == leaf_p:
+                        self.quarantine_corrupted_cache(rechecked_leaf)
                     return None
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             logger.warning("Failed lock check before quarantining fallback cache %s: %s", leaf_p, exc)
             return None
 
@@ -2033,8 +2083,16 @@ class SubsidyTracker:
                             )
                             return repaired_payload
                         except Exception:
-                            self.quarantine_corrupted_cache(target_path)
-                except OSError as lock_exc:
+                            if rechecked_leaf == leaf_path:
+                                self.quarantine_corrupted_cache(rechecked_leaf)
+                            else:
+                                logger.warning(
+                                    "Cache path %s changed target during lock acquisition (%s -> %s); skipping quarantine.",
+                                    target_path,
+                                    leaf_path,
+                                    rechecked_leaf,
+                                )
+                except (OSError, ValueError) as lock_exc:
                     logger.warning(
                         "Failed lock check before quarantining corrupted cache %s: %s",
                         leaf_path,
@@ -2117,7 +2175,7 @@ class SubsidyTracker:
 
         # Fallback to local cached file if available, otherwise built-in baseline
         payload = None
-        if self.cache_fallback_path:
+        if self.cache_fallback_path and "\x00" not in str(self.cache_fallback_path):
             try:
                 if os.path.islink(self.cache_fallback_path):
                     logger.warning("Refusing symlink cache fallback path: %s", self.cache_fallback_path)
@@ -2131,7 +2189,7 @@ class SubsidyTracker:
                             validate=True,
                             quarantine=should_quarantine,
                         )
-            except OSError as err:
+            except (OSError, ValueError) as err:
                 logger.warning("Cache fallback path inspection error: %s", err)
                 payload = None
 
@@ -2318,14 +2376,11 @@ class SubsidyTracker:
                 seen_paths.add(resolved_key)
                 unique_destinations.append(target)
 
-        written = atomic_write_json_multiple(payload, unique_destinations)
-        for w in written:
-            logger.info("Saved subsidy dataset: %s", w)
-
+        matrix_data: Optional[List[Dict[str, Any]]] = None
+        matrix_files: List[Path] = []
         if export_models_matrix:
             matrix_data = build_comprehensive_models_matrix()
             seen_matrix_dirs = set()
-            matrix_files: List[Path] = []
             for p in unique_destinations:
                 try:
                     parent_dir = Path(p).parent.resolve()
@@ -2334,7 +2389,21 @@ class SubsidyTracker:
                 if parent_dir not in seen_matrix_dirs:
                     seen_matrix_dirs.add(parent_dir)
                     matrix_files.append(parent_dir / "models_subsidy_matrix.json")
-            if matrix_files:
+
+        lock_targets = sorted(
+            {str(get_lock_path(p)) for p in (*unique_destinations, *matrix_files)}
+        )
+        with contextlib.ExitStack() as lock_stack:
+            for lock_path in lock_targets:
+                lock = lock_stack.enter_context(FileLock(lock_path, fail_on_timeout=False))
+                if not getattr(lock, "acquired", True):
+                    raise TimeoutError(f"Failed to acquire target write lock: {lock_path}")
+
+            written = atomic_write_json_multiple(payload, unique_destinations)
+            for w in written:
+                logger.info("Saved subsidy dataset: %s", w)
+
+            if export_models_matrix and matrix_files:
                 try:
                     atomic_write_json_multiple(matrix_data, matrix_files)
                     for matrix_file in matrix_files:

@@ -73,6 +73,15 @@ USER_AGENT_POOL = [
 MAX_RESPONSE_BYTES: int = 10 * 1024 * 1024  # 10MB per HTTP response
 MAX_COOKIEJAR_ENTRIES: int = 500  # Prune cookie jar beyond 500 entries
 
+# Safe cooldown, delay, and retry upper bounds to prevent lockouts / sleep overflows
+MAX_CIRCUIT_FAILURE_THRESHOLD: int = 1000
+MAX_CIRCUIT_COOLDOWN_SECONDS: float = 3600.0
+MAX_HALF_OPEN_PROBES: int = 100
+MAX_REQUEST_DELAY: float = 300.0
+MAX_HTTP_RETRIES: int = 20
+MAX_BACKOFF_FACTOR: float = 100.0
+MAX_BACKOFF_SECONDS: float = 3600.0
+
 # SSRF Defense constants
 DISALLOWED_HOSTS: Set[str] = {
     "localhost",
@@ -1039,16 +1048,36 @@ class CircuitBreaker:
             ft = int(failure_threshold) if failure_threshold is not None and not isinstance(failure_threshold, bool) else 3
         except (ValueError, TypeError, OverflowError):
             ft = 3
-        self.failure_threshold = max(1, ft)
+        self.failure_threshold = min(MAX_CIRCUIT_FAILURE_THRESHOLD, max(1, ft))
         self.cooldown_seconds = _normalize_timeout(cooldown_seconds, 30.0)
-        self.cooldown_seconds = max(0.01, self.cooldown_seconds)
+        self.cooldown_seconds = min(MAX_CIRCUIT_COOLDOWN_SECONDS, max(0.01, self.cooldown_seconds))
         try:
             hp = int(half_open_max_probes) if half_open_max_probes is not None and not isinstance(half_open_max_probes, bool) else 1
         except (ValueError, TypeError, OverflowError):
             hp = 1
-        self.half_open_max_probes = max(1, hp)
+        self.half_open_max_probes = min(MAX_HALF_OPEN_PROBES, max(1, hp))
         self._lock = threading.Lock()
         self._hosts: Dict[str, Dict[str, Any]] = {}
+
+    def _effective_half_open_max_probes(self) -> int:
+        try:
+            val = getattr(self, "half_open_max_probes", 1)
+            hp = int(val) if val is not None and not isinstance(val, bool) else 1
+        except (ValueError, TypeError, OverflowError):
+            hp = 1
+        return min(MAX_HALF_OPEN_PROBES, max(1, hp))
+
+    def _effective_failure_threshold(self) -> int:
+        try:
+            val = getattr(self, "failure_threshold", 3)
+            ft = int(val) if val is not None and not isinstance(val, bool) else 3
+        except (ValueError, TypeError, OverflowError):
+            ft = 3
+        return min(MAX_CIRCUIT_FAILURE_THRESHOLD, max(1, ft))
+
+    def _effective_cooldown_seconds(self) -> float:
+        base = _normalize_timeout(getattr(self, "cooldown_seconds", 30.0), 30.0)
+        return min(MAX_CIRCUIT_COOLDOWN_SECONDS, max(0.01, base))
 
     def _extract_host(self, url_or_host: str) -> str:
         if not url_or_host:
@@ -1104,7 +1133,7 @@ class CircuitBreaker:
                     return True
                 return False
             if state == CircuitBreakerState.HALF_OPEN:
-                return info.get("probe_count", 0) < self.half_open_max_probes
+                return info.get("probe_count", 0) < self._effective_half_open_max_probes()
             return True
 
     def acquire_request_slot(self, url_or_host: str) -> Tuple[bool, bool]:
@@ -1132,7 +1161,7 @@ class CircuitBreaker:
                 return False, False
             if state == CircuitBreakerState.HALF_OPEN:
                 probes = info.get("probe_count", 0)
-                if probes < self.half_open_max_probes:
+                if probes < self._effective_half_open_max_probes():
                     info["probe_count"] = probes + 1
                     return True, True
                 return False, False
@@ -1184,8 +1213,10 @@ class CircuitBreaker:
             info["failure_count"] = info.get("failure_count", 0) + 1
             tripped = False
 
-            max_cooldown = max(self.cooldown_seconds, 300.0)
-            cooldown = self.cooldown_seconds
+            eff_cooldown = self._effective_cooldown_seconds()
+            eff_threshold = self._effective_failure_threshold()
+            max_cooldown = max(eff_cooldown, 300.0)
+            cooldown = eff_cooldown
             if retry_after is not None and not isinstance(retry_after, bool):
                 try:
                     ra_val = float(retry_after)
@@ -1201,7 +1232,7 @@ class CircuitBreaker:
                 info["tripped_until"] = now + cooldown
                 info["probe_count"] = 0
                 tripped = True
-            elif info["failure_count"] >= self.failure_threshold:
+            elif info["failure_count"] >= eff_threshold:
                 info["state"] = CircuitBreakerState.OPEN
                 info["tripped_until"] = now + cooldown
                 info["probe_count"] = 0
@@ -1344,10 +1375,14 @@ class SafeHttpClient:
         allow_private_ips: bool = False,
         allowed_ports: Optional[Set[int]] = None,
     ):
-        self.min_delay = _normalize_timeout(min_delay, 0.0) if min_delay != 0 else 0.0
-        self.max_delay = _normalize_timeout(max_delay, 0.0) if max_delay != 0 else 0.0
+        self.min_delay = min(MAX_REQUEST_DELAY, _normalize_timeout(min_delay, 0.0) if min_delay != 0 else 0.0)
+        self.max_delay = min(MAX_REQUEST_DELAY, _normalize_timeout(max_delay, 0.0) if max_delay != 0 else 0.0)
         try:
-            self.max_retries = max(1, int(max_retries)) if max_retries is not None and not isinstance(max_retries, bool) else 3
+            self.max_retries = (
+                min(MAX_HTTP_RETRIES, max(1, int(max_retries)))
+                if max_retries is not None and not isinstance(max_retries, bool)
+                else 3
+            )
         except (ValueError, TypeError, OverflowError):
             self.max_retries = 3
         self.timeout = timeout
@@ -1363,8 +1398,8 @@ class SafeHttpClient:
         self.default_headers = dict(default_headers) if default_headers else {}
         self.user_agent = user_agent
         self.rotate_user_agent = rotate_user_agent
-        self.backoff_factor = _normalize_timeout(backoff_factor, 1.5)
-        self.max_backoff = _normalize_timeout(max_backoff, 30.0)
+        self.backoff_factor = min(MAX_BACKOFF_FACTOR, _normalize_timeout(backoff_factor, 1.5))
+        self.max_backoff = min(MAX_BACKOFF_SECONDS, _normalize_timeout(max_backoff, 30.0))
         self.verify_ssl = verify_ssl
         self.enable_cache = enable_cache
         self.cache_fallback = cache_fallback
@@ -1487,7 +1522,7 @@ class SafeHttpClient:
                 return entry.get("status", 200), entry.get("text", ""), entry.get("raw", b"")
 
         # 2. Disk cache
-        if self.cache_dir:
+        if self.cache_dir and not os.path.islink(self.cache_dir):
             file_path = os.path.join(self.cache_dir, f"{key}.json")
             data = None
             with self._disk_cache_lock:
@@ -1518,7 +1553,10 @@ class SafeHttpClient:
                                 pass
             if isinstance(data, dict):
                 try:
-                    status = int(data.get("status", 200))
+                    raw_status = data.get("status", 200)
+                    if isinstance(raw_status, bool):
+                        raise ValueError("Invalid bool status in cache")
+                    status = int(raw_status)
                     text = str(data.get("text", ""))
                     raw_hex = data.get("raw_hex", "")
                     raw_bytes = bytes.fromhex(raw_hex) if raw_hex else text.encode("utf-8", errors="replace")
@@ -1563,8 +1601,10 @@ class SafeHttpClient:
             while len(self._memory_cache) > 500:
                 self._memory_cache.popitem(last=False)
 
-        if self.cache_dir:
+        if self.cache_dir and not os.path.islink(self.cache_dir):
             with self._disk_cache_lock:
+                if os.path.islink(self.cache_dir):
+                    return
                 temp_path = None
                 try:
                     os.makedirs(self.cache_dir, exist_ok=True)
@@ -1582,7 +1622,7 @@ class SafeHttpClient:
                         "time": time.time(),
                     }
                     with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
-                        json.dump(payload, f)
+                        json.dump(payload, f, allow_nan=False)
                         f.flush()
                         os.fsync(f.fileno())
                     try:
@@ -1724,8 +1764,8 @@ class SafeHttpClient:
             raw_min = 0.0
         if not math.isfinite(raw_max) or raw_max < 0:
             raw_max = 0.0
-        min_d = min(raw_min, raw_max)
-        max_d = max(raw_min, raw_max)
+        min_d = min(MAX_REQUEST_DELAY, min(raw_min, raw_max))
+        max_d = min(MAX_REQUEST_DELAY, max(raw_min, raw_max))
 
         if not self.enable_jitter or max_d <= 0:
             with self._rate_lock:
@@ -1735,13 +1775,19 @@ class SafeHttpClient:
                 self.request_count += 1
             return
 
+        eff_max_backoff = min(MAX_BACKOFF_SECONDS, _normalize_timeout(getattr(self, "max_backoff", 30.0), 30.0))
+        max_rate_limit_wait = max(eff_max_backoff, 300.0)
         sleep_for = 0.0
         with self._rate_lock:
             now = time.time()
             mono_now = time.monotonic()
-            # Proactive rate-limit cooldown: if recently throttled by HTTP 429, respect backoff
-            if self._rate_limited_until > 0 and now < self._rate_limited_until:
-                wait_sec = (self._rate_limited_until - now) + random.uniform(0.5, 1.5)
+            # Proactive rate-limit cooldown: if recently throttled by HTTP 429, respect bounded backoff
+            rl_until = self._rate_limited_until
+            if not isinstance(rl_until, (int, float)) or isinstance(rl_until, bool) or not math.isfinite(rl_until):
+                self._rate_limited_until = 0.0
+            elif rl_until > 0 and now < rl_until:
+                bounded_wait = min(max_rate_limit_wait, rl_until - now)
+                wait_sec = bounded_wait + random.uniform(0.5, 1.5)
                 logger.info(f"Proactive rate-limit protection: sleeping {wait_sec:.2f}s before next request...")
                 self._rate_limited_until = 0.0
                 sleep_for += wait_sec
@@ -1767,13 +1813,15 @@ class SafeHttpClient:
             if elapsed < target_delay:
                 sleep_for += target_delay - elapsed
 
+            if not math.isfinite(sleep_for) or sleep_for < 0.0:
+                sleep_for = 0.0
             reserved_wall = now + sleep_for
             self.last_request_time = reserved_wall
             self._reserved_wall = reserved_wall
             self._reserved_mono = mono_now + sleep_for
             self.request_count += 1
 
-        if sleep_for > 0:
+        if sleep_for > 0 and math.isfinite(sleep_for):
             time.sleep(sleep_for)
 
     def warm_up_session(self, base_url: str, referer: Optional[str] = None) -> bool:
@@ -1788,10 +1836,11 @@ class SafeHttpClient:
         logger.info(f"Warming up session on: {base_url}")
         try:
             status, _, _ = self.request(base_url, method="GET", referer=referer)
-            try:
-                cookie_count = len(self.cookie_jar) if self.cookie_jar is not None else 0
-            except TypeError:
-                cookie_count = 0
+            with self._cookie_lock:
+                try:
+                    cookie_count = len(self.cookie_jar) if self.cookie_jar is not None else 0
+                except (TypeError, RuntimeError):
+                    cookie_count = 0
             logger.info(f"Session warmed up (status {status}). Cookies in jar: {cookie_count}")
             return status == 200
         except Exception as e:
@@ -1953,7 +2002,7 @@ class SafeHttpClient:
 
             try:
                 eff_retries = (
-                    max(1, int(self.max_retries))
+                    min(MAX_HTTP_RETRIES, max(1, int(self.max_retries)))
                     if self.max_retries is not None and not isinstance(self.max_retries, bool)
                     else 3
                 )
@@ -2347,8 +2396,8 @@ class SafeHttpClient:
         If retry_after is provided by server (e.g. on HTTP 429), honor it.
         Otherwise calculate exponential backoff with jitter.
         """
-        max_backoff = getattr(self, "max_backoff", 30.0)
-        factor = getattr(self, "backoff_factor", 1.5)
+        max_backoff = min(MAX_BACKOFF_SECONDS, _normalize_timeout(getattr(self, "max_backoff", 30.0), 30.0))
+        factor = min(MAX_BACKOFF_FACTOR, _normalize_timeout(getattr(self, "backoff_factor", 1.5), 1.5))
         if retry_after is not None and not isinstance(retry_after, bool):
             try:
                 ra = float(retry_after)
@@ -2361,12 +2410,17 @@ class SafeHttpClient:
                 jitter = random.uniform(0.1, 0.5)
                 return min(cap, ra + jitter)
 
-        exp_step = min(max(0, int(attempt)), 30)
+        try:
+            att = int(attempt) if attempt is not None and not isinstance(attempt, bool) else 0
+        except (ValueError, TypeError, OverflowError):
+            att = 0
+        exp_step = min(max(0, att), 30)
         if not self.enable_jitter:
             return min(max_backoff, float(2 ** exp_step))
         base = (2 ** exp_step) * factor
         jitter = random.uniform(0.5, 1.5)
-        return min(max_backoff, base + jitter)
+        result = min(max_backoff, base + jitter)
+        return result if math.isfinite(result) and result >= 0.0 else max_backoff
 
     @staticmethod
     def _detect_encoding(content_type: str, raw_bytes: bytes) -> str:

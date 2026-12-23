@@ -32,6 +32,36 @@ from scripts.cross_aggregator import CrossAggregator
 from scripts.build_casebook import _escape_md_cell, build_casebook
 
 
+def _safe_int(val: Any, default: int = 0) -> int:
+    """Convert numeric value to int safely, rejecting bool/None/NaN/Inf."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        if isinstance(val, float) and not math.isfinite(val):
+            return default
+        return int(val)
+    except (ValueError, TypeError, OverflowError):
+        return default
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """Convert numeric value to finite float safely, normalizing -0.0 to 0.0."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        f = float(val)
+        if not math.isfinite(f):
+            return default
+        return 0.0 if f == 0.0 else f
+    except (ValueError, TypeError, OverflowError):
+        return default
+
+
+def _escape_code_cell(val: Any) -> str:
+    """Escape markdown table cell and replace backticks for safe inline code rendering."""
+    return _escape_md_cell(val).replace("`", "'")
+
+
 def generate_statistical_report_content(
     records: List[Dict[str, Any]],
     ranker: StatisticalRanker,
@@ -77,7 +107,8 @@ def generate_statistical_report_content(
     contingency = agg_results["contingency"]
 
     total_records = len(clean_records)
-    total_tokens = sum(ranker.term_freq.values()) or 1
+    raw_ranker_tokens = sum(ranker.term_freq.values())
+    total_tokens = raw_ranker_tokens or 1
 
     # 2. Build Document Sections
     lines: List[str] = []
@@ -125,29 +156,34 @@ def generate_statistical_report_content(
             quote = str(r.get("raw_quote") or "")
             platform_tokens[plat] = platform_tokens.get(plat, 0) + max(1, len(tok.tokenize(quote)))
 
-    total_corpus_tokens = sum(platform_tokens.values()) if platform_tokens else total_tokens
+    total_corpus_tokens = (
+        sum(platform_tokens.values())
+        if platform_tokens
+        else (raw_ranker_tokens if total_records > 0 else 0)
+    )
     avg_slang_density = (
         round(
-            sum(p["slang_density_per_1k"] * p["total_cases"] for p in platforms.values()) / total_records,
+            sum(_safe_float(p.get("slang_density_per_1k"), 0.0) * _safe_int(p.get("total_cases"), 0) for p in platforms.values()) / total_records,
             1,
         )
         if total_records > 0
         else 0.0
     )
 
-    for plat_key, pdata in sorted(platforms.items(), key=lambda x: x[1]["total_cases"], reverse=True):
-        pname = _escape_md_cell(pdata["platform_name"])
-        cases = pdata["total_cases"]
-        share = pdata["volume_share_pct"]
+    for plat_key, pdata in sorted(platforms.items(), key=lambda x: _safe_int(x[1].get("total_cases"), 0), reverse=True):
+        pname = _escape_md_cell(pdata.get("platform_name", plat_key))
+        cases = _safe_int(pdata.get("total_cases"), 0)
+        share = _safe_float(pdata.get("volume_share_pct"), 0.0)
         tok_cnt = platform_tokens.get(
             plat_key,
             int(round(total_corpus_tokens * (cases / max(1, total_records)))),
         )
-        density = pdata["slang_density_per_1k"]
+        density = _safe_float(pdata.get("slang_density_per_1k"), 0.0)
         lines.append(f"| **{pname.capitalize()} ({pname})** | {cases}건 | {share:.1f}% | {tok_cnt:,}개 | {density:.1f}개 | 2024.01 ~ 2026.08 |")
 
+    total_share_pct = 100.0 if total_records > 0 else 0.0
     lines.extend([
-        f"| **합계 (Total Corpus)** | **{total_records}건** | **100.0%** | **{total_corpus_tokens:,}개** | **{avg_slang_density:.1f}개 (평균)** | **2024.01 ~ 2026.08** |",
+        f"| **합계 (Total Corpus)** | **{total_records}건** | **{total_share_pct:.1f}%** | **{total_corpus_tokens:,}개** | **{avg_slang_density:.1f}개 (평균)** | **2024.01 ~ 2026.08** |",
         "",
         "---",
         "",
@@ -167,14 +203,16 @@ def generate_statistical_report_content(
 
     if top30_keywords:
         for row in top30_keywords:
-            rank_idx = int(row.get("rank", 0))
-            kw = _escape_md_cell(row.get("keyword", ""))
+            if not isinstance(row, dict):
+                continue
+            rank_idx = _safe_int(row.get("rank"), 0)
+            kw = _escape_code_cell(row.get("keyword", ""))
             cat = _escape_md_cell(row.get("category", "General Defect"))
-            tf = int(row.get("raw_count", 0))
-            share = float(row.get("share_pct", 0.0))
-            tfidf = float(row.get("tfidf", 0.0))
-            dsi = float(row.get("mean_dsi", 0.0))
-            quote = _escape_md_cell(row.get("representative_quote", ""))
+            tf = _safe_int(row.get("raw_count"), 0)
+            share = _safe_float(row.get("share_pct"), 0.0)
+            tfidf = _safe_float(row.get("tfidf"), 0.0)
+            dsi = max(0.0, min(10.0, _safe_float(row.get("mean_dsi"), 0.0)))
+            quote = _escape_md_cell(row.get("representative_quote", "")).replace('"', "'")
             lines.append(f"| **{rank_idx}** | `{kw}` | {cat} | {tf:,}회 | {share:.2f}% | {tfidf:.1f} | **{dsi:.1f}** | \"{quote}\" |")
     else:
         lines.append("| **-** | `N/A` | General Defect | 0회 | 0.00% | 0.0 | **0.0** | \"분석 대상 키워드 없음\" |")
@@ -221,12 +259,14 @@ def generate_statistical_report_content(
     ])
     if ngrams_bi or ngrams_tri:
         for gram_label, gram_items in (("Bi-gram", ngrams_bi), ("Tri-gram", ngrams_tri)):
-            for gram, cnt, pmi in gram_items:
-                gram_words = [_escape_md_cell(w) for w in gram]
+            for gram, cnt, pmi in (gram_items or []):
+                gram_words = [_escape_code_cell(w) for w in gram]
                 gram_cat = next((TERM_CATEGORY_MAP[w] for w in gram if w in TERM_CATEGORY_MAP), "General Defect")
                 gram_cat_esc = _escape_md_cell(gram_cat)
+                cnt_val = _safe_int(cnt, 0)
+                pmi_val = _safe_float(pmi, 0.0)
                 lines.append(
-                    f"| **{gram_label}** | `[{', '.join(gram_words)}]` | {len(gram)}-gram ({gram_cat_esc}) | {gram_cat_esc} | {cnt}회 | {pmi:.2f} |"
+                    f"| **{gram_label}** | `[{', '.join(gram_words)}]` | {len(gram)}-gram ({gram_cat_esc}) | {gram_cat_esc} | {cnt_val}회 | {pmi_val:.2f} |"
                 )
     else:
         lines.append("| **N/A** | `[]` | No recurring collocations | General Defect | 0회 | 0.00 |")
@@ -276,26 +316,26 @@ def generate_statistical_report_content(
         "| 플랫폼 (Platform) | 긍정 (Positive) | 중립 (Neutral) | 부정 (Negative) | 강한 부정 / 비하 (Strongly Neg) | 부정 의견 합계 | 은어 밀도 (/1,000단어) | 핵심 관심 도메인 |",
         "|---|---|---|---|---|---|---|---|",
     ])
-    for _plat_key, pdata in sorted(platforms.items(), key=lambda x: x[1]["total_cases"], reverse=True):
-        pname = _escape_md_cell(pdata["platform_name"])
-        sp = pdata.get("sentiment_pct", {})
-        pos_pct = float(sp.get("POSITIVE", 0.0))
-        neu_pct = float(sp.get("NEUTRAL", 0.0))
-        neg_pct = float(sp.get("NEGATIVE", 0.0))
-        sneg_pct = float(sp.get("STRONGLY_NEGATIVE", 0.0))
+    for _plat_key, pdata in sorted(platforms.items(), key=lambda x: _safe_int(x[1].get("total_cases"), 0), reverse=True):
+        pname = _escape_md_cell(pdata.get("platform_name", _plat_key))
+        sp = pdata.get("sentiment_pct", {}) if isinstance(pdata.get("sentiment_pct"), dict) else {}
+        pos_pct = _safe_float(sp.get("POSITIVE"), 0.0)
+        neu_pct = _safe_float(sp.get("NEUTRAL"), 0.0)
+        neg_pct = _safe_float(sp.get("NEGATIVE"), 0.0)
+        sneg_pct = _safe_float(sp.get("STRONGLY_NEGATIVE"), 0.0)
         neg_total = round(neg_pct + sneg_pct, 1)
-        density = float(pdata.get("slang_density_per_1k", 0.0))
+        density = _safe_float(pdata.get("slang_density_per_1k"), 0.0)
         tone = _escape_md_cell(pdata.get("dominant_tone", ""))
         lines.append(
             f"| **{pname.capitalize()} ({pname})** | {pos_pct:.1f}% | {neu_pct:.1f}% | {neg_pct:.1f}% | {sneg_pct:.1f}% | **{neg_total:.1f}%** | {density:.1f}개 | {tone} |"
         )
 
-    ps_cont = contingency.get("platform_sentiment", {})
+    ps_cont = contingency.get("platform_sentiment", {}) if isinstance(contingency, dict) else {}
     ps_plats = ps_cont.get("platforms", [])
     ps_matrix = ps_cont.get("matrix", [])
-    chi2_val = float(ps_cont.get("chi2_statistic", 0.0))
-    dof_val = int(ps_cont.get("degrees_of_freedom", 0))
-    p_val = float(ps_cont.get("p_value", 1.0))
+    chi2_val = _safe_float(ps_cont.get("chi2_statistic"), 0.0)
+    dof_val = _safe_int(ps_cont.get("degrees_of_freedom"), 0)
+    p_val = _safe_float(ps_cont.get("p_value"), 1.0)
     interp_val = _escape_md_cell(ps_cont.get("interpretation", ""))
 
     lines.extend([
@@ -309,14 +349,17 @@ def generate_statistical_report_content(
     ])
     grand_cols = [0, 0, 0, 0]
     for pname_raw, row_counts in zip(ps_plats, ps_matrix):
-        row_sum = sum(row_counts)
+        if not isinstance(row_counts, (list, tuple)):
+            continue
+        padded = [_safe_int(row_counts[idx], 0) if idx < len(row_counts) else 0 for idx in range(4)]
+        row_sum = sum(padded)
         if row_sum <= 0:
             continue
         for idx in range(4):
-            grand_cols[idx] += row_counts[idx]
+            grand_cols[idx] += padded[idx]
         pname_esc = _escape_md_cell(pname_raw)
         lines.append(
-            f"| **{pname_esc.capitalize()} ({pname_esc})** | {row_counts[0]}건 | {row_counts[1]}건 | {row_counts[2]}건 | {row_counts[3]}건 | **{row_sum}건** |"
+            f"| **{pname_esc.capitalize()} ({pname_esc})** | {padded[0]}건 | {padded[1]}건 | {padded[2]}건 | {padded[3]}건 | **{row_sum}건** |"
         )
     grand_total = sum(grand_cols)
     lines.extend([
@@ -342,11 +385,11 @@ def generate_statistical_report_content(
     ])
     for bkey, bdata in brands.items():
         bfam = _escape_md_cell(bdata.get("brand_family", bkey))
-        bcnt = int(bdata.get("total_cases", 0))
-        bshare = float(bdata.get("volume_share_pct", 0.0))
-        bdsi = float(bdata.get("mean_dsi", 0.0))
-        bcdr = float(bdata.get("critical_defect_ratio_pct", 0.0))
-        bsti = float(bdata.get("sentiment_toxicity_index_pct", 0.0))
+        bcnt = _safe_int(bdata.get("total_cases"), 0)
+        bshare = _safe_float(bdata.get("volume_share_pct"), 0.0)
+        bdsi = max(0.0, min(10.0, _safe_float(bdata.get("mean_dsi"), 0.0)))
+        bcdr = _safe_float(bdata.get("critical_defect_ratio_pct"), 0.0)
+        bsti = _safe_float(bdata.get("sentiment_toxicity_index_pct"), 0.0)
         bvec = _escape_md_cell(bdata.get("dominant_failure_vector", ""))
         lines.append(
             f"| **{bfam}** | {bcnt}건 | {bshare:.1f}% | **{bdsi:.2f}** | **{bcdr:.1f}%** | **{bsti:.1f}%** | {bvec} |"
@@ -408,11 +451,11 @@ def generate_statistical_report_content(
     ])
     for yr, tdata in sorted(temporal.items()):
         era = _escape_md_cell(tdata.get("era_title", ""))
-        vshare = float(tdata.get("volume_share_pct", 0.0))
-        neg_pct = float(tdata.get("negative_strong_pct", 0.0))
-        kws = ", ".join(f"`{_escape_md_cell(k)}`" for k in tdata.get("dominant_keywords", []))
+        vshare = _safe_float(tdata.get("volume_share_pct"), 0.0)
+        neg_pct = _safe_float(tdata.get("negative_strong_pct"), 0.0)
+        kws = ", ".join(f"`{_escape_code_cell(k)}`" for k in (tdata.get("dominant_keywords") or []))
         pclass = _escape_md_cell(tdata.get("primary_failure_class", ""))
-        mdsi = float(tdata.get("mean_dsi", 0.0))
+        mdsi = max(0.0, min(10.0, _safe_float(tdata.get("mean_dsi"), 0.0)))
         lines.append(
             f"| **{yr}년** | {era} | {vshare:.1f}% | {neg_pct:.1f}% | {kws} | {pclass} | **{mdsi:.2f}** |"
         )

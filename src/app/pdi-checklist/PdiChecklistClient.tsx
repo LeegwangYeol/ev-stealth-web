@@ -159,6 +159,8 @@ function parseParsedChecklistState(
   return defaultItems;
 }
 
+const PARSE_FAILED = Symbol('PARSE_FAILED');
+
 export function parseStoredChecklistState(
   raw: unknown,
   defaultItems: ChecklistItem[]
@@ -168,14 +170,13 @@ export function parseStoredChecklistState(
   const trimmed = raw.trim();
   if (!trimmed) return defaultItems;
 
-  try {
-    const parsed = safeJsonParse<unknown>(trimmed, null);
-    return parseParsedChecklistState(parsed, defaultItems);
-  } catch (e) {
-    console.warn('[PDI Checklist] Corrupted storage recovery triggered:', e);
+  const parsed = safeJsonParse<unknown>(trimmed, PARSE_FAILED);
+  if (parsed === PARSE_FAILED) {
+    console.warn('[PDI Checklist] Corrupted storage recovery triggered');
+    return defaultItems;
   }
 
-  return defaultItems;
+  return parseParsedChecklistState(parsed, defaultItems);
 }
 
 /**
@@ -232,6 +233,11 @@ export function getStorageType(): 'localStorage' | 'sessionStorage' | 'memory' {
   return 'memory';
 }
 
+export type StorageErrorType = 'quota' | 'unavailable' | 'corrupted' | null;
+
+let lastActiveStorageMedium: 'localStorage' | 'sessionStorage' | 'memory' | null = null;
+let lastStorageError: StorageErrorType = null;
+
 /**
  * Safely loads state from storage (localStorage with fallback to sessionStorage),
  * automatically migrating legacy keys if found.
@@ -239,13 +245,25 @@ export function getStorageType(): 'localStorage' | 'sessionStorage' | 'memory' {
  */
 export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): ChecklistItem[] {
   if (typeof window === 'undefined') return defaultItems;
+  lastStorageError = null;
 
   // 1. Attempt primary localStorage
   try {
     if (window.localStorage) {
       const primary = window.localStorage.getItem(STORAGE_KEY);
       if (primary) {
-        return parseStoredChecklistState(primary, defaultItems);
+        const parsedPrimary = safeJsonParse<unknown>(primary.trim(), PARSE_FAILED);
+        if (parsedPrimary === PARSE_FAILED) {
+          console.warn('[PDI Checklist] Corrupted primary localStorage entry detected; clearing invalid data.');
+          lastStorageError = 'corrupted';
+          try {
+            window.localStorage.removeItem(STORAGE_KEY);
+          } catch {
+            // Ignore cleanup errors in restricted environments
+          }
+        } else {
+          return parseParsedChecklistState(parsedPrimary, defaultItems);
+        }
       }
 
       // Check legacy keys and auto-migrate
@@ -270,6 +288,7 @@ export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): Checkli
     }
   } catch (e) {
     console.warn('[PDI Checklist] Failed to load checklist from localStorage:', e);
+    lastStorageError = 'unavailable';
   }
 
   // 2. Secondary fallback: sessionStorage (for private browsing or localStorage disabled)
@@ -277,17 +296,29 @@ export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): Checkli
     if (window.sessionStorage) {
       const sessionVal = window.sessionStorage.getItem(STORAGE_KEY);
       if (sessionVal) {
-        return parseStoredChecklistState(sessionVal, defaultItems);
+        const parsedSession = safeJsonParse<unknown>(sessionVal.trim(), PARSE_FAILED);
+        if (parsedSession === PARSE_FAILED) {
+          console.warn('[PDI Checklist] Corrupted sessionStorage entry detected; clearing invalid data.');
+          lastStorageError = 'corrupted';
+          try {
+            window.sessionStorage.removeItem(STORAGE_KEY);
+          } catch {
+            // Ignore cleanup errors
+          }
+        } else {
+          return parseParsedChecklistState(parsedSession, defaultItems);
+        }
       }
     }
-  } catch {
-    // Ignore sessionStorage errors
+  } catch (e) {
+    console.warn('[PDI Checklist] Failed to load checklist from sessionStorage:', e);
+    if (lastStorageError === null) {
+      lastStorageError = 'unavailable';
+    }
   }
 
   return defaultItems;
 }
-
-let lastActiveStorageMedium: 'localStorage' | 'sessionStorage' | 'memory' | null = null;
 
 function clearStaleSessionFallback(): void {
   try {
@@ -300,7 +331,7 @@ function clearStaleSessionFallback(): void {
 /**
  * Safely writes checklist state to storage with QuotaExceeded recovery and private browsing fallbacks.
  * 1. Writes to localStorage.
- * 2. On QuotaExceededError, purges legacy keys and retries once.
+ * 2. On QuotaExceededError, purges legacy keys and retries once (plus compact ID-list fallback).
  * 3. On persistent QuotaExceededError or SecurityError (private browsing), falls back to sessionStorage.
  */
 export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
@@ -308,11 +339,16 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
 
   // If every item is unchecked, clean storage to conserve quota and avoid stale persistence
   if (items.length > 0 && items.every((i) => !i.checked)) {
-    clearChecklistFromStorage();
-    return true;
+    const cleared = clearChecklistFromStorage();
+    lastActiveStorageMedium = cleared ? getStorageType() : 'memory';
+    lastStorageError = cleared ? null : 'unavailable';
+    return cleared;
   }
 
   const serialized = JSON.stringify(items);
+  const getCompactSerialized = () =>
+    JSON.stringify(items.filter((item) => item.checked).map((item) => item.id));
+  let quotaHit = false;
 
   // 1. Try localStorage
   try {
@@ -321,9 +357,11 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
         window.localStorage.setItem(STORAGE_KEY, serialized);
         clearStaleSessionFallback();
         lastActiveStorageMedium = 'localStorage';
+        lastStorageError = null;
         return true;
       } catch (err) {
         if (isQuotaExceededError(err)) {
+          quotaHit = true;
           // Attempt quota recovery: purge legacy keys
           for (const legacyKey of LEGACY_STORAGE_KEYS) {
             try {
@@ -337,10 +375,22 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
             window.localStorage.setItem(STORAGE_KEY, serialized);
             clearStaleSessionFallback();
             lastActiveStorageMedium = 'localStorage';
+            lastStorageError = null;
             return true;
           } catch {
-            // Fall through to sessionStorage
+            // Final compact-ID fallback (~100B vs ~5KB) before giving up on localStorage
+            try {
+              window.localStorage.setItem(STORAGE_KEY, getCompactSerialized());
+              clearStaleSessionFallback();
+              lastActiveStorageMedium = 'localStorage';
+              lastStorageError = null;
+              return true;
+            } catch (compactErr) {
+              console.warn('[PDI Checklist] localStorage quota exceeded after recovery:', compactErr);
+            }
           }
+        } else {
+          console.warn('[PDI Checklist] Failed to save checklist to localStorage:', err);
         }
       }
     }
@@ -351,20 +401,34 @@ export function saveChecklistToStorage(items: ChecklistItem[]): boolean {
   // 2. Fallback to sessionStorage (remove stale localStorage entry so reload reads latest sessionStorage)
   try {
     if (window.sessionStorage) {
-      window.sessionStorage.setItem(STORAGE_KEY, serialized);
+      try {
+        window.sessionStorage.setItem(STORAGE_KEY, serialized);
+      } catch (sessionErr) {
+        if (isQuotaExceededError(sessionErr)) {
+          quotaHit = true;
+          window.sessionStorage.setItem(STORAGE_KEY, getCompactSerialized());
+        } else {
+          throw sessionErr;
+        }
+      }
       try {
         window.localStorage?.removeItem(STORAGE_KEY);
       } catch {
         // Ignore cleanup failure in restricted environments
       }
       lastActiveStorageMedium = 'sessionStorage';
+      lastStorageError = quotaHit ? 'quota' : null;
       return true;
     }
-  } catch {
-    // In-memory fallback will preserve state for active React session
+  } catch (e) {
+    if (isQuotaExceededError(e)) {
+      quotaHit = true;
+    }
+    console.warn('[PDI Checklist] Failed to save checklist to sessionStorage:', e);
   }
 
   lastActiveStorageMedium = 'memory';
+  lastStorageError = quotaHit ? 'quota' : 'unavailable';
   return false;
 }
 
@@ -434,7 +498,7 @@ export const PdiItemRow = memo(function PdiItemRow({ item, onToggle }: PdiItemRo
         onChange={() => onToggle(item.id)}
         onKeyDown={handleKeyDown}
         style={PDI_SCROLL_MARGIN_STYLE}
-        className="scroll-mt-72 sm:scroll-mt-60 mt-1 w-6 h-6 text-blue-600 bg-gray-100 border-slate-500 hover:border-slate-700 rounded focus:ring-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 print:accent-blue-600 print:border-2 print:border-black print:rounded-none print:w-5 print:h-5 print:bg-white cursor-pointer"
+        className="scroll-mt-72 sm:scroll-mt-60 mt-1 w-6 h-6 shrink-0 text-blue-600 bg-gray-100 border-slate-500 hover:border-slate-700 rounded focus:ring-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 print:accent-blue-600 print:border-2 print:border-black print:rounded-none print:w-5 print:h-5 print:bg-white cursor-pointer"
       />
       <span className="ml-4 flex-1">
         <span
@@ -461,6 +525,7 @@ export default function PdiChecklistClient() {
   const [items, setItems] = useState<ChecklistItem[]>(INITIAL_PDI_ITEMS);
   const [mounted, setMounted] = useState(false);
   const [storageType, setStorageType] = useState<'localStorage' | 'sessionStorage' | 'memory'>('localStorage');
+  const [storageError, setStorageError] = useState<StorageErrorType>(null);
   const syncedItemsRef = React.useRef<ChecklistItem[] | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const stickyBarRef = React.useRef<HTMLDivElement>(null);
@@ -502,6 +567,7 @@ export default function PdiChecklistClient() {
     setMounted(true);
     setStorageType(getStorageType());
     const loaded = loadChecklistFromStorage(INITIAL_PDI_ITEMS);
+    setStorageError(lastStorageError);
     syncedItemsRef.current = loaded;
     setItems(loaded);
   }, []);
@@ -550,9 +616,12 @@ export default function PdiChecklistClient() {
       return;
     }
     syncedItemsRef.current = null;
-    saveChecklistToStorage(items);
+    const saved = saveChecklistToStorage(items);
     setStorageType((prev) =>
       lastActiveStorageMedium && lastActiveStorageMedium !== prev ? lastActiveStorageMedium : prev
+    );
+    setStorageError(
+      saved ? (lastStorageError === 'quota' ? 'quota' : null) : (lastStorageError ?? 'unavailable')
     );
   }, [items, mounted]);
 
@@ -688,7 +757,7 @@ export default function PdiChecklistClient() {
                 }
               }}
               type="button"
-              className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              className="px-3.5 py-2 min-h-[44px] min-w-[44px] text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
             >
               <svg className="w-4 h-4" width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-4 0v5H8v-5m6-3h2m-6 0h.01" />
@@ -699,7 +768,7 @@ export default function PdiChecklistClient() {
               onClick={toggleAllItems}
               type="button"
               aria-pressed={isAllChecked}
-              className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
+              className={`px-3.5 py-2 min-h-[44px] min-w-[44px] text-xs font-semibold border rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                 isAllChecked
                   ? 'bg-blue-50 text-blue-700 border-blue-600 hover:bg-blue-100'
                   : 'bg-white text-slate-700 border-slate-500 hover:bg-slate-50'
@@ -710,7 +779,7 @@ export default function PdiChecklistClient() {
             <button
               onClick={resetChecklist}
               type="button"
-              className="px-3.5 py-2 min-h-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-500 hover:border-slate-600 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              className="px-3.5 py-2 min-h-[44px] min-w-[44px] text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-500 hover:border-slate-600 rounded-lg shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
             >
               체크리스트 초기화
             </button>
@@ -737,7 +806,7 @@ export default function PdiChecklistClient() {
               !mounted
                 ? 'bg-slate-400'
                 : storageType === 'localStorage'
-                ? 'bg-emerald-600'
+                ? 'bg-emerald-700'
                 : 'bg-amber-500'
             }`}
           />
@@ -751,6 +820,19 @@ export default function PdiChecklistClient() {
               : '메모리 저장소 사용 중 (브라우저 저장소 제한)'}
           </span>
         </div>
+        {mounted && storageError && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-xs font-medium text-red-800 print:hidden"
+          >
+            {storageError === 'quota'
+              ? '⚠️ 브라우저 저장 공간(Quota)이 부족하여 로컬 저장에 제한이 있습니다. 중요한 점검 내역은 인쇄 또는 PDF로 보관해 주세요.'
+              : storageError === 'corrupted'
+              ? '⚠️ 손상된 이전 체크리스트 저장 데이터를 복구하여 기본 상태로 초기화했습니다.'
+              : '⚠️ 브라우저 저장소 접근이 제한되어 체크 상태가 현재 화면에서만 유지됩니다. (새로고침 전 인쇄/PDF 저장 권장)'}
+          </p>
+        )}
         {/* Screen Reader Dynamic Progression Announcement (always in DOM for reliable a11y announcements) */}
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {!mounted
@@ -766,7 +848,7 @@ export default function PdiChecklistClient() {
       <div
         ref={stickyBarRef}
         style={{ top: 'var(--header-height, 68px)' }}
-        className="sticky top-16 sm:top-[68px] bg-white/90 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden"
+        className="sticky top-16 sm:top-[68px] bg-white/95 backdrop-blur-md p-4 rounded-xl border border-gray-200 shadow-sm z-20 space-y-3 print:hidden"
       >
         <div className="flex justify-between items-center">
           <span className="font-semibold text-slate-800">검수 진행률 ({checkedCount}/{items.length})</span>
@@ -783,7 +865,7 @@ export default function PdiChecklistClient() {
         >
           <div
             className={`h-3 rounded-full transition-all duration-500 ease-out motion-reduce:transition-none ${
-              isAllChecked ? 'bg-emerald-600' : 'bg-blue-600'
+              isAllChecked ? 'bg-emerald-700' : 'bg-blue-600'
             }`}
             style={{ width: `${progressPercentage}%` }}
           />
@@ -874,7 +956,7 @@ export default function PdiChecklistClient() {
               <legend className="sr-only">{category} 신차 출고 전 점검(PDI) 항목</legend>
               <h2
                 id={headingId}
-                className="bg-slate-50 print:bg-slate-100 border-b border-gray-200 text-xl font-bold text-slate-800 print:text-black print:text-sm print:border-black print:break-after-avoid"
+                className={`bg-slate-50 print:bg-slate-100 ${isCollapsed ? 'border-b-0' : 'border-b border-gray-200'} text-xl font-bold text-slate-800 print:text-black print:text-sm print:border-black print:break-after-avoid`}
               >
                 <button
                   id={buttonId}
@@ -884,7 +966,7 @@ export default function PdiChecklistClient() {
                   aria-controls={contentId}
                   aria-label={`${category} (${categoryStats[category]?.checked || 0}/${categoryStats[category]?.total || 0} 완료)`}
                   style={PDI_SCROLL_MARGIN_STYLE}
-                  className="scroll-mt-72 sm:scroll-mt-60 w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 rounded-t-2xl transition print:p-2 print:hover:text-black print:cursor-default"
+                  className={`scroll-mt-72 sm:scroll-mt-60 w-full p-4 min-h-[44px] flex items-center justify-between text-left text-slate-800 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${isCollapsed ? 'rounded-2xl' : 'rounded-t-2xl'} transition print:p-2 print:hover:text-black print:cursor-default`}
                 >
                   <span>{category}</span>
                   <span className="flex items-center gap-2 text-xs font-normal text-slate-600 print:hidden">
@@ -970,7 +1052,7 @@ export default function PdiChecklistClient() {
           <Link
             href="/subsidy-tracker"
             prefetch={true}
-            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-amber-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-amber-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-700"
           >
             <div className="flex items-center gap-2 text-amber-800 font-bold text-base mb-1">
               <span className="text-xl" aria-hidden="true">⚡</span>
@@ -987,7 +1069,7 @@ export default function PdiChecklistClient() {
           <Link
             href="/depreciation-calculator"
             prefetch={true}
-            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
           >
             <div className="flex items-center gap-2 text-emerald-700 font-bold text-base mb-1">
               <span className="text-xl" aria-hidden="true">📉</span>
@@ -1021,7 +1103,7 @@ export default function PdiChecklistClient() {
           <Link
             href="/recall-portal"
             prefetch={false}
-            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-rose-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            className="group block p-5 rounded-2xl border border-slate-200 bg-white hover:border-rose-400 hover:shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
           >
             <div className="flex items-center gap-2 text-rose-700 font-bold text-base mb-1">
               <span className="text-xl" aria-hidden="true">🚨</span>

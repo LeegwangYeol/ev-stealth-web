@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface ReliabilityErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface ReliabilityErrorProps {
  */
 export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled Reliability Analytics route error:', error);
@@ -22,9 +24,14 @@ export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityE
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        reset();
-      });
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
+          reset();
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -47,7 +54,7 @@ export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityE
       aria-atomic="true"
       aria-labelledby="reliability-error-heading"
       aria-describedby="reliability-error-description"
-      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none"
+      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-3xl"
     >
       <div className="max-w-xl w-full bg-white border border-blue-200 rounded-3xl p-8 sm:p-10 shadow-xl text-center space-y-6">
         <div
@@ -71,9 +78,9 @@ export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityE
             9대 브랜드 22개 차종의 1,280건 결함 통계 및 연식별 위험도(DSI) 히트맵 렌더링 중 오류가 발생했습니다.
             아래 &apos;다시 시도&apos; 버튼을 눌러 안전하게 재로딩해 주세요.
           </p>
-          {error?.digest && (
+          {typeof error?.digest === 'string' && error.digest.trim().length > 0 && (
             <p className="text-xs text-slate-700 font-mono pt-1">
-              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">{error.digest}</span>
+              오류 참조 코드: <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 break-all">{error.digest}</span>
             </p>
           )}
         </div>
@@ -105,7 +112,7 @@ export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityE
           </Link>
         </div>
 
-        <div className="pt-4 border-t border-slate-100 text-xs text-slate-700 flex flex-wrap justify-center gap-3">
+        <nav aria-label="주요 서비스 바로가기" className="pt-4 border-t border-slate-100 text-xs text-slate-700 flex flex-wrap justify-center gap-3">
           <Link
             href="/recall-portal"
             prefetch={false}
@@ -127,7 +134,7 @@ export default function ReliabilityAnalyticsError({ error, reset }: ReliabilityE
           >
             <span aria-hidden="true">📉</span> 감가상각 시뮬레이터
           </Link>
-        </div>
+        </nav>
       </div>
     </div>
   );

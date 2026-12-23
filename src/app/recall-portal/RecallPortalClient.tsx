@@ -21,7 +21,9 @@ import {
   DEFAULT_RECALL_METADATA,
   sortRecallsByDate,
 } from '@/lib/recallCalculations';
-import { sanitizeSafeUrl, isExternalUrl, sanitizeText } from '@/lib/sanitizeUrl';
+import { sanitizeSafeUrl, sanitizeWhitelistedUrl, isExternalUrl, sanitizeText } from '@/lib/sanitizeUrl';
+
+const OFFICIAL_RECALL_LINK_CATEGORIES = ['government', 'manufacturer', 'internal'] as const;
 
 const BRAND_SYNONYMS: Record<string, string> = {
   tesla: '테슬라',
@@ -199,17 +201,20 @@ function resolveModelAndBrand(
 
     // Collect all candidate items with their brand and model defensively
     const candidates: Array<{ brand: string; model: string }> = [];
-    (initialDatabase?.battery_profiles || []).forEach((p) => {
+    const safeBatteryProfiles = Array.isArray(initialDatabase?.battery_profiles) ? initialDatabase.battery_profiles : [];
+    const safeVinPrefixes = Array.isArray(initialDatabase?.vin_prefixes) ? initialDatabase.vin_prefixes : [];
+    const safeRecalls = Array.isArray(initialDatabase?.recalls) ? initialDatabase.recalls : [];
+    safeBatteryProfiles.forEach((p) => {
       if (typeof p?.brand === 'string' && p.brand && typeof p?.model_name === 'string' && p.model_name) {
         candidates.push({ brand: p.brand, model: p.model_name });
       }
     });
-    (initialDatabase?.vin_prefixes || []).forEach((vp) => {
+    safeVinPrefixes.forEach((vp) => {
       if (typeof vp?.brand === 'string' && vp.brand && typeof vp?.model_name === 'string' && vp.model_name) {
         candidates.push({ brand: vp.brand, model: vp.model_name });
       }
     });
-    (initialDatabase?.recalls || []).forEach((r) => {
+    safeRecalls.forEach((r) => {
       if (typeof r?.brand === 'string' && r.brand && typeof r?.target_model === 'string' && r.target_model) {
         r.target_model.split(',').forEach((mStr) => {
           const clean = mStr.trim();
@@ -337,7 +342,7 @@ function resolveAlignedBrandAndModel(
   availableBrands: string[],
   initialDatabase: RecallDatabase
 ): { brand: string; model: string } {
-  if (availableBrands.length === 0) {
+  if (!Array.isArray(availableBrands) || availableBrands.length === 0) {
     return { brand: '', model: '' };
   }
   const alignedBrand = availableBrands.includes(brand) ? brand : availableBrands[0];
@@ -366,14 +371,14 @@ function SearchParamsWatcher({
   const lastAppliedRef = useRef<string>('');
 
   useEffect(() => {
-    const currentParamString = searchParams.toString();
+    const currentParamString = searchParams?.toString?.() ?? '';
     if (!currentParamString) {
       lastAppliedRef.current = '';
       return;
     }
     if (currentParamString === lastAppliedRef.current) return;
 
-    const rawVinParam = searchParams.get('vin');
+    const rawVinParam = searchParams?.get?.('vin') ?? null;
     const vinParam = rawVinParam ? sanitizeText(rawVinParam).slice(0, 100) : null;
     if (vinParam && normalizeVinInput(vinParam) && onSelectVin) {
       lastAppliedRef.current = currentParamString;
@@ -381,9 +386,9 @@ function SearchParamsWatcher({
       return;
     }
 
-    const rawModelParam = searchParams.get('model');
-    const rawBrandParam = searchParams.get('brand');
-    const rawYearParam = searchParams.get('year');
+    const rawModelParam = searchParams?.get?.('model') ?? null;
+    const rawBrandParam = searchParams?.get?.('brand') ?? null;
+    const rawYearParam = searchParams?.get?.('year') ?? null;
 
     if (!rawModelParam && !rawBrandParam) return;
 
@@ -482,6 +487,11 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
   // Latest VIN value ref so input/paste handlers stay stable across keystrokes
   const vinInputRef = useRef<string>(vinInput);
   vinInputRef.current = vinInput;
+  // Pagination containers and pending focus indices so expanding the final batch preserves keyboard focus
+  const batteryListContainerRef = useRef<HTMLDivElement | null>(null);
+  const recallListContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingBatteryFocusIdxRef = useRef<number | null>(null);
+  const pendingRecallFocusIdxRef = useRef<number | null>(null);
 
   // Clear pending timers on unmount to prevent memory leaks
   useEffect(() => {
@@ -909,6 +919,69 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
     [filteredRecalls, visibleRecallCount]
   );
 
+  // Restore focus to the first newly revealed item if pagination buttons unmount after showing all items
+  useEffect(() => {
+    if (pendingBatteryFocusIdxRef.current === null) return;
+    const targetIdx = pendingBatteryFocusIdxRef.current;
+    pendingBatteryFocusIdxRef.current = null;
+    const targetEl = batteryListContainerRef.current?.querySelector<HTMLElement>(
+      `[data-battery-item-idx="${targetIdx}"]`
+    );
+    targetEl?.focus({ preventScroll: true });
+  }, [displayedBatteryProfiles.length, batteryViewMode]);
+
+  useEffect(() => {
+    if (pendingRecallFocusIdxRef.current === null) return;
+    const targetIdx = pendingRecallFocusIdxRef.current;
+    pendingRecallFocusIdxRef.current = null;
+    const targetEl = recallListContainerRef.current?.querySelector<HTMLElement>(
+      `[data-recall-item-idx="${targetIdx}"]`
+    );
+    targetEl?.focus({ preventScroll: true });
+  }, [displayedRecalls.length, recallViewMode]);
+
+  const handleShowMoreBatteries = useCallback(() => {
+    const prevCount = displayedBatteryProfiles.length;
+    const nextCount = Math.min(filteredBatteryProfiles.length, visibleBatteryCount + PAGE_SIZE_BATTERIES);
+    if (nextCount >= filteredBatteryProfiles.length && prevCount < filteredBatteryProfiles.length) {
+      pendingBatteryFocusIdxRef.current = prevCount;
+    }
+    setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES);
+  }, [displayedBatteryProfiles.length, filteredBatteryProfiles.length, visibleBatteryCount]);
+
+  const handleShowAllBatteries = useCallback(() => {
+    const prevCount = displayedBatteryProfiles.length;
+    if (prevCount < filteredBatteryProfiles.length) {
+      pendingBatteryFocusIdxRef.current = prevCount;
+    }
+    setVisibleBatteryCount(filteredBatteryProfiles.length);
+  }, [displayedBatteryProfiles.length, filteredBatteryProfiles.length]);
+
+  const handleShowMoreRecalls = useCallback(() => {
+    const prevCount = displayedRecalls.length;
+    const nextCount = Math.min(filteredRecalls.length, visibleRecallCount + PAGE_SIZE_RECALLS);
+    if (nextCount >= filteredRecalls.length && prevCount < filteredRecalls.length) {
+      pendingRecallFocusIdxRef.current = prevCount;
+    }
+    setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS);
+  }, [displayedRecalls.length, filteredRecalls.length, visibleRecallCount]);
+
+  const handleShowAllRecalls = useCallback(() => {
+    const prevCount = displayedRecalls.length;
+    if (prevCount < filteredRecalls.length) {
+      pendingRecallFocusIdxRef.current = prevCount;
+    }
+    setVisibleRecallCount(filteredRecalls.length);
+  }, [displayedRecalls.length, filteredRecalls.length]);
+
+  const matchedCheckResultRecalls = useMemo(
+    () =>
+      Array.isArray(checkResult?.recalls)
+        ? checkResult.recalls.filter((c): c is OfficialRecallCampaign => Boolean(c && typeof c === 'object'))
+        : EMPTY_RECALLS,
+    [checkResult?.recalls]
+  );
+
   // Active VIN error state for accessible form feedback
   // Only display intrusive error alerts when illegal characters (I, O, Q or non-alphanumeric) are entered,
   // when blur occurs on an incomplete VIN, or when submitted.
@@ -1238,7 +1311,9 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   </p>
                 ) : cleanVinLength > 0 ? (
                   <p id="vin-counter-hint" className="mt-2 text-xs text-slate-300 flex items-center gap-1.5 font-medium">
-                    <span>ℹ️ 차대번호 17자리 중 {cleanVinLength}자리 입력 중 (남은 자리: {17 - cleanVinLength}자리)</span>
+                    <span>
+                      <span aria-hidden="true">ℹ️</span> 차대번호 17자리 중 {cleanVinLength}자리 입력 중 (남은 자리: {17 - cleanVinLength}자리)
+                    </span>
                   </p>
                 ) : null}
               </div>
@@ -1555,8 +1630,8 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                             ? '배터리 열폭주 화재 위험 또는 정부 특별 안전점검 대상 모델입니다. 즉시 완충 한도 설정 및 공식 서비스센터 점검을 완료하십시오.'
                             : checkResult.hasPowerLoss
                             ? '통합충전제어장치(ICCU) 파손 또는 주행 중 동력 상실 결함 관련 공식 리콜이 발령되어 있습니다. 센터 방문 무상 소프트웨어 업데이트가 필요합니다.'
-                            : checkResult.recalls.length > 0
-                            ? `총 ${checkResult.recalls.length}건의 안전 리콜 및 무상수리 캠페인이 확인되었습니다.`
+                            : matchedCheckResultRecalls.length > 0
+                            ? `총 ${matchedCheckResultRecalls.length}건의 안전 리콜 및 무상수리 캠페인이 확인되었습니다.`
                             : '현재 정부 국토교통부 및 해외 규제당국에 등록된 긴급 안전 리콜 대상이 확인되지 않았습니다.'}
                         </p>
                       </div>
@@ -1565,7 +1640,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     <div className="flex flex-row md:flex-col items-end justify-between md:justify-center border-t md:border-t-0 md:border-l border-white/10 pt-3 md:pt-0 md:pl-6 gap-2">
                       <div className="text-right">
                         <span className="text-xs text-slate-300">매칭 리콜</span>
-                        <div className="text-2xl font-black">{checkResult.recalls.length}건</div>
+                        <div className="text-2xl font-black">{matchedCheckResultRecalls.length}건</div>
                       </div>
                       {checkResult.decodedCountry && (
                         <span className="text-xs px-2 py-1 rounded bg-black/40 text-slate-300">
@@ -1668,10 +1743,10 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                 {/* Matched Recall Campaign Cards */}
                 <div className="space-y-4">
                   <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                    <span>해당 차종 대상 정부 공시 리콜 세부 내역 ({checkResult.recalls.length}건)</span>
+                    <span>해당 차종 대상 정부 공시 리콜 세부 내역 ({matchedCheckResultRecalls.length}건)</span>
                   </h3>
 
-                  {checkResult.recalls.length === 0 ? (
+                  {matchedCheckResultRecalls.length === 0 ? (
                     <div className="bg-slate-950 border border-emerald-900/50 rounded-2xl p-8 text-center space-y-3">
                       <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-950/80 border border-emerald-700/60 text-2xl text-emerald-300 mx-auto" aria-hidden="true">
                         ✓
@@ -1704,7 +1779,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                       </div>
                     </div>
                   ) : (
-                    checkResult.recalls.map((campaign, idx) => (
+                    matchedCheckResultRecalls.map((campaign, idx) => (
                       <RecallCard
                         key={campaign.id || `${campaign.campaign_no}-${idx}`}
                         campaign={campaign}
@@ -1741,6 +1816,11 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   {batterySearch.trim() || isBatteryFiltered
                     ? `검색 결과: ${filteredBatteryProfiles.length}개 차종 (전체 ${batteryProfiles.length}개)`
                     : `총 ${batteryProfiles.length}개 차종`}
+                </span>
+                <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+                  {visibleBatteryCount > PAGE_SIZE_BATTERIES && filteredBatteryProfiles.length > 0
+                    ? `배터리 목록 확장됨: ${filteredBatteryProfiles.length}개 중 ${displayedBatteryProfiles.length}개 표시 중`
+                    : ''}
                 </span>
               </div>
               <h2 id="battery-directory-heading" className="text-xl sm:text-2xl font-bold text-white">
@@ -1783,7 +1863,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               </div>
 
               {/* Search Input */}
-              <form role="search" aria-label="배터리 제조사 및 모델 검색" onSubmit={(e) => e.preventDefault()} className="w-full sm:w-64 md:w-72">
+              <form role="search" aria-label="배터리 제조사 및 모델 검색" onSubmit={(e) => e.preventDefault()} className="w-full sm:w-64 md:w-72 relative">
                 <label htmlFor="battery-search-input" className="sr-only">배터리 제조사 및 모델 검색</label>
                 <input
                   id="battery-search-input"
@@ -1799,8 +1879,21 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   }}
                   aria-label="배터리 제조사 및 모델 검색"
                   placeholder="모델명, 제조사, 배터리명 검색..."
-                  className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                  className={`w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${batterySearch ? 'pr-11' : ''}`}
                 />
+                {batterySearch && (
+                  <button
+                    type="button"
+                    aria-label="배터리 검색어 지우기"
+                    onClick={() => {
+                      setBatterySearch('');
+                      document.getElementById('battery-search-input')?.focus();
+                    }}
+                    className="absolute inset-y-0 right-0 flex items-center justify-center min-h-[44px] min-w-[44px] text-slate-300 hover:text-white rounded-r-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
               </form>
             </div>
           </div>
@@ -1847,7 +1940,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           </div>
 
           {/* Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+          <div ref={batteryListContainerRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
             {filteredBatteryProfiles.length === 0 ? (
               <div className="col-span-full bg-slate-950/80 border border-slate-800 rounded-2xl p-8 text-center text-slate-300">
                 <span className="text-3xl block mb-2" aria-hidden="true">🔋</span>
@@ -1879,7 +1972,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
+                      onClick={handleShowMoreBatteries}
                       aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -1887,7 +1980,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVisibleBatteryCount(filteredBatteryProfiles.length)}
+                      onClick={handleShowAllBatteries}
                       aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개 차종)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -1899,13 +1992,17 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
             ) : (
               <>
                 {displayedBatteryProfiles.map((p, idx) => (
-                  <BatterySafetyCard key={p.model_id || `${p.brand}-${p.model_name}-${idx}`} profile={p} />
+                  <BatterySafetyCard
+                    key={p.model_id || `${p.brand}-${p.model_name}-${idx}`}
+                    profile={p}
+                    itemIndex={idx}
+                  />
                 ))}
                 {filteredBatteryProfiles.length > visibleBatteryCount && (
                   <div className="col-span-full pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setVisibleBatteryCount((prev) => prev + PAGE_SIZE_BATTERIES)}
+                      onClick={handleShowMoreBatteries}
                       aria-label={`배터리 차종 더보기 (+${Math.min(PAGE_SIZE_BATTERIES, filteredBatteryProfiles.length - visibleBatteryCount)}개) — 현재 ${displayedBatteryProfiles.length}개 / 전체 ${filteredBatteryProfiles.length}개`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -1913,7 +2010,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVisibleBatteryCount(filteredBatteryProfiles.length)}
+                      onClick={handleShowAllBatteries}
                       aria-label={`배터리 차종 전체 보기 (${filteredBatteryProfiles.length}개 차종)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -1943,6 +2040,11 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   {recallSearch.trim() || isRecallFiltered
                     ? `검색 결과: ${filteredRecalls.length}건 (전체 ${recalls.length}건)`
                     : `전체 공시 리콜 대장 (${recalls.length}건)`}
+                </span>
+                <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+                  {visibleRecallCount > PAGE_SIZE_RECALLS && filteredRecalls.length > 0
+                    ? `리콜 목록 확장됨: ${filteredRecalls.length}건 중 ${displayedRecalls.length}건 표시 중`
+                    : ''}
                 </span>
               </div>
               <h2 id="all-recalls-heading" className="text-xl sm:text-2xl font-bold text-white">
@@ -1985,7 +2087,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
               </div>
 
               {/* Search Input */}
-              <form role="search" aria-label="전기차 리콜 캠페인 검색" onSubmit={(e) => e.preventDefault()} className="w-full sm:w-64 md:w-72">
+              <form role="search" aria-label="전기차 리콜 캠페인 검색" onSubmit={(e) => e.preventDefault()} className="w-full sm:w-64 md:w-72 relative">
                 <label htmlFor="recall-catalog-search-input" className="sr-only">전기차 공식 리콜 캠페인 검색</label>
                 <input
                   id="recall-catalog-search-input"
@@ -2001,8 +2103,21 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   }}
                   aria-label="전기차 공식 리콜 캠페인 검색"
                   placeholder="리콜번호, 제목, 차종 검색..."
-                  className="w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+                  className={`w-full bg-slate-900 border border-slate-500 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm text-white placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${recallSearch ? 'pr-11' : ''}`}
                 />
+                {recallSearch && (
+                  <button
+                    type="button"
+                    aria-label="리콜 검색어 지우기"
+                    onClick={() => {
+                      setRecallSearch('');
+                      document.getElementById('recall-catalog-search-input')?.focus();
+                    }}
+                    className="absolute inset-y-0 right-0 flex items-center justify-center min-h-[44px] min-w-[44px] text-slate-300 hover:text-white rounded-r-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
               </form>
             </div>
           </div>
@@ -2066,7 +2181,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
           </div>
 
           {/* List of Recalls */}
-          <div className="space-y-3 pt-2">
+          <div ref={recallListContainerRef} className="space-y-3 pt-2">
             <h3 className="sr-only">국토교통부 공시 리콜 캠페인 목록</h3>
             {filteredRecalls.length === 0 ? (
               <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-8 text-center text-slate-300">
@@ -2104,7 +2219,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                   <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
+                      onClick={handleShowMoreRecalls}
                       aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -2112,7 +2227,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVisibleRecallCount(filteredRecalls.length)}
+                      onClick={handleShowAllRecalls}
                       aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건 리콜)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -2130,13 +2245,14 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     isExpanded={expandedRecallIds.has(campaign.id)}
                     toggleRecallExpansion={toggleRecallExpansion}
                     panelIdPrefix="campaign-list-detail-"
+                    itemIndex={idx}
                   />
                 ))}
                 {filteredRecalls.length > visibleRecallCount && (
                   <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setVisibleRecallCount((prev) => prev + PAGE_SIZE_RECALLS)}
+                      onClick={handleShowMoreRecalls}
                       aria-label={`리콜 캠페인 더보기 (+${Math.min(PAGE_SIZE_RECALLS, filteredRecalls.length - visibleRecallCount)}건) — 현재 ${displayedRecalls.length}건 / 전체 ${filteredRecalls.length}건`}
                       className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -2144,7 +2260,7 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVisibleRecallCount(filteredRecalls.length)}
+                      onClick={handleShowAllRecalls}
                       aria-label={`리콜 캠페인 전체 보기 (${filteredRecalls.length}건 리콜)`}
                       className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-slate-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
@@ -2163,11 +2279,16 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
 export interface BatterySafetyCardProps {
   profile: BatterySafetyProfile;
+  itemIndex?: number;
 }
 
 export const BatterySafetyCard = React.memo(function BatterySafetyCard({
   profile: p,
+  itemIndex,
 }: BatterySafetyCardProps) {
+  if (!p || typeof p !== 'object') {
+    return null;
+  }
   const isCritical = p.fire_incident_status === 'CRITICAL_MONITORING';
   const modelName = p.model_name || '차종 미상';
   const brandName = p.brand || '제조사 미상';
@@ -2181,7 +2302,9 @@ export const BatterySafetyCard = React.memo(function BatterySafetyCard({
 
   return (
     <div
-      className={`rounded-2xl p-5 border transition space-y-3 flex flex-col justify-between ${
+      data-battery-item-idx={itemIndex}
+      tabIndex={typeof itemIndex === 'number' ? -1 : undefined}
+      className={`rounded-2xl p-5 border transition space-y-3 flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
         isCritical
           ? 'bg-red-950/20 border-red-800/80 shadow-md shadow-red-950/30'
           : 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
@@ -2240,6 +2363,7 @@ export interface RecallCardProps {
   isExpanded: boolean;
   toggleRecallExpansion: (id: string) => void;
   panelIdPrefix?: string;
+  itemIndex?: number;
 }
 
 export const RecallCard = React.memo(function RecallCard({
@@ -2247,20 +2371,28 @@ export const RecallCard = React.memo(function RecallCard({
   isExpanded,
   toggleRecallExpansion,
   panelIdPrefix = 'campaign-detail-',
+  itemIndex,
 }: RecallCardProps) {
   const toggleButtonRef = useRef<HTMLButtonElement>(null);
+  const campaignId = campaign && typeof campaign === 'object' ? campaign.id : '';
 
   const handleCardKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.key === 'Escape' && isExpanded) {
         e.stopPropagation();
         e.preventDefault();
-        toggleRecallExpansion(campaign.id);
+        if (typeof toggleRecallExpansion === 'function') {
+          toggleRecallExpansion(campaignId);
+        }
         toggleButtonRef.current?.focus();
       }
     },
-    [campaign.id, isExpanded, toggleRecallExpansion]
+    [campaignId, isExpanded, toggleRecallExpansion]
   );
+
+  if (!campaign || typeof campaign !== 'object') {
+    return null;
+  }
 
   const targetModel = campaign.target_model || '해당 차종';
   const brand = campaign.brand || '해당 제조사';
@@ -2270,13 +2402,15 @@ export const RecallCard = React.memo(function RecallCard({
   const remedyAction = campaign.remedy_action || '제조사 공식 서비스센터 방문 무상 점검 및 시정 조치';
   const emergencyGuide = campaign.consumer_emergency_guide || '이상 징후 발생 시 즉시 안전한 장소에 정차 후 긴급 출동 요청';
   const contact = campaign.service_center_contact || '제조사 고객센터';
-  const safeLink = sanitizeSafeUrl(campaign.official_link);
+  const safeLink = sanitizeWhitelistedUrl(campaign.official_link, [...OFFICIAL_RECALL_LINK_CATEGORIES]);
   const isExternal = isExternalUrl(safeLink);
 
   return (
     <div
+      data-recall-item-idx={itemIndex}
+      tabIndex={typeof itemIndex === 'number' ? -1 : undefined}
       onKeyDown={handleCardKeyDown}
-      className="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition space-y-3"
+      className="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div>
@@ -2403,6 +2537,10 @@ export interface BatterySafetyTableViewProps {
 export const BatterySafetyTableView = React.memo(function BatterySafetyTableView({
   profiles,
 }: BatterySafetyTableViewProps) {
+  const safeProfiles = Array.isArray(profiles)
+    ? profiles.filter((p): p is BatterySafetyProfile => Boolean(p && typeof p === 'object'))
+    : EMPTY_BATTERY_PROFILES;
+
   return (
     <div
       tabIndex={0}
@@ -2431,12 +2569,14 @@ export const BatterySafetyTableView = React.memo(function BatterySafetyTableView
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-800/80">
-          {profiles.map((p, idx) => {
+          {safeProfiles.map((p, idx) => {
             const isCritical = p.fire_incident_status === 'CRITICAL_MONITORING';
             return (
               <tr
                 key={p.model_id || `${p.brand}-${p.model_name}-${idx}`}
-                className={`transition hover:bg-slate-900/60 ${
+                data-battery-item-idx={idx}
+                tabIndex={-1}
+                className={`transition hover:bg-slate-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 ${
                   isCritical ? 'bg-red-950/20' : ''
                 }`}
               >
@@ -2488,6 +2628,10 @@ export const RecallTableView = React.memo(function RecallTableView({
   toggleRecallExpansion,
   panelIdPrefix = 'table-recall-detail-',
 }: RecallTableViewProps) {
+  const safeRecalls = Array.isArray(recalls)
+    ? recalls.filter((c): c is OfficialRecallCampaign => Boolean(c && typeof c === 'object'))
+    : EMPTY_RECALLS;
+
   return (
     <div
       tabIndex={0}
@@ -2516,16 +2660,20 @@ export const RecallTableView = React.memo(function RecallTableView({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-800/80">
-          {recalls.map((campaign, idx) => {
-            const isExpanded = expandedRecallIds.has(campaign.id);
-            const safeLink = sanitizeSafeUrl(campaign.official_link);
+          {safeRecalls.map((campaign, idx) => {
+            const isExpanded = expandedRecallIds instanceof Set ? expandedRecallIds.has(campaign.id) : false;
+            const safeLink = sanitizeWhitelistedUrl(campaign.official_link, [...OFFICIAL_RECALL_LINK_CATEGORIES]);
             const isExternal = isExternalUrl(safeLink);
             const brand = campaign.brand || '해당 제조사';
             const targetModel = campaign.target_model || '해당 차종';
             const defectTitle = campaign.defect_title || '안전 리콜 캠페인';
             return (
               <React.Fragment key={campaign.id || `${campaign.campaign_no}-${idx}`}>
-                <tr className={`transition hover:bg-slate-900/60 ${isExpanded ? 'bg-slate-900/40' : ''}`}>
+                <tr
+                  data-recall-item-idx={idx}
+                  tabIndex={-1}
+                  className={`transition hover:bg-slate-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 ${isExpanded ? 'bg-slate-900/40' : ''}`}
+                >
                   <th scope="row" className="p-3.5 font-mono text-blue-300 font-bold whitespace-nowrap">
                     {campaign.campaign_no || '미부여'}
                   </th>

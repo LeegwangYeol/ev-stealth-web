@@ -34,6 +34,11 @@ def _escape_md_cell(val: Any) -> str:
     return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
 
 
+def _escape_code_cell(val: Any) -> str:
+    """Escape markdown table cell and replace backticks for safe inline code rendering."""
+    return _escape_md_cell(val).replace("`", "'")
+
+
 def _sanitize_md_url(val: Any) -> str:
     """Allow only http/https URLs in Markdown links and escape characters that break Markdown/tables."""
     if not isinstance(val, str):
@@ -57,6 +62,9 @@ def _sanitize_md_url(val: Any) -> str:
 
 def load_json_file(file_path: Path) -> Any:
     """Load and parse JSON file."""
+    raw = str(file_path)
+    if not raw.strip() or "\x00" in raw:
+        raise ValueError("Invalid JSON file path")
     p = Path(file_path)
     if not p.exists():
         raise FileNotFoundError(f"Required file not found: {p}")
@@ -162,8 +170,11 @@ def build_slang_dictionary_section(slang_dict: Dict[str, Any]) -> str:
 
 def build_case_studies_section(category_key: str, category_title: str, complaints: List[Dict[str, Any]]) -> str:
     """Generate a category section with 10 detailed cases."""
+    norm_key = str(category_key or "").strip().lower()
     category_cases = [
-        c for c in (complaints or []) if isinstance(c, dict) and c.get("category") == category_key
+        c
+        for c in (complaints or [])
+        if isinstance(c, dict) and (str(c.get("category") or "").strip().lower() == norm_key)
     ]
 
     category_intros = {
@@ -221,11 +232,11 @@ def build_case_studies_section(category_key: str, category_title: str, complaint
             "",
             "| 항목 | 상세 내용 |",
             "|---|---|",
-            f"| **사례 ID** | `{_escape_md_cell(case_id)}` |",
+            f"| **사례 ID** | `{_escape_code_cell(case_id)}` |",
             f"| **대상 차량** | **{vehicle}** |",
-            f"| **수집 플랫폼** | `{_escape_md_cell(platform)}` ({board_name}) |",
+            f"| **수집 플랫폼** | `{_escape_code_cell(platform)}` ({board_name}) |",
             f"| **결함 주제** | {topic} |",
-            f"| **심각도 등급** | `{_escape_md_cell(severity)}` |",
+            f"| **심각도 등급** | `{_escape_code_cell(severity)}` |",
             f"| **검출 은어** | {_escape_md_cell(slang_display)} |",
             f"| **원본 링크** | [{display_url}]({safe_url}) |",
             "",
@@ -271,8 +282,8 @@ def build_source_index_section(
     valid_complaints = [c for c in (complaints or []) if isinstance(c, dict)]
     for c in valid_complaints:
         p = str(c.get("platform") or "unknown")
-        v = str(c.get("target_vehicle") or "Unknown EV")
-        cat = str(c.get("category") or "unknown")
+        v = str(c.get("target_vehicle") or "").strip() or "Unknown EV"
+        cat = str(c.get("category") or "unknown").strip().lower() or "unknown"
         platform_counts[p] = platform_counts.get(p, 0) + 1
         vehicle_counts[v] = vehicle_counts.get(v, 0) + 1
         cat_counts[cat] = cat_counts.get(cat, 0) + 1
@@ -325,10 +336,10 @@ def build_source_index_section(
 
     for idx, c in enumerate(valid_complaints, 1):
         raw_cid = str(c.get("id")).strip() if c.get("id") is not None else ""
-        cid = _escape_md_cell(raw_cid if raw_cid else f"UNKNOWN_{idx}")
-        cat = _escape_md_cell(c.get("category", ""))
-        veh = _escape_md_cell(c.get("target_vehicle", ""))
-        plat = _escape_md_cell(c.get("platform", ""))
+        cid = _escape_code_cell(raw_cid if raw_cid else f"UNKNOWN_{idx}")
+        cat = _escape_code_cell(str(c.get("category") or "").strip().lower())
+        veh = _escape_md_cell(str(c.get("target_vehicle") or "").strip() or "Unknown EV")
+        plat = _escape_code_cell(c.get("platform", ""))
         board = _escape_md_cell(c.get("board_name", ""))
         safe_url = _sanitize_md_url(c.get("post_url", ""))
         lines.append(f"| `{cid}` | `{cat}` | {veh} | `{plat}` | {board} | [링크 바로가기]({safe_url}) |")
@@ -368,7 +379,7 @@ def build_casebook(data_path: Path, slang_path: Path, output_path: Path) -> None
     total_cases = len(valid_complaints)
     cat_totals: Dict[str, int] = {}
     for c in valid_complaints:
-        ck = str(c.get("category") or "unknown")
+        ck = str(c.get("category") or "unknown").strip().lower() or "unknown"
         cat_totals[ck] = cat_totals.get(ck, 0) + 1
 
     sections = [

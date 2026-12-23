@@ -92,6 +92,7 @@ _RE_FALLBACK_PATH_NO = re.compile(
     re.IGNORECASE,
 )
 
+_RE_CF_TITLE = re.compile(r"<title>\s*Just\s+a\s+moment\.\.\.\s*</title>", re.IGNORECASE)
 _RE_ACCESS_ERROR_TITLE = re.compile(
     r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>",
     re.IGNORECASE,
@@ -166,16 +167,17 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
     """Extract inner HTML of the first <td> with class_token in strict O(N) time with balanced nested <td> support."""
     if not row_html or not class_token:
         return None
+    masked = _mask_comments_and_scripts(row_html)
     pos = 0
-    n = len(row_html)
+    n = len(masked)
     while pos < n:
-        m = _RE_TD_OPEN.search(row_html, pos)
+        m = _RE_TD_OPEN.search(masked, pos)
         if not m:
             return None
-        gt_idx = _find_tag_end(row_html, m.end())
+        gt_idx = _find_tag_end(masked, m.end())
         if gt_idx == -1:
             return None
-        attrs = row_html[m.end() : gt_idx]
+        attrs = masked[m.end() : gt_idx]
         body_start = gt_idx + 1
         if _is_self_closing_attrs(attrs) or not _has_class_token(attrs, class_token):
             pos = body_start
@@ -183,13 +185,13 @@ def _extract_td_inner_by_class(row_html: str, class_token: str) -> Optional[str]
         depth = 1
         scan_pos = body_start
         while scan_pos < n:
-            tm = _RE_TD_TOKEN.search(row_html, scan_pos)
+            tm = _RE_TD_TOKEN.search(masked, scan_pos)
             if not tm:
                 return None
-            t_gt = _find_tag_end(row_html, tm.end())
+            t_gt = _find_tag_end(masked, tm.end())
             if t_gt == -1:
                 return None
-            t_attrs = row_html[tm.end() : t_gt]
+            t_attrs = masked[tm.end() : t_gt]
             scan_pos = t_gt + 1
             if tm.group(1):
                 depth -= 1
@@ -226,7 +228,7 @@ def _is_unconditionally_blocked(html_content: Optional[str]) -> Tuple[bool, str]
     if not html_content or not isinstance(html_content, str) or not html_content.strip():
         return True, "empty_content"
     if (
-        "<title>Just a moment...</title>" in html_content
+        _RE_CF_TITLE.search(html_content)
         or "cf-browser-verification" in html_content
         or "__cf_chl_" in html_content
         or "challenges.cloudflare.com" in html_content
@@ -247,29 +249,23 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
         return True, "empty_content"
 
     # 1. Unconditional Cloudflare challenge & explicit HTTP error title blocks
-    if (
-        "<title>Just a moment...</title>" in html_content
-        or "cf-browser-verification" in html_content
-        or "__cf_chl_" in html_content
-        or "challenges.cloudflare.com" in html_content
-    ):
-        return True, "cloudflare_challenge"
-    if _RE_ACCESS_ERROR_TITLE.search(html_content):
-        return True, "access_denied"
+    is_uncond, uncond_reason = _is_unconditionally_blocked(html_content)
+    if is_uncond:
+        return True, uncond_reason
 
     # 2. Check if page has actual substantial article body:
     # If a page contains a large article container (> 50 chars), only alert(...) or explicit error titles indicate blocking/deletion
     masked_html = _mask_comments_and_scripts(html_content)
     has_large_body = False
-    for body_cls in ("write_div", "writing_view_box", "gallview-contents"):
+    for body_cls in ("write_div", "writing_view_box", "gallview-contents", "thum-txt", "thum-txtin"):
         found = _extract_balanced_from_masked(
             html_content,
             masked_html,
             "div",
             lambda attrs, tok=body_cls: _has_class_token(attrs, tok),
-            find_all=False,
+            find_all=True,
         )
-        if found and len(clean_html_text(found[0])) > 50:
+        if any(len(clean_html_text(f)) > 50 for f in found):
             has_large_body = True
             break
 
@@ -757,7 +753,7 @@ class DCInsideCrawler(BaseCrawler):
             # Extra HTML entity unescape if entities remain
             if clean_title and "&" in clean_title and re.search(r"&[a-zA-Z#0-9]+;", clean_title):
                 clean_title = html.unescape(clean_title)
-            clean_title = _strip_lone_surrogates(clean_title)
+            clean_title = _strip_lone_surrogates(clean_title.replace("\xa0", " ")).strip()
 
             # Skip empty or notice titles (e.g. starting with [공지])
             if not clean_title or len(clean_title) < 2 or clean_title.startswith("[공지]") or clean_title.startswith("공지:"):
@@ -769,7 +765,7 @@ class DCInsideCrawler(BaseCrawler):
             raw_date = ""
             for _, _, _, td_attrs in _iter_open_tags(row_html, "td"):
                 if _has_class_token(td_attrs, "gall_date"):
-                    t_attr = _extract_attr_value(td_attrs, "title")
+                    t_attr = _extract_attr_value(td_attrs, "title") or _extract_attr_value(td_attrs, "datetime")
                     if t_attr and t_attr.strip():
                         raw_date = t_attr.strip()
                         break
@@ -783,7 +779,7 @@ class DCInsideCrawler(BaseCrawler):
 
             items.append({
                 "post_id": post_no,
-                "gallery_id": gallery_id,
+                "gallery_id": _strip_lone_surrogates(str(gallery_id or "")),
                 "url": full_url,
                 "title": clean_title,
                 "created_at": created_at_iso,
@@ -794,12 +790,16 @@ class DCInsideCrawler(BaseCrawler):
             a_scan_html = _slice_to_last_close_tag(scan_html, "</a")
             if a_scan_html:
                 for _, a_attrs, raw_title in _iter_tag_elements(a_scan_html, a_scan_html, "a", allow_nesting=False):
+                    a_attrs_lower = a_attrs.lower()
+                    if "reply_num" in a_attrs_lower or "reply_numbox" in a_attrs_lower:
+                        continue
                     raw_attr_href = _extract_attr_value(a_attrs, "href") or ""
                     full_href = _unescape_url_entities(raw_attr_href.strip()).strip()
-                    if not full_href or any(ord(c) < 32 or ord(c) == 127 for c in full_href):
+                    if not full_href or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in full_href):
                         continue
                     try:
                         parsed_href = urllib.parse.urlsplit(full_href)
+                        _ = parsed_href.port
                     except ValueError:
                         continue
                     alt_scheme = parsed_href.scheme.lower()
@@ -809,6 +809,7 @@ class DCInsideCrawler(BaseCrawler):
                         cand_url = f"https:{full_href}" if full_href.startswith("//") else full_href
                         try:
                             parsed_alt = urllib.parse.urlsplit(cand_url)
+                            _ = parsed_alt.port
                         except ValueError:
                             continue
                         if _has_unsafe_authority(parsed_alt):
@@ -831,13 +832,13 @@ class DCInsideCrawler(BaseCrawler):
                     clean_title = clean_html_text(raw_title)
                     if clean_title and "&" in clean_title and re.search(r"&[a-zA-Z#0-9]+;", clean_title):
                         clean_title = html.unescape(clean_title)
-                    clean_title = _strip_lone_surrogates(clean_title)
+                    clean_title = _strip_lone_surrogates(clean_title.replace("\xa0", " ")).strip()
                     if not clean_title or len(clean_title) < 2 or clean_title.startswith("[공지]") or clean_title.startswith("공지:"):
                         continue
                     seen_nos.add(post_no)
                     items.append({
                         "post_id": post_no,
-                        "gallery_id": gallery_id,
+                        "gallery_id": _strip_lone_surrogates(str(gallery_id or "")),
                         "url": self.build_post_url(gallery_id, post_no),
                         "title": clean_title,
                         "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -874,7 +875,7 @@ class DCInsideCrawler(BaseCrawler):
             if input_id == "e_s_n_o" or input_name == "e_s_n_o":
                 val = _extract_attr_value(attrs, "value")
                 if val:
-                    return _strip_lone_surrogates(val)
+                    return _strip_lone_surrogates(html.unescape(val))
 
         match = re.search(r'e_s_n_o\s*[:=]\s*["\']([^"\']+)["\']', html_content)
         return _strip_lone_surrogates(match.group(1)) if match else None
@@ -1068,11 +1069,12 @@ class DCInsideCrawler(BaseCrawler):
         if not eff_gallery_id:
             eff_gallery_id = "car_new1"
 
+        safe_post_url = _strip_lone_surrogates(str(post_url) if post_url is not None else "")
         if not html_content or not isinstance(html_content, str) or not html_content.strip():
             return {
                 "platform": "dcinside",
                 "post_id": _strip_lone_surrogates(eff_post_id),
-                "url": _strip_lone_surrogates(post_url or ""),
+                "url": safe_post_url,
                 "title": "",
                 "content": "",
                 "comments": [],
@@ -1089,7 +1091,7 @@ class DCInsideCrawler(BaseCrawler):
             return {
                 "platform": "dcinside",
                 "post_id": _strip_lone_surrogates(eff_post_id),
-                "url": _strip_lone_surrogates(post_url or ""),
+                "url": safe_post_url,
                 "title": "",
                 "content": "",
                 "comments": [],
@@ -1119,9 +1121,28 @@ class DCInsideCrawler(BaseCrawler):
             for htag, _, body_start, attrs in _iter_open_tags(masked_html, title_tags):
                 if _is_self_closing_attrs(attrs) or not _has_class_token(attrs, "title_headtext"):
                     continue
-                close_m = re.compile(rf"</{re.escape(htag)}\s*>", re.IGNORECASE).search(masked_html, body_start)
-                if close_m:
-                    after_head = close_m.end()
+                htag_token_re = re.compile(rf"<(/?){re.escape(htag)}(?=[\s>/])", re.IGNORECASE)
+                depth = 1
+                scan_pos = body_start
+                after_head = -1
+                n_masked = len(masked_html)
+                while scan_pos < n_masked:
+                    tm = htag_token_re.search(masked_html, scan_pos)
+                    if not tm:
+                        break
+                    t_gt = _find_tag_end(masked_html, tm.end())
+                    if t_gt == -1:
+                        break
+                    t_attrs = masked_html[tm.end() : t_gt]
+                    scan_pos = t_gt + 1
+                    if tm.group(1):
+                        depth -= 1
+                        if depth == 0:
+                            after_head = scan_pos
+                            break
+                    elif not _is_self_closing_attrs(t_attrs):
+                        depth += 1
+                if after_head != -1:
                     sib_m = sib_open_re.match(masked_html, after_head)
                     if sib_m:
                         sib_slice_orig = html_content[after_head:]
@@ -1168,7 +1189,7 @@ class DCInsideCrawler(BaseCrawler):
 
         if title and "&" in title and re.search(r"&[a-zA-Z#0-9]+;", title):
             title = html.unescape(title)
-        title = _strip_lone_surrogates(title)
+        title = _strip_lone_surrogates(title.replace("\xa0", " ")).strip()
 
         # 3. Author & Date
         author = ""
@@ -1220,26 +1241,61 @@ class DCInsideCrawler(BaseCrawler):
         for raw_ip in _extract_balanced_from_masked(
             ip_search_scope, ip_masked, "span", lambda a: _has_class_token(a, "ip"), find_all=False
         ):
-            ip_m = re.fullmatch(r"\(([0-9.*]+)\)", raw_ip.strip())
+            ip_text = clean_html_text(raw_ip).strip()
+            ip_m = re.fullmatch(r"\(([0-9.*]+)\)", ip_text)
             if ip_m and ip_m.group(1) not in author:
                 author = f"{author or 'ㅇㅇ'} ({ip_m.group(1)})"
 
         raw_date = ""
-        date_tags = ("span", "td", "div", "li", "em", "p")
+        partial_date = ""
+        date_tags = ("span", "td", "div", "li", "em", "p", "time")
+        has_year_re = re.compile(r"(?<!\d)\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?!\d)")
         for _, _, _, attrs in _iter_open_tags(masked_html, date_tags):
             if _has_class_token(attrs, "gall_date"):
-                t_val = _extract_attr_value(attrs, "title")
+                t_val = _extract_attr_value(attrs, "title") or _extract_attr_value(attrs, "datetime")
                 if t_val and t_val.strip():
-                    raw_date = t_val.strip()
-                    break
+                    cand_attr = clean_html_text(t_val)
+                    if has_year_re.search(cand_attr):
+                        raw_date = cand_attr
+                        break
+                    if not partial_date:
+                        partial_date = cand_attr
         if not raw_date:
             for raw_d in _extract_balanced_from_masked(
                 html_content, masked_html, date_tags, lambda a: _has_class_token(a, "gall_date"), find_all=True
             ):
                 cand_date = clean_html_text(raw_d)
                 if cand_date:
-                    raw_date = cand_date
+                    if has_year_re.search(cand_date):
+                        raw_date = cand_date
+                        break
+                    if not partial_date:
+                        partial_date = cand_date
+        if not raw_date:
+            for info_block in _extract_balanced_from_masked(
+                html_content,
+                masked_html,
+                ("ul", "div", "span"),
+                lambda a: _has_class_token(a, "ginfo2") or _has_class_token(a, "ginfo"),
+                find_all=True,
+            ):
+                info_text = clean_html_text(info_block)
+                for pat in (
+                    r"(?<!\d)((\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
+                    r"(?<!\d)((\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
+                ):
+                    for m_full in re.finditer(pat, info_text):
+                        mo = int(m_full.group(3))
+                        da = int(m_full.group(4))
+                        if 1 <= mo <= 12 and 1 <= da <= 31:
+                            raw_date = m_full.group(1)
+                            break
+                    if raw_date:
+                        break
+                if raw_date:
                     break
+        if not raw_date:
+            raw_date = partial_date
         if not raw_date:
             generic_date = re.search(r'(\d{4}[.\-/]\d{2}[.\-/]\d{2}(?:[\sT]+\d{2}:\d{2}(?::\d{2})?)?)', masked_html)
             if generic_date:
@@ -1255,12 +1311,15 @@ class DCInsideCrawler(BaseCrawler):
                 masked_html,
                 "div",
                 lambda a, tok=body_cls: _has_class_token(a, tok),
-                find_all=False,
+                find_all=True,
             )
-            if extracted:
-                content = clean_html_text(extracted[0])
-                if content:
+            for raw_body in extracted:
+                cand_body = clean_html_text(raw_body)
+                if cand_body:
+                    content = cand_body
                     break
+            if content:
+                break
 
         if not content:
             thum_partial = _extract_balanced_from_masked(
@@ -1268,10 +1327,13 @@ class DCInsideCrawler(BaseCrawler):
                 masked_html,
                 "div",
                 lambda a: any(tok.startswith("thum-txt") for tok in (_extract_attr_value(a, "class") or "").lower().split()),
-                find_all=False,
+                find_all=True,
             )
-            if thum_partial:
-                content = clean_html_text(thum_partial[0])
+            for raw_thum in thum_partial:
+                cand_thum = clean_html_text(raw_thum)
+                if cand_thum:
+                    content = cand_thum
+                    break
 
         if not content:
             og_desc = _extract_meta_content(masked_html, ("og:description",))
@@ -1280,7 +1342,7 @@ class DCInsideCrawler(BaseCrawler):
 
         if content and "&" in content and re.search(r"&[a-zA-Z#0-9]+;", content):
             content = html.unescape(content)
-        content = _strip_lone_surrogates(content)
+        content = _strip_lone_surrogates(content.replace("\xa0", " ")).strip()
 
         # 5. Dynamic AJAX comments using e_s_n_o
         comments: List[str] = []
@@ -1299,14 +1361,14 @@ class DCInsideCrawler(BaseCrawler):
                 cleaned = clean_html_text(c_html)
                 if cleaned and "&" in cleaned and re.search(r"&[a-zA-Z#0-9]+;", cleaned):
                     cleaned = html.unescape(cleaned)
-                cleaned = _strip_lone_surrogates(cleaned)
-                if cleaned and len(cleaned) >= 2 and not cleaned.strip().startswith(("보이스리플", "[보이스리플]", "(보이스리플)")):
+                cleaned = _strip_lone_surrogates(cleaned.replace("\xa0", " ")).strip()
+                if cleaned and len(cleaned) >= 2 and not cleaned.startswith(("보이스리플", "[보이스리플]", "(보이스리플)")):
                     comments.append(cleaned)
 
         return {
             "platform": "dcinside",
             "post_id": _strip_lone_surrogates(eff_post_id),
-            "url": _strip_lone_surrogates(post_url or ""),
+            "url": safe_post_url,
             "title": title,
             "content": content,
             "comments": comments,
@@ -1393,7 +1455,7 @@ class DCInsideCrawler(BaseCrawler):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
+        if status != 200 or not isinstance(text, str) or not text.strip():
             # If rate-limited (HTTP 429) or circuit breaker fast-fail (HTTP 503 / OPEN), degrade without hammering mobile endpoint
             if status in (429, 503) or self.is_circuit_open(eff_url):
                 logger.warning(f"Rate-limited or circuit-open (HTTP {status}) fetching DCInside post: {eff_url}. Degrading gracefully.")
@@ -1428,7 +1490,7 @@ class DCInsideCrawler(BaseCrawler):
                         if m_status == 429:
                             logger.warning(f"Rate-limited (HTTP 429) on DCInside mobile fallback ({mobile_url}).")
                             return self._fallback_cached_post(eff_url)
-                        if m_status == 200 and m_text and (not isinstance(m_text, str) or m_text.strip()):
+                        if m_status == 200 and isinstance(m_text, str) and m_text.strip():
                             m_blocked, m_reason = is_deleted_or_restricted(m_text)
                             if m_blocked:
                                 logger.warning(f"DCInside mobile post {mobile_url} is unavailable ({m_reason})")
@@ -1571,7 +1633,7 @@ class DCInsideCrawler(BaseCrawler):
             if isinstance(text, (bytes, bytearray, memoryview)):
                 text = robust_decode(text)
 
-            if status != 200 or not text or (isinstance(text, str) and not text.strip()):
+            if status != 200 or not isinstance(text, str) or not text.strip():
                 logger.warning(f"Failed to fetch list for DC [{gallery_id}] page {page} (status: {status})")
                 break
 

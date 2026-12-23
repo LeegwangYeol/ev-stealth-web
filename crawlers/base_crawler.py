@@ -109,21 +109,36 @@ def _slice_to_last_close_tag(html_str: str, close_prefix: str) -> str:
     if close_prefix.startswith("</"):
         prefix_lower = close_prefix.lower()
         plen = len(prefix_lower)
-        pos = len(html_str)
+        check_boundary = plen > 2 and prefix_lower[-1].isalnum()
+        n = len(html_str)
+        pos = n
         while pos > 0:
             idx = html_str.rfind("</", 0, pos)
             if idx == -1:
                 return ""
             if html_str[idx : idx + plen].lower() == prefix_lower:
-                gt_idx = html_str.find(">", idx + plen)
+                end_pos = idx + plen
+                if check_boundary and end_pos < n:
+                    next_ch = html_str[end_pos]
+                    if next_ch not in (">", "/") and not next_ch.isspace():
+                        pos = idx
+                        continue
+                gt_idx = html_str.find(">", end_pos)
                 if gt_idx == -1:
-                    return ""
+                    pos = idx
+                    continue
                 return html_str[: gt_idx + 1]
             pos = idx
         return ""
+    last_gt = html_str.rfind(">")
+    if last_gt == -1:
+        return ""
     last_idx = -1
     for m in re.finditer(re.escape(close_prefix), html_str, re.IGNORECASE):
-        last_idx = m.start()
+        if m.end() <= last_gt:
+            last_idx = m.start()
+        else:
+            break
     if last_idx == -1:
         return ""
     gt_idx = html_str.find(">", last_idx + len(close_prefix))
@@ -468,17 +483,22 @@ def _strip_elements_by_class(
     """Remove balanced elements matching class_token in strict O(N) time."""
     if not html_str or not tag_names or not class_token or class_token.lower() not in html_str.lower():
         return html_str
+    masked_html = _mask_comments_and_scripts(html_str)
+    if len(masked_html) != len(html_str):
+        masked_html = html_str
+    if class_token.lower() not in masked_html.lower():
+        return html_str
     tags_alt = "|".join(re.escape(t) for t in tag_names)
     token_re = re.compile(rf"<(/?)({tags_alt})(?=[\s>/])", re.IGNORECASE)
     stacks: Dict[str, List[Tuple[int, bool]]] = {}
     spans: List[Tuple[int, int]] = []
     pos = 0
-    n = len(html_str)
+    n = len(masked_html)
     while pos < n:
-        m = token_re.search(html_str, pos)
+        m = token_re.search(masked_html, pos)
         if not m:
             break
-        gt_idx = _find_tag_end(html_str, m.end())
+        gt_idx = _find_tag_end(masked_html, m.end())
         if gt_idx == -1:
             break
         is_close = bool(m.group(1))
@@ -491,7 +511,7 @@ def _strip_elements_by_class(
                 if is_target:
                     spans.append((open_start, pos))
         else:
-            attrs = html_str[m.end() : gt_idx]
+            attrs = masked_html[m.end() : gt_idx]
             if _is_self_closing_attrs(attrs):
                 continue
             is_target = _has_class_token(attrs, class_token, partial=partial)
@@ -1132,7 +1152,7 @@ class BaseCrawler(abc.ABC):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
+        if status != 200 or not isinstance(text, str) or not text.strip():
             logger.warning(f"Failed to fetch post: {eff_url} (status: {status})")
             cached = self._fallback_cached_post(eff_url)
             if cached is not None:

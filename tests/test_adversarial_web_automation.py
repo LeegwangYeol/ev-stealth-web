@@ -105,14 +105,14 @@ class TestCLIArgumentStress:
         assert summary["total_scraped"] == 0
 
     def test_pipeline_huge_limit_handling(self):
-        """Verify ScraperPipeline handles limit=10,000 and forwards it safely."""
+        """Verify ScraperPipeline clamps huge limit=10,000 safely to the 500 cap."""
         pipeline = ScraperPipeline()
         pipeline.harvest = MagicMock(return_value=([], {"bobaedream": 0, "dcinside": 0}))
         pipeline.filter_defects = MagicMock(return_value=[])
 
         summary = pipeline.run(sources="all", limit=10000, dry_run=True)
 
-        pipeline.harvest.assert_called_once_with(source_choice="all", limit=10000)
+        pipeline.harvest.assert_called_once_with(source_choice="all", limit=500)
         assert summary["total_scraped"] == 0
 
     def test_pipeline_unknown_source_fallback_warning(self, caplog):

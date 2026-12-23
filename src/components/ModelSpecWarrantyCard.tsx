@@ -73,7 +73,7 @@ export const ModelSpecWarrantyCard = memo(function ModelSpecWarrantyCard({
           <span className="min-w-0 break-words">{safeModelName} 제원 · 공식 보증 · 실구매가</span>
         </h3>
         {safeBadge && (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200/60">
+          <span className="inline-flex items-center max-w-full break-words px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200/60">
             <span className="sr-only">모델 특징: </span>
             {safeBadge}
           </span>
@@ -82,7 +82,7 @@ export const ModelSpecWarrantyCard = memo(function ModelSpecWarrantyCard({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Pricing Guide Card */}
-        <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
+        <div className="min-w-0 rounded-xl border border-blue-100 bg-blue-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-blue-900 flex items-center gap-1">
               <span aria-hidden="true">🏷️</span> 가격 가이드 (신차/중고)
@@ -109,7 +109,7 @@ export const ModelSpecWarrantyCard = memo(function ModelSpecWarrantyCard({
         </div>
 
         {/* Battery & Powertrain Specs Card */}
-        <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
+        <div className="min-w-0 rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-emerald-900 flex items-center gap-1">
               <span aria-hidden="true">🔋</span> 배터리 &amp; 주행 스펙
@@ -140,7 +140,7 @@ export const ModelSpecWarrantyCard = memo(function ModelSpecWarrantyCard({
         </div>
 
         {/* Official Factory Warranty Card */}
-        <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
+        <div className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:p-3.5 space-y-1.5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-indigo-900 flex items-center gap-1">
               <span aria-hidden="true">🛡️</span> 제조사 공식 보증 (워런티)
@@ -164,9 +164,9 @@ export const ModelSpecWarrantyCard = memo(function ModelSpecWarrantyCard({
               <dd className="font-semibold text-slate-900 text-right break-words min-w-0">{renderSpecValue(safeGeneralYearsKm)}</dd>
             </div>
           </dl>
-          {safeOutOfWarrantyRisk && (
-            <div className="pt-1 border-t border-indigo-200/50">
-              <p className="text-[11px] text-rose-800 leading-tight">
+          {safeOutOfWarrantyRisk && safeOutOfWarrantyRisk !== '-' && (
+            <div className="pt-1 border-t border-indigo-200/50 min-w-0">
+              <p className="text-[11px] text-rose-800 leading-tight break-words">
                 <span className="font-bold">
                   <span aria-hidden="true">⚠️ </span>보증 만료 위험:
                 </span>{' '}

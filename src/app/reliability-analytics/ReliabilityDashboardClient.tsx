@@ -20,13 +20,14 @@ import {
   resolveBrandReliability,
 } from '@/lib/reliabilityCalculations';
 import { maskAuthor } from '@/lib/reportCalculations';
-import { stripHtmlTags } from '@/lib/sanitizeUrl';
+import { stripHtmlTags, sanitizeText } from '@/lib/sanitizeUrl';
 
 function sanitizeAndMaskText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const stripped = stripHtmlTags(raw).trim();
+  const stripped = sanitizeText(stripHtmlTags(raw));
   if (!stripped) return '';
-  return maskAuthor(stripped).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******');
+  const masked = maskAuthor(stripped).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******');
+  return masked === '익명 제보자' && stripped !== '익명 제보자' ? '' : masked;
 }
 
 interface ReliabilityDashboardClientProps {
@@ -494,7 +495,12 @@ interface RepairCostMatrixRowProps {
 }
 
 const RepairCostMatrixRow = React.memo(function RepairCostMatrixRow({ item }: RepairCostMatrixRowProps) {
-  const highRiskModels = Array.isArray(item?.high_risk_models) ? item.high_risk_models : [];
+  const rawModels = Array.isArray(item?.high_risk_models) && item.high_risk_models.length > 0
+    ? item.high_risk_models
+    : Array.isArray(item?.representative_models)
+    ? item.representative_models
+    : [];
+  const highRiskModels = rawModels.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
 
   return (
     <tr className="hover:bg-slate-50 transition group">
@@ -585,34 +591,36 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   // Defensive fallbacks for database collections and metadata
   const metadata = useMemo(
     () =>
-      initialData?.metadata ?? {
-        version: '1.0',
-        updated_at: '',
-        total_records_analyzed: 0,
-        brands_count: 0,
-        models_count: 0,
-        avg_industry_dsi: 0,
-      },
+      initialData?.metadata && typeof initialData.metadata === 'object' && !Array.isArray(initialData.metadata)
+        ? initialData.metadata
+        : {
+            version: '1.0',
+            updated_at: '',
+            total_records_analyzed: 0,
+            brands_count: 0,
+            models_count: 0,
+            avg_industry_dsi: 0,
+          },
     [initialData?.metadata]
   );
   const brands = useMemo(
     () =>
       Array.isArray(initialData?.brands)
-        ? initialData.brands.filter((b): b is BrandReliability => Boolean(b && typeof b === 'object'))
+        ? initialData.brands.filter((b): b is BrandReliability => Boolean(b && typeof b === 'object' && !Array.isArray(b)))
         : [],
     [initialData?.brands]
   );
   const categories = useMemo(
     () =>
       Array.isArray(initialData?.categories)
-        ? initialData.categories.filter((c): c is DefectCategoryMetadata => Boolean(c && typeof c === 'object'))
+        ? initialData.categories.filter((c): c is DefectCategoryMetadata => Boolean(c && typeof c === 'object' && !Array.isArray(c)))
         : [],
     [initialData?.categories]
   );
   const repairCostMatrix = useMemo(
     () =>
       Array.isArray(initialData?.repair_cost_matrix)
-        ? initialData.repair_cost_matrix.filter((r): r is RepairCostMatrixItem => Boolean(r && typeof r === 'object'))
+        ? initialData.repair_cost_matrix.filter((r): r is RepairCostMatrixItem => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
         : [],
     [initialData?.repair_cost_matrix]
   );
@@ -656,7 +664,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
       for (const y of yearEvals) {
         if (!y || typeof y !== 'object') continue;
         if (y.verdict) verdicts.add(y.verdict);
-        if (typeof y.year === 'number' && Number.isFinite(y.year)) {
+        if (typeof y.year === 'number' && Number.isFinite(y.year) && y.year > 0) {
           if (y.year <= 2020) hasEarlyYear = true;
           if (y.year >= 2021 && y.year <= 2023) hasMidYear = true;
           if (y.year >= 2024) hasLateYear = true;
@@ -708,7 +716,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     for (const m of allModels) {
       const mLookup = new Map<number, YearEvaluation>();
       for (const y of m.year_evaluations || []) {
-        if (y && typeof y === 'object' && typeof y.year === 'number' && Number.isFinite(y.year)) {
+        if (y && typeof y === 'object' && typeof y.year === 'number' && Number.isFinite(y.year) && y.year > 0) {
           mLookup.set(y.year, y);
         }
       }
@@ -722,7 +730,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     const yearSet = new Set<number>();
     allModels.forEach((m) => {
       (m.year_evaluations || []).forEach((y) => {
-        if (y && typeof y === 'object' && typeof y.year === 'number' && Number.isFinite(y.year)) {
+        if (y && typeof y === 'object' && typeof y.year === 'number' && Number.isFinite(y.year) && y.year > 0) {
           yearSet.add(y.year);
         }
       });
@@ -1087,6 +1095,8 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
     setHoveredCell(null);
     if (activeTriggerRef.current?.isConnected && typeof activeTriggerRef.current.focus === 'function') {
       activeTriggerRef.current.focus();
+    } else {
+      document.getElementById('chart-tabpanel')?.focus();
     }
   }, []);
 
@@ -1191,6 +1201,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   }, [hoveredSvgBrandId, activeChartTab]);
 
   const handleBrandToggle = useCallback((brandId: string) => {
+    if (!brandId) return;
     setSelectedBrand((prev) => (prev === brandId ? 'ALL' : brandId));
   }, []);
 
@@ -1208,9 +1219,9 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   // Memoize heavy card & matrix grids so transient hover/preview states skip array recreation
   const renderedHeatmapRows = useMemo(
     () =>
-      allModels.map((model) => (
+      allModels.map((model, idx) => (
         <HeatmapRow
-          key={model.id}
+          key={model.id || `${model.brand_id}-${model.name}-${idx}`}
           model={model}
           evalMap={modelEvalMaps.get(model.id)}
           heatmapYears={heatmapYears}
@@ -1227,7 +1238,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
   );
 
   const renderedModelCards = useMemo(
-    () => sortedModels.map((model) => <ModelCardItem key={model.id} model={model} />),
+    () => sortedModels.map((model, idx) => <ModelCardItem key={model.id || `${model.brand_id}-${model.name}-${idx}`} model={model} />),
     [sortedModels]
   );
 
@@ -1473,7 +1484,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                 aria-label="연식별 전기차 신뢰성 및 결함 심각도 매트릭스 표 스크롤 영역"
                 className="overflow-x-auto table-scroll-container border border-slate-200 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
-                <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 {heatmapYears.length > 0 ? `${heatmapYears[0]}~${heatmapYears[heatmapYears.length - 1]} ` : ''}전 연식 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+                <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 {heatmapYears.length > 0 ? `${heatmapYears[0]}~${heatmapYears[heatmapYears.length - 1]} ` : ''}전 연식 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
                 <table
                   className="w-full min-w-[680px] text-left text-xs sm:text-sm border-collapse"
                   aria-label="연식별 전기차 신뢰성 및 결함 심각도(DSI) 매트릭스"
@@ -1659,7 +1670,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   }}
                   className="w-full overflow-x-auto table-scroll-container border border-slate-800 rounded-2xl p-4 sm:p-6 bg-slate-900 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shadow-inner"
                 >
-                  <div className="sm:hidden flex items-center justify-between pb-2 mb-2 text-[11px] font-medium text-slate-300 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 9대 브랜드 비교</span><span className="text-[10px] text-blue-300 font-semibold">차트 스크롤 ↔</span></div>
+                  <div className="sm:hidden sticky left-0 flex items-center justify-between pb-2 mb-2 text-[11px] font-medium text-slate-300 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 9대 브랜드 비교</span><span className="text-[10px] text-blue-300 font-semibold">차트 스크롤 ↔</span></div>
                   <svg
                     className="w-full min-w-[640px] h-auto select-none"
                     viewBox={`0 0 680 ${brandSvgHeight}`}
@@ -1880,7 +1891,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
               <div className="space-y-4">
                 {sortedBrands.map((brand, idx) => (
                   <BrandRankingItem
-                    key={brand.id}
+                    key={brand.id || `brand-rank-${idx}`}
                     brand={brand}
                     idx={idx}
                     isSelected={selectedBrand === brand.id}
@@ -1915,6 +1926,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-a-select"
                       value={brandAObj?.id || compareBrandA}
                       onChange={(e) => setCompareBrandA(e.target.value)}
+                      style={{ colorScheme: 'light' }}
                       className="w-full bg-white border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
@@ -1933,6 +1945,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       id="compare-brand-b-select"
                       value={brandBObj?.id || compareBrandB}
                       onChange={(e) => setCompareBrandB(e.target.value)}
+                      style={{ colorScheme: 'light' }}
                       className="w-full bg-white border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 min-h-[44px]"
                     >
                       {brands.map((b) => (
@@ -1953,7 +1966,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                       setCompareBrandA(nextA);
                       setCompareBrandB(nextB);
                     }}
-                    className="px-3.5 py-2 min-h-[44px] inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-200 shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="px-3.5 py-2 min-h-[44px] inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-500 shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                     aria-label="비교 브랜드 A와 B 맞바꾸기"
                   >
                     <span aria-hidden="true">⇄</span>
@@ -1995,7 +2008,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   aria-label="브랜드 1:1 결함 프로파일 레이더 비교 차트 스크롤 영역"
                   className="w-full overflow-x-auto table-scroll-container focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
-                  <div className="sm:hidden flex items-center justify-between pb-2 mb-2 text-[11px] font-medium text-slate-300 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 레이더 차트 비교</span><span className="text-[10px] text-blue-300 font-semibold">차트 스크롤 ↔</span></div>
+                  <div className="sm:hidden sticky left-0 flex items-center justify-between pb-2 mb-2 text-[11px] font-medium text-slate-300 border-b border-slate-800 select-none" aria-hidden="true"><span>← 좌우로 밀어서 레이더 차트 비교</span><span className="text-[10px] text-blue-300 font-semibold">차트 스크롤 ↔</span></div>
                 <svg
                   className="w-full min-w-[460px] max-w-[520px] mx-auto h-auto select-none mt-2"
                   viewBox="0 0 500 480"
@@ -2733,7 +2746,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   resetFilters();
                   searchInputRef.current?.focus();
                 }}
-                className="px-3 py-2 min-h-[44px] inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs sm:text-sm font-semibold rounded-xl border border-rose-200 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="px-3 py-2 min-h-[44px] inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs sm:text-sm font-semibold rounded-xl border border-rose-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
                 <span>필터 초기화</span>
                 <span aria-hidden="true">↺</span>
@@ -2751,6 +2764,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
             id="mobile-brand-filter-select"
             value={selectedBrand}
             onChange={(e) => setSelectedBrand(e.target.value)}
+            style={{ colorScheme: 'light' }}
             className="w-full bg-slate-50 border border-slate-500 text-slate-900 rounded-xl px-3 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 min-h-[44px]"
           >
             <option value="ALL">전체 브랜드 ({allModels.length}개 차종)</option>
@@ -2824,7 +2838,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                 className={`px-2.5 py-1 min-h-[44px] inline-flex items-center text-xs font-medium rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   selectedVerdict === 'AVOID'
                     ? 'bg-rose-700 text-white shadow-sm'
-                    : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                    : 'bg-rose-50 text-rose-800 border border-rose-500 hover:bg-rose-100'
                 }`}
               >
                 <span aria-hidden="true" className="mr-1">🚫</span> 구매 회피 (AVOID)
@@ -2836,7 +2850,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                 className={`px-2.5 py-1 min-h-[44px] inline-flex items-center text-xs font-medium rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   selectedVerdict === 'CAUTION'
                     ? 'bg-amber-500 text-slate-950 font-extrabold shadow-sm'
-                    : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
+                    : 'bg-amber-50 text-amber-900 border border-amber-600 hover:bg-amber-100'
                 }`}
               >
                 <span aria-hidden="true" className="mr-1">⚠️</span> 주의 요망 (CAUTION)
@@ -2848,7 +2862,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                 className={`px-2.5 py-1 min-h-[44px] inline-flex items-center text-xs font-medium rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   selectedVerdict === 'BUY_SAFE'
                     ? 'bg-emerald-700 text-white shadow-sm'
-                    : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-emerald-50 text-emerald-800 border border-emerald-600 hover:bg-emerald-100'
                 }`}
               >
                 <span aria-hidden="true" className="mr-1">✅</span> 안심 추천 (BUY SAFE)
@@ -2979,7 +2993,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
           aria-label="보증 만료 후 부품별 수리비 매트릭스 표 스크롤 영역"
           className="overflow-x-auto table-scroll-container border border-slate-200 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
-          <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 부품별 수리비 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
+          <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border-b border-slate-200 select-none" aria-hidden="true"><span>← 좌우로 밀어서 부품별 수리비 확인</span><span className="text-[10px] text-blue-700 font-semibold">가로 스크롤 ↔</span></div>
           <table className="w-full min-w-[700px] text-left text-xs sm:text-sm border-collapse" aria-label="보증 만료 후 폭탄 수리비 및 핵심 부품별 교체 비용 매트릭스">
             <caption className="p-4 text-left font-bold text-slate-900 text-sm sm:text-base border-b border-slate-100 bg-slate-50/50">
               보증 만료 후 폭탄 수리비 및 핵심 부품별 교체 비용 매트릭스

@@ -43,14 +43,15 @@ _BYD_KEYWORDS = ("byd", "비와이디", "비야디", "바이드", "atto", "아�
 
 
 def _safe_mean_dsi(dsi_values: List[float], dsi_sum: float) -> float:
-    """Compute finite rounded mean DSI without Inf overflow on extreme float inputs."""
+    """Compute finite rounded mean DSI in [0.0, 10.0] without Inf overflow on extreme float inputs."""
     cnt = len(dsi_values)
     if cnt <= 0:
         return 0.0
     raw = dsi_sum / cnt if math.isfinite(dsi_sum) else sum(v / cnt for v in dsi_values)
     if not math.isfinite(raw):
         return 0.0
-    rounded = round(raw, 2) + 0.0
+    clamped = max(0.0, min(10.0, raw))
+    rounded = round(clamped, 2) + 0.0
     if not math.isfinite(rounded) or rounded == 0.0:
         return 0.0
     return rounded
@@ -92,8 +93,24 @@ def _safe_finite_float(val: Any, default: float) -> float:
         if not math.isfinite(f):
             return default
         return 0.0 if f == 0.0 else f
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return default
+
+
+def _safe_bounded_float(val: Any, default: float, low: float, high: float) -> float:
+    """Return finite float clamped to [low, high], normalizing -0.0 to 0.0."""
+    bounded = max(low, min(high, _safe_finite_float(val, default)))
+    return 0.0 if bounded == 0.0 else bounded
+
+
+def _iter_record_dicts(records: Any) -> List[Dict[str, Any]]:
+    """Safely extract dict entries from a sequence/iterable while rejecting scalar/dict/str inputs."""
+    if not records or isinstance(records, (dict, str, bytes, bytearray)):
+        return []
+    try:
+        return [r for r in records if isinstance(r, dict)]
+    except TypeError:
+        return []
 
 
 class CrossAggregator:
@@ -123,20 +140,18 @@ class CrossAggregator:
         """
         # Enrich records with sentiment and DSI if not already present
         enriched_records = []
-        for r in (records or []):
-            if not isinstance(r, dict):
-                continue
+        for r in _iter_record_dicts(records):
             sent_res = precomputed_sentiments.get(id(r)) if precomputed_sentiments is not None else None
             if sent_res is None:
                 full_text = f"{r.get('post_title') or ''} {r.get('defect_topic') or ''} {r.get('raw_quote') or ''}"
                 sent_res = self.sentiment_engine.classify(full_text)
 
             rec_copy = dict(r)
-            rec_copy["sentiment_tier"] = sent_res.tier_label
-            rec_copy["polarity_score"] = sent_res.polarity_score
-            rec_copy["dsi_score"] = sent_res.dsi_score
-            rec_copy["dsi_breakdown"] = sent_res.dsi_breakdown
-            rec_copy["detected_complaints"] = sent_res.detected_complaints
+            rec_copy["sentiment_tier"] = getattr(sent_res, "tier_label", "NEGATIVE")
+            rec_copy["polarity_score"] = _safe_bounded_float(getattr(sent_res, "polarity_score", -0.5), -0.5, -1.0, 1.0)
+            rec_copy["dsi_score"] = _safe_bounded_float(getattr(sent_res, "dsi_score", 0.0), 0.0, 0.0, 10.0)
+            rec_copy["dsi_breakdown"] = getattr(sent_res, "dsi_breakdown", {})
+            rec_copy["detected_complaints"] = getattr(sent_res, "detected_complaints", [])
             enriched_records.append(rec_copy)
 
         platform_stats = self.aggregate_by_platform(enriched_records)
@@ -209,12 +224,12 @@ class CrossAggregator:
             }
         }
 
-        clean_records = [r for r in (records or []) if isinstance(r, dict)]
+        clean_records = _iter_record_dicts(records)
         for r in clean_records:
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
             cat = str(r.get("category") or "parking").strip().lower() or "parking"
-            dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
-            pol = _safe_finite_float(r.get("polarity_score"), -0.5)
+            dsi = _safe_bounded_float(r.get("dsi_score"), 5.0, 0.0, 10.0)
+            pol = _safe_bounded_float(r.get("polarity_score"), -0.5, -1.0, 1.0)
 
             # Classify Brand Family primarily from target_vehicle
             target_key = _classify_brand_family(r)
@@ -282,12 +297,12 @@ class CrossAggregator:
             "boards": set(),
         })
 
-        clean_records = [r for r in (records or []) if isinstance(r, dict)]
+        clean_records = _iter_record_dicts(records)
         quote_tok_len_cache: Dict[str, int] = {}
         for r in clean_records:
             plat = (str(r.get("platform") or "").strip() or "unknown").lower()
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
-            dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
+            dsi = _safe_bounded_float(r.get("dsi_score"), 5.0, 0.0, 10.0)
             board = str(r.get("board_name") or "")
             quote = str(r.get("raw_quote") or "")
             raw_slangs = r.get("slang_terms")
@@ -375,11 +390,11 @@ class CrossAggregator:
             "segment": "Passenger EV",
         })
 
-        clean_records = [r for r in (records or []) if isinstance(r, dict)]
+        clean_records = _iter_record_dicts(records)
         for r in clean_records:
             veh = str(r.get("target_vehicle") or "").strip() or "Unknown EV"
             cat = str(r.get("category") or "parking").strip().lower() or "parking"
-            dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
+            dsi = _safe_bounded_float(r.get("dsi_score"), 5.0, 0.0, 10.0)
 
             # Determine segment
             is_commercial = any(c in veh.lower() for c in _COMMERCIAL_KEYWORDS)
@@ -488,7 +503,7 @@ class CrossAggregator:
             },
         }
 
-        clean_records = [r for r in (records or []) if isinstance(r, dict)]
+        clean_records = _iter_record_dicts(records)
         for r in clean_records:
             meta = r.get("platform_metadata")
             post_date = meta.get("post_date") if isinstance(meta, dict) else ""
@@ -501,7 +516,7 @@ class CrossAggregator:
 
             tier = str(r.get("sentiment_tier") or "").strip().upper() or "NEGATIVE"
             cat = str(r.get("category") or "parking").strip().lower() or "parking"
-            dsi = _safe_finite_float(r.get("dsi_score"), 5.0)
+            dsi = _safe_bounded_float(r.get("dsi_score"), 5.0, 0.0, 10.0)
 
             grp = temporal_groups.get(year, temporal_groups["2026"])
             grp["count"] += 1
@@ -544,7 +559,7 @@ class CrossAggregator:
         3. Brand Family x Category (Tesla vs Hyundai/Kia vs Global vs BYD x 4 Categories)
         4. Brand Family x Sentiment Tier (4 Brands x 4 Tiers)
         """
-        clean_records = [r for r in (records or []) if isinstance(r, dict)]
+        clean_records = _iter_record_dicts(records)
 
         base_platforms = ["bobaedream", "dcinside", "blind", "naver_cafe", "clien", "pomppu"]
         extra_platforms = sorted({

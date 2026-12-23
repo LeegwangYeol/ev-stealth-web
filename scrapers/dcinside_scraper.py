@@ -44,6 +44,7 @@ from scrapers.common_utils import (
     extract_tag_attr,
     has_meaningful_post_content,
     is_allowed_domain_url,
+    normalize_max_pages,
     is_deleted_or_blocked_post_html,
     load_platform_seed_records,
     normalize_scraper_url,
@@ -196,10 +197,7 @@ class DCInsideScraper:
         is_minor = GALLERIES.get(gid_clean, {}).get("is_minor", True)
         board_prefix = "mgallery/board" if is_minor else "board"
         encoded_kw = urllib.parse.quote(_strip_lone_surrogates(str(keyword or "")), safe="")
-        try:
-            eff_pages = max(1, int(max_pages))
-        except (ValueError, TypeError, OverflowError):
-            eff_pages = 1
+        eff_pages = normalize_max_pages(max_pages, default=1)
         results = []
         seen_pids = set()
 
@@ -210,14 +208,19 @@ class DCInsideScraper:
             )
             logger.info(f"Searching DC Inside [{gid_clean}] for '{keyword}' (Page {page})...")
 
-            status, text, raw = self.client.request(
-                search_url,
-                method="GET",
-                referer=f"{DC_BASE_URL}/",
-                encoding="utf-8",
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    search_url,
+                    method="GET",
+                    referer=f"{DC_BASE_URL}/",
+                    encoding="utf-8",
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Search request error on DC Inside [{gid_clean}] page {page}: {e}")
+                self._last_search_failed = True
+                break
 
             if status != 200 or not text:
                 logger.warning(f"Search request failed on DC Inside [{gid_clean}] page {page}")
@@ -251,11 +254,10 @@ class DCInsideScraper:
         # Match table rows in DC desktop list view using balanced <tr>/</tr> tracking (handles nested tables)
         # <tr class="ub-content us-post" data-no="12345">
         # <td class="gall_tit ub-word"><a href="...">제목</a>
-        data_no_re = re.compile(r'\bdata-no=["\'](\d+)["\']', re.IGNORECASE)
         rows = extract_all_balanced_tag_contents(
             body_html_region,
             "tr",
-            lambda attrs: bool(data_no_re.search(attrs)),
+            lambda attrs: extract_tag_attr(attrs, "data-no").strip().isdigit(),
             include_attrs=True,
         )
 
@@ -263,10 +265,9 @@ class DCInsideScraper:
         for tr_attrs, row_body in rows:
             if "ub-notice" in tr_attrs.lower():
                 continue
-            no_m = data_no_re.search(tr_attrs)
-            if not no_m:
+            post_no = extract_tag_attr(tr_attrs, "data-no").strip()
+            if not post_no.isdigit():
                 continue
-            post_no = no_m.group(1)
             if post_no in seen_nos:
                 continue
             tit_cell = extract_first_balanced_tag(
@@ -302,7 +303,11 @@ class DCInsideScraper:
                 cand_title = clean_html_text(raw_title)
                 if not cand_title:
                     continue
-                if post_view_re.search(cand_url) or "no=" in cand_url.lower() or f"/{post_no}" in cand_url:
+                if (
+                    post_view_re.search(cand_url)
+                    or "no=" in cand_url.lower()
+                    or re.search(rf"/{re.escape(post_no)}(?:[/?#]|$)", cand_url)
+                ):
                     selected_url = cand_url
                     selected_title = cand_title
                     break
@@ -402,25 +407,41 @@ class DCInsideScraper:
                 if not isinstance(comments_data, list):
                     return []
 
+                def _extract_comment_entry(entry: Dict[str, Any]) -> Optional[str]:
+                    if (
+                        str(entry.get("del_yn") or "").strip().upper() == "Y"
+                        or _is_truthy_flag(entry.get("is_delete"))
+                    ):
+                        return None
+                    memo = entry.get("memo") or entry.get("comment_memo") or entry.get("msg") or entry.get("content") or ""
+                    cleaned = _strip_lone_surrogates(clean_html_text(str(memo)))
+                    if (
+                        cleaned
+                        and len(cleaned) > 5
+                        and not cleaned.startswith(("보이스리플", "[보이스리플]", "(보이스리플)"))
+                        and "삭제된 댓글입니다" not in cleaned
+                        and "댓글이 삭제되었습니다" not in cleaned
+                    ):
+                        return cleaned
+                    return None
+
                 comments = []
                 for c in comments_data:
                     if not isinstance(c, dict):
                         continue
-                    if (
-                        str(c.get("del_yn") or "").strip().upper() == "Y"
-                        or _is_truthy_flag(c.get("is_delete"))
-                    ):
-                        continue
-                    memo = c.get("memo") or c.get("comment_memo") or c.get("msg") or ""
-                    cleaned = clean_html_text(str(memo))
-                    if (
-                        cleaned
-                        and len(cleaned) > 5
-                        and not cleaned.startswith(("보이스리플", "[보이스리플]"))
-                        and "삭제된 댓글입니다" not in cleaned
-                        and "댓글이 삭제되었습니다" not in cleaned
-                    ):
-                        comments.append(cleaned)
+                    extracted = _extract_comment_entry(c)
+                    if extracted:
+                        comments.append(extracted)
+                    sub_items = c.get("sub_comments") or c.get("replies")
+                    if isinstance(sub_items, dict):
+                        sub_items = list(sub_items.values())
+                    if isinstance(sub_items, list):
+                        for sub in sub_items:
+                            if not isinstance(sub, dict):
+                                continue
+                            sub_extracted = _extract_comment_entry(sub)
+                            if sub_extracted:
+                                comments.append(sub_extracted)
                 return comments
         except Exception as e:
             logger.debug(f"AJAX comment fetch notice for DC {gallery_id}/{post_id}: {e}")
@@ -471,7 +492,8 @@ class DCInsideScraper:
                     )
                     if desktop_has_body_or_comments and has_meaningful_post_content(post_data):
                         if not desktop_truncated:
-                            bounded_cache_set(self.post_cache, cache_key, post_data)
+                            if self.enable_cache:
+                                bounded_cache_set(self.post_cache, cache_key, post_data)
                             return post_data
                         desktop_salvaged = post_data
         except Exception as e:
@@ -502,7 +524,8 @@ class DCInsideScraper:
                     )
                     if mobile_has_body_or_comments and has_meaningful_post_content(res):
                         if not mobile_truncated:
-                            bounded_cache_set(self.post_cache, cache_key, res)
+                            if self.enable_cache:
+                                bounded_cache_set(self.post_cache, cache_key, res)
                             return res
                         if desktop_salvaged is None:
                             desktop_salvaged = res
@@ -611,28 +634,33 @@ class DCInsideScraper:
 
         # Title extraction (O(N))
         title = ""
-        title_html = ""
         for title_tag in ("span", "div", "h3", "h4"):
-            title_html = extract_first_balanced_tag(
+            cand_html = extract_first_balanced_tag(
                 body_html_region,
                 title_tag,
                 lambda attrs: attrs_has_class(attrs, "title_subject"),
             )
-            if title_html:
-                break
-        if not title_html:
-            title_html = self._extract_headtext_sibling_span(body_html_region)
-        if not title_html:
+            if cand_html:
+                cand_title = clean_html_text(cand_html)
+                if cand_title:
+                    title = cand_title
+                    break
+        if not title:
+            cand_html = self._extract_headtext_sibling_span(body_html_region)
+            if cand_html:
+                title = clean_html_text(cand_html)
+        if not title:
             for title_tag in ("h2", "h3", "h4", "span", "div"):
-                title_html = extract_first_balanced_tag(
+                cand_html = extract_first_balanced_tag(
                     body_html_region,
                     title_tag,
                     lambda attrs: attrs_has_class(attrs, "gallview-tit", "tit"),
                 )
-                if title_html:
-                    break
-        if title_html:
-            title = clean_html_text(title_html)
+                if cand_html:
+                    cand_title = clean_html_text(cand_html)
+                    if cand_title:
+                        title = cand_title
+                        break
         if not title:
             title = extract_meta_content(html_content, "og:title")
         if not title:
@@ -670,15 +698,21 @@ class DCInsideScraper:
             )
             if nick_html:
                 author_badge = clean_html_text(nick_html)
+            if not author_badge:
+                data_nick = extract_tag_attr(w_attrs, "data-nick").strip()
+                if data_nick:
+                    author_badge = clean_html_text(data_nick)
         ip_search_region = writer_region if writer_open else body_html_region.split("writing_view_box", 1)[0]
         ip_inner = extract_first_balanced_tag(
             ip_search_region,
             "span",
             lambda attrs: attrs_has_class(attrs, "ip"),
         )
-        ip_match = re.match(r"^\s*\(([0-9.*]+)\)\s*$", ip_inner) if ip_inner else None
+        ip_clean = clean_html_text(ip_inner) if ip_inner else ""
+        ip_match = re.match(r"^\s*\(([0-9.*]+)\)\s*$", ip_clean) if ip_clean else None
         if ip_match:
-            author_badge = f"{author_badge or 'ㅇㅇ'} ({ip_match.group(1)})"
+            if ip_match.group(1) not in author_badge:
+                author_badge = f"{author_badge or 'ㅇㅇ'} ({ip_match.group(1)})"
             author_type = "dc_masked_ip"
         elif not author_badge:
             ginfo_html = extract_first_balanced_tag(
@@ -739,7 +773,8 @@ class DCInsideScraper:
                 published_at = _parse_dc_full_date(cleaned_date)
                 if not published_at and cleaned_date:
                     partial_date = cleaned_date.replace(".", "-").replace("/", "-")
-                break
+                if published_at or partial_date:
+                    break
         if not published_at:
             for info_tag in ("ul", "div", "span"):
                 ginfo2_html = extract_first_balanced_tag(
@@ -812,26 +847,72 @@ class DCInsideScraper:
                 if body_text:
                     break
 
-        # Comments extraction from DOM (O(N))
+        # Comments extraction from DOM (scoped to comment container when present)
         comments = []
+        comment_region = ""
+        for c_tag in ("div", "ul"):
+            for cand_region in extract_all_balanced_tag_contents(
+                body_html_region,
+                c_tag,
+                lambda attrs: (
+                    extract_tag_attr(attrs, "id").strip().lower() in ("comment_wrap", "cmt_list")
+                    or attrs_has_class(
+                        attrs,
+                        "comment_wrap",
+                        "view_comment",
+                        "comment_box",
+                        "cmt_list",
+                        "all-comment-list",
+                        "comment-list",
+                        "reply_box",
+                    )
+                ),
+                include_unclosed=True,
+            ):
+                cand_lower = cand_region.lower()
+                if cand_region.strip() and ("<p" in cand_lower or "<dd" in cand_lower):
+                    comment_region = cand_region
+                    break
+            if comment_region:
+                break
+
+        search_scope = comment_region or body_html_region
         comment_matches = extract_all_balanced_tag_contents(
-            body_html_region,
+            search_scope,
             "p",
             lambda attrs: attrs_has_class(attrs, "usertxt"),
             include_unclosed=False,
         )
         if not comment_matches:
             comment_matches = extract_all_balanced_tag_contents(
-                body_html_region,
-                "p",
-                lambda attrs: attrs_has_class(attrs, "txt"),
+                search_scope,
+                "dd",
+                lambda attrs: attrs_has_class(attrs, "usertxt"),
                 include_unclosed=False,
             )
         if not comment_matches:
+            if comment_region:
+                txt_scope = comment_region
+            else:
+                # Avoid pulling generic <p class="txt"> from post body or footer when unscoped
+                txt_scope = body_html_region
+                for body_pred in (
+                    lambda attrs: attrs_has_class(attrs, "writing_view_box"),
+                    lambda attrs: attrs_has_class(attrs, "write_div"),
+                    lambda attrs: any(
+                        tok.startswith("thum-txt") for tok in extract_tag_attr(attrs, "class").lower().split()
+                    ),
+                ):
+                    body_block = extract_first_balanced_tag(txt_scope, "div", body_pred, include_unclosed=True)
+                    if body_block:
+                        txt_scope = txt_scope.replace(body_block, " ", 1)
+                footer_block = extract_first_balanced_tag(txt_scope, "footer", lambda _a: True, include_unclosed=True)
+                if footer_block:
+                    txt_scope = txt_scope.replace(footer_block, " ", 1)
             comment_matches = extract_all_balanced_tag_contents(
-                body_html_region,
-                "dd",
-                lambda attrs: attrs_has_class(attrs, "usertxt"),
+                txt_scope,
+                "p",
+                lambda attrs: attrs_has_class(attrs, "txt"),
                 include_unclosed=False,
             )
 
@@ -840,7 +921,7 @@ class DCInsideScraper:
             if (
                 cleaned_c
                 and len(cleaned_c) > 5
-                and not cleaned_c.startswith(("보이스리플", "[보이스리플]"))
+                and not cleaned_c.startswith(("보이스리플", "[보이스리플]", "(보이스리플)"))
                 and "삭제된 댓글입니다" not in cleaned_c
                 and "댓글이 삭제되었습니다" not in cleaned_c
             ):
@@ -877,18 +958,18 @@ class DCInsideScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "").strip()
-        title = str(post_data.get("title") or "").strip()
-        body = str(post_data.get("body") or "").strip()
+        url = _strip_lone_surrogates(str(post_data.get("url") or "").strip())
+        title = _strip_lone_surrogates(str(post_data.get("title") or "").strip())
+        body = _strip_lone_surrogates(str(post_data.get("body") or "").strip())
         if not url or not title:
             return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
-        gallery_id = str(post_data.get("gallery_id") or "electriccar")
-        b_name = board_name or f"디시인사이드 {GALLERIES.get(gallery_id, {}).get('name', gallery_id)}"
-        author_badge = str(post_data.get("author_badge") or "").strip() or "ㅇㅇ"
-        author_type = str(post_data.get("author_type") or "").strip() or "dc_fixed_nick"
-        published_at = str(post_data.get("published_at") or "")
+        gallery_id = _strip_lone_surrogates(str(post_data.get("gallery_id") or "electriccar"))
+        b_name = _strip_lone_surrogates(str(board_name or f"디시인사이드 {GALLERIES.get(gallery_id, {}).get('name', gallery_id)}"))
+        author_badge = _strip_lone_surrogates(str(post_data.get("author_badge") or "").strip()) or "ㅇㅇ"
+        author_type = _strip_lone_surrogates(str(post_data.get("author_type") or "").strip()) or "dc_fixed_nick"
+        published_at = _strip_lone_surrogates(str(post_data.get("published_at") or ""))
 
         # Check post body
         combined_post = f"{title}\n{body}"
@@ -927,7 +1008,7 @@ class DCInsideScraper:
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            comment_clean = comment.strip()
+            comment_clean = _strip_lone_surrogates(comment.strip())
             c_veh, c_cat = self.classify_text(comment_clean)
             if c_cat and len(comment_clean) >= 15:
                 c_slang = extract_slang_terms(comment_clean, self.slang_dict)

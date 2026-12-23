@@ -195,7 +195,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
 
       return (
         <tr key={muniKey} className="group hover:bg-slate-900/50">
-          <th scope="row" className="p-2 font-medium text-slate-200 sticky left-0 bg-slate-950 group-hover:bg-slate-900 z-10 border-r border-slate-800">
+          <th scope="row" className="p-2 font-medium text-slate-200 whitespace-nowrap sticky left-0 bg-slate-950 group-hover:bg-slate-900 z-10 border-r border-slate-800 shadow-[2px_0_8px_rgba(0,0,0,0.4)]">
             {(typeof muni.name_ko === 'string' && muni.name_ko.trim()) || '세부 지자체'}
           </th>
           <td className="p-2 text-right font-mono text-slate-300">
@@ -352,7 +352,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
           <td colSpan={10} className="p-0 bg-slate-900/90 border-b border-slate-800">
             <div
               id={'muni-details-table-' + safeDomId}
-              className="p-4 space-y-2"
+              className="p-4 space-y-2 sticky left-0 max-w-[calc(100vw-4.25rem)] sm:max-w-[calc(100vw-6.25rem)] lg:max-w-full"
             >
               <div className="flex items-center justify-between text-xs text-slate-300 font-bold mb-2">
                 <span><span aria-hidden="true">📍</span> {regionName} 관할 세부 시·군·구별 보조금 및 소진율 내역</span>
@@ -367,7 +367,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
                 aria-label={`${regionName} 세부 시·군·구 보조금 현황 스크롤 영역`}
                 className="overflow-x-auto table-scroll-container rounded-xl border border-slate-800 bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
-                <div className="sm:hidden flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-300 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true">
+                <div className="sm:hidden sticky left-0 flex items-center justify-between px-3 py-1.5 text-[11px] font-medium text-slate-300 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true">
                   <span>← 좌우로 밀어서 세부 내역 확인</span>
                   <span className="text-[10px] text-amber-300 font-semibold">가로 스크롤 ↔</span>
                 </div>
@@ -380,7 +380,7 @@ const SubsidyTableRow = memo(function SubsidyTableRow({
                   </caption>
                   <thead>
                     <tr className="bg-slate-900 border-b border-slate-800 text-slate-300 text-[11px]">
-                      <th scope="col" className="p-2 font-semibold sticky left-0 bg-slate-900 z-10 border-r border-slate-800">
+                      <th scope="col" className="p-2 font-semibold whitespace-nowrap sticky left-0 bg-slate-900 z-10 border-r border-slate-800 shadow-[2px_0_8px_rgba(0,0,0,0.4)]">
                         시·군·구명
                       </th>
                       <th scope="col" className="p-2 font-semibold text-right">
@@ -478,7 +478,7 @@ export const SubsidyTableView = memo(function SubsidyTableView({
       aria-label="지자체별 보조금 소진율 비교 표 스크롤 영역"
       className="overflow-x-auto table-scroll-container rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
     >
-      <div className="md:hidden flex items-center justify-between px-3.5 py-2 text-[11px] font-medium text-slate-300 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true">
+      <div className="md:hidden sticky left-0 flex items-center justify-between px-3.5 py-2 text-[11px] font-medium text-slate-300 bg-slate-900 border-b border-slate-800 select-none" aria-hidden="true">
         <span>← 좌우로 밀어서 17개 지자체 비교</span>
         <span className="flex items-center gap-1 font-mono text-[10px] text-amber-400 bg-amber-950 px-2 py-0.5 rounded border border-amber-500/40">
           가로 스크롤 ↔

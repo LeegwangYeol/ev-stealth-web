@@ -320,6 +320,8 @@ class SentimentEngine:
         """
         if tokens is None:
             tokens = self.tokenizer.tokenize(raw_text)
+        if not isinstance(tokens, (list, tuple)):
+            tokens = []
 
         total_score = 0.0
         score_count = 0
@@ -511,6 +513,11 @@ class SentimentEngine:
             tier_label = "STRONGLY_NEGATIVE"
 
         # Compute Defect Severity Index (0.0 to 10.0)
+        s_safety = max(0.0, min(10.0, s_safety))
+        s_functional = max(0.0, min(10.0, s_functional))
+        s_economic = max(0.0, min(10.0, s_economic))
+        s_social = max(0.0, min(10.0, s_social))
+        s_convenience = max(0.0, min(10.0, s_convenience))
         dsi_score = (
             0.35 * s_safety +
             0.25 * s_functional +

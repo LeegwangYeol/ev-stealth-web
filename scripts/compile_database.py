@@ -4,6 +4,7 @@ Master Complaint Database Compiler for Global EV Critical Defect & Comparative R
 Assembles, validates, and serializes the complete 264-case multi-brand complaint dataset.
 """
 
+import errno
 import json
 import os
 import sys
@@ -18,7 +19,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.append(_SCRIPTS_DIR)
 
 from scrapers.common_utils import ComplaintRecord
-from tracker.atomic_writer import atomic_write_json
+from tracker.atomic_writer import FileLock, atomic_write_json, get_lock_path
 from part1_tesla_hyundai import tesla_records, hyundai_records
 from part2_kia_genesis_mercedes import kia_records, genesis_records, mercedes_records
 from part3_bmw_porsche_polestar_gm import bmw_records, porsche_records, polestar_records, gm_records
@@ -101,10 +102,15 @@ def compile_database(
                 platform_metadata=meta,
                 collected_at=f"{r[13]}T12:00:00Z"
             )
+            ok, errs = record.validate()
+            if not ok:
+                raise ValueError(f"Invalid complaint record {rec_id}: {'; '.join(errs)}")
             all_records.append(record.to_dict())
 
     if output_path and str(output_path).strip():
         raw_out = str(output_path).strip()
+        if "\x00" in raw_out:
+            raise ValueError("output_path cannot contain null bytes")
         output_file = os.path.abspath(raw_out)
         if os.path.isdir(output_file) or raw_out.endswith(("/", "\\")):
             output_file = os.path.join(output_file, "compiled_complaints.json")
@@ -117,14 +123,19 @@ def compile_database(
         output_file = os.path.join(output_dir, "compiled_complaints.json")
 
     if write_output:
-        atomic_write_json(
-            all_records,
-            output_file,
-            indent=2,
-            ensure_ascii=False,
-            mode=0o644,
-            temp_prefix=".tmp_compile_",
-        )
+        if os.path.islink(output_file):
+            raise OSError(errno.ELOOP, f"Refusing to follow symlink target path: {output_file}")
+        with FileLock(get_lock_path(output_file), timeout=15.0, fail_on_timeout=False) as lock:
+            if not getattr(lock, "acquired", True):
+                raise TimeoutError(f"Failed to acquire lock on {output_file}")
+            atomic_write_json(
+                all_records,
+                output_file,
+                indent=2,
+                ensure_ascii=False,
+                mode=0o644,
+                temp_prefix=".tmp_compile_",
+            )
         print(f"Successfully compiled {len(all_records)} complaint records to {output_file}")
     return CompiledDatabaseResult(all_records, output_file)
 

@@ -49,6 +49,7 @@ BOBAE_LIST_URL = "https://www.bobaedream.co.kr/list"
 BOBAE_VIEW_URL = "https://www.bobaedream.co.kr/view"
 
 # Pre-compiled patterns for performance and ReDoS safety
+_RE_CF_TITLE = re.compile(r"<title>\s*Just\s+a\s+moment\.\.\.\s*</title>", re.IGNORECASE)
 _RE_ACCESS_ERROR_TITLE = re.compile(
     r"<title>\s*(?:403\s+Forbidden|429\s+Too\s+Many\s+Requests|Access\s+Denied)\s*</title>",
     re.IGNORECASE,
@@ -143,7 +144,7 @@ def _canonicalize_bobaedream_href(raw_href: str) -> Optional[str]:
     if not raw_href or not isinstance(raw_href, str):
         return None
     full_href = _unescape_url_entities(raw_href.strip()).strip()
-    if not full_href or any(ord(c) < 32 or ord(c) == 127 for c in full_href):
+    if not full_href or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in full_href):
         return None
     try:
         parsed_in = urllib.parse.urlsplit(full_href)
@@ -242,7 +243,7 @@ def _is_unconditionally_blocked(html_content: Optional[str]) -> Tuple[bool, str]
     if not html_content or not isinstance(html_content, str) or not html_content.strip():
         return True, "empty_content"
     if (
-        "<title>Just a moment...</title>" in html_content
+        _RE_CF_TITLE.search(html_content)
         or "cf-browser-verification" in html_content
         or "__cf_chl_" in html_content
         or "challenges.cloudflare.com" in html_content
@@ -263,15 +264,9 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
         return True, "empty_content"
 
     # 1. Unconditional Cloudflare challenge & explicit HTTP error title blocks
-    if (
-        "<title>Just a moment...</title>" in html_content
-        or "cf-browser-verification" in html_content
-        or "__cf_chl_" in html_content
-        or "challenges.cloudflare.com" in html_content
-    ):
-        return True, "cloudflare_challenge"
-    if _RE_ACCESS_ERROR_TITLE.search(html_content):
-        return True, "access_denied"
+    is_uncond, uncond_reason = _is_unconditionally_blocked(html_content)
+    if is_uncond:
+        return True, uncond_reason
 
     # 2. Check if page has actual substantial article body:
     # If a page contains a large article body (> 50 chars), only alert(...) or explicit error titles indicate blocking/deletion
@@ -283,9 +278,9 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
             masked_html,
             "div",
             lambda attrs, tok=body_cls: _has_class_token(attrs, tok),
-            find_all=False,
+            find_all=True,
         )
-        if found and len(clean_html_text(found[0])) > 50:
+        if any(len(clean_html_text(f)) > 50 for f in found):
             has_large_body = True
             break
     if not has_large_body:
@@ -294,9 +289,9 @@ def is_deleted_or_restricted(html_content: Optional[str]) -> Tuple[bool, str]:
             masked_html,
             "div",
             lambda attrs: (_extract_attr_value(attrs, "id") or "").lower() == "print_area",
-            find_all=False,
+            find_all=True,
         )
-        if print_area and len(clean_html_text(print_area[0])) > 50:
+        if any(len(clean_html_text(f)) > 50 for f in print_area):
             has_large_body = True
 
     if not has_large_body:
@@ -729,7 +724,7 @@ class BobaeDreamCrawler(BaseCrawler):
             seen_nos.add(post_no_val)
             return {
                 "post_id": post_no_val,
-                "board_code": code_val or board_code,
+                "board_code": _strip_lone_surrogates(str(code_val or board_code or "")),
                 "url": full_url,
                 "title": clean_title,
             }
@@ -893,15 +888,15 @@ class BobaeDreamCrawler(BaseCrawler):
             masked_region: str,
             predicate: Any,
         ) -> List[str]:
-            dd_tags = list(_iter_open_tags(masked_region, "dd"))
-            if not dd_tags:
+            dl_tags = list(_iter_open_tags(masked_region, ("dd", "dt")))
+            if not dl_tags:
                 return []
             extracted: List[str] = []
             region_len = len(orig_region)
-            for idx, (_tname, _t_start, body_start, attrs) in enumerate(dd_tags):
-                if _is_self_closing_attrs(attrs) or not predicate(attrs):
+            for idx, (tname, _t_start, body_start, attrs) in enumerate(dl_tags):
+                if tname.lower() != "dd" or _is_self_closing_attrs(attrs) or not predicate(attrs):
                     continue
-                end_idx = dd_tags[idx + 1][1] if idx + 1 < len(dd_tags) else region_len
+                end_idx = dl_tags[idx + 1][1] if idx + 1 < len(dl_tags) else region_len
                 extracted.append(orig_region[body_start:end_idx])
             return extracted
 
@@ -966,7 +961,7 @@ class BobaeDreamCrawler(BaseCrawler):
 
         # Match load("/board_renew/bulletin/comment_list.php?...") or load("http...")
         match = re.search(
-            r'load\(\s*["\']((?:https?://[^/"\']+)?/(?:board_renew|board|bulletin)/[^"\']*comment_list\.php\?[^"\']+)["\']',
+            r'load\(\s*["\']((?:(?:https?:)?//[^/"\']+)?/(?:board_renew|board|bulletin)/[^"\']*comment_list\.php\?[^"\']+)["\']',
             html_content,
             re.IGNORECASE,
         )
@@ -976,7 +971,7 @@ class BobaeDreamCrawler(BaseCrawler):
 
         # Alternative: match direct comment_list.php URL in any script or data attr
         alt_match = re.search(
-            r'["\']((?:https?://[^/"\']+)?/(?:board_renew|board|bulletin)/[^"\']*comment_list\.php\?[^"\']+)["\']',
+            r'["\']((?:(?:https?:)?//[^/"\']+)?/(?:board_renew|board|bulletin)/[^"\']*comment_list\.php\?[^"\']+)["\']',
             html_content,
             re.IGNORECASE,
         )
@@ -1060,11 +1055,12 @@ class BobaeDreamCrawler(BaseCrawler):
             if url_code_match:
                 board_code = url_code_match.group(1)
 
+        safe_post_url = _strip_lone_surrogates(str(post_url) if post_url is not None else "")
         if not html_content or not isinstance(html_content, str) or not html_content.strip():
             return {
                 "platform": "bobaedream",
                 "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
-                "url": _strip_lone_surrogates(post_url or ""),
+                "url": safe_post_url,
                 "title": "",
                 "content": "",
                 "comments": [],
@@ -1081,7 +1077,7 @@ class BobaeDreamCrawler(BaseCrawler):
             return {
                 "platform": "bobaedream",
                 "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
-                "url": _strip_lone_surrogates(post_url or ""),
+                "url": safe_post_url,
                 "title": "",
                 "content": "",
                 "comments": [],
@@ -1184,10 +1180,15 @@ class BobaeDreamCrawler(BaseCrawler):
                 masked_html,
                 "div",
                 lambda a, tok=body_cls: _has_class_token(a, tok),
-                find_all=False,
+                find_all=True,
             )
-            if body_extracted:
-                content = _strip_lone_surrogates(clean_html_text(body_extracted[0]).replace("\xa0", " ").strip())
+            for raw_body in body_extracted:
+                cand_body = _strip_lone_surrogates(clean_html_text(raw_body).replace("\xa0", " ").strip())
+                if cand_body:
+                    content = cand_body
+                    break
+            if content:
+                break
 
         if not content:
             print_area = _extract_balanced_from_masked(
@@ -1195,20 +1196,26 @@ class BobaeDreamCrawler(BaseCrawler):
                 masked_html,
                 "div",
                 lambda a: (_extract_attr_value(a, "id") or "").lower() == "print_area",
-                find_all=False,
+                find_all=True,
             )
-            if print_area:
-                content = _strip_lone_surrogates(clean_html_text(print_area[0]).replace("\xa0", " ").strip())
+            for raw_pa in print_area:
+                cand_pa = _strip_lone_surrogates(clean_html_text(raw_pa).replace("\xa0", " ").strip())
+                if cand_pa:
+                    content = cand_pa
+                    break
         if not content:
             content01 = _extract_balanced_from_masked(
                 html_content,
                 masked_html,
                 "div",
                 lambda a: _has_class_token(a, "content01"),
-                find_all=False,
+                find_all=True,
             )
-            if content01:
-                content = _strip_lone_surrogates(clean_html_text(content01[0]).replace("\xa0", " ").strip())
+            for raw_c01 in content01:
+                cand_c01 = _strip_lone_surrogates(clean_html_text(raw_c01).replace("\xa0", " ").strip())
+                if cand_c01:
+                    content = cand_c01
+                    break
 
         # 5. Comments (Static + Dynamic AJAX)
         comments: List[str] = []
@@ -1228,7 +1235,7 @@ class BobaeDreamCrawler(BaseCrawler):
         return {
             "platform": "bobaedream",
             "post_id": _strip_lone_surrogates(str(post_id)) if post_id is not None else "",
-            "url": _strip_lone_surrogates(post_url or ""),
+            "url": safe_post_url,
             "title": _strip_lone_surrogates(title),
             "content": content,
             "comments": [_strip_lone_surrogates(c) if isinstance(c, str) else c for c in comments],
@@ -1298,7 +1305,7 @@ class BobaeDreamCrawler(BaseCrawler):
         if isinstance(text, (bytes, bytearray, memoryview)):
             text = robust_decode(text)
 
-        if status != 200 or not text or (isinstance(text, str) and not text.strip()):
+        if status != 200 or not isinstance(text, str) or not text.strip():
             logger.warning(f"Failed to fetch BobaeDream post: {eff_url} (status: {status})")
             return self._fallback_cached_post(eff_url)
 
@@ -1390,7 +1397,7 @@ class BobaeDreamCrawler(BaseCrawler):
             if isinstance(text, (bytes, bytearray, memoryview)):
                 text = robust_decode(text)
 
-            if status != 200 or not text or (isinstance(text, str) and not text.strip()):
+            if status != 200 or not isinstance(text, str) or not text.strip():
                 logger.warning(f"Failed to fetch list for {board_code} page {page} (status: {status})")
                 break
 
@@ -1435,7 +1442,7 @@ class BobaeDreamCrawler(BaseCrawler):
                     visited_nos[dedup_key] = None
                 post = self.fetch_post(
                     item.get("url", ""),
-                    board_code=board_code,
+                    board_code=item.get("board_code") or board_code,
                     post_id=pid,
                     referer=url,
                 )

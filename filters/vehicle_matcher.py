@@ -84,7 +84,7 @@ PARTICLE_LOOKAHEAD = (
     r"입|했|하|인|임|일|(?:\s|$)|[^a-zA-Z0-9가-힣]|$)"
 )
 _COUNTER_UNIT_NEG_LOOKAHEAD = (
-    r"(?![a-zA-Z0-9])"
+    r"(?![a-zA-Z0-9]|\.\d)"
     r"(?!\s*(?:개월|년(?!식)|월(?![가-힣])|천|원(?![가-힣])|자리|개(?![가-힣])))"
     r"(?!\s*대(?![가-힣]))"
     r"(?!대(?![가-힣]))"
@@ -94,11 +94,11 @@ _COUNTER_UNIT_NEG_LOOKAHEAD = (
 
 # Proximity pattern for strong ownership or defect experience cues (excludes comparative markers)
 OWNERSHIP_AFFINITY_PATTERN = re.compile(
-    r"^(?:[은는이가을를의에]?\s*(?:차주|오너|출고|인도|계약|구매|구입|기변|내\s*차|타는데|타고|타보니|타봤|몰고|탑승|주행기?|시승|결함|고장|화재|리콜|수리|센터|서비스|방전|먹통|단차|누수|소음|잡소리|진동|떨림|경고등|급발진|롤백|벽돌|블랙아웃|iccu|bms))",
+    r"^(?:(?:[은는이가을를의에도만로]|으로|에서|에는|에도|이?랑)?\s*(?:차주|오너|출고|인도|계약|구매|구입|기변|내\s*차|타는데|타고|타보니|타봤|몰고|탑승|주행기?|시승|결함|고장|화재|리콜|수리|센터|서비스|방전|먹통|단차|누수|소음|잡소리|진동|떨림|경고등|급발진|롤백|벽돌|블랙아웃|iccu|bms))",
     re.IGNORECASE,
 )
 _COMPARATIVE_PENALTY_PATTERN = re.compile(
-    r"^\s*(?:보다|대신|말고|(?:랑|와|과)\s*(?:비교|달리|다르게|차이|고민))",
+    r"^\s*(?:보다|대신|말고|(?:이?랑|와|과)\s*(?:비교|달리|다르게|차이|고민))",
     re.IGNORECASE,
 )
 _NEUTRAL_PARTICLE_PATTERN = re.compile(
@@ -119,10 +119,10 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     (re.compile(r"(아이오닉\s*9|ioniq\s*9)(?![0-9])", re.IGNORECASE), "아이오닉9", BRAND_HYUNDAI),
     (re.compile(r"(아이오닉\s*7|ioniq\s*7)(?![0-9])", re.IGNORECASE), "아이오닉7", BRAND_HYUNDAI),
     (re.compile(r"(아이오닉\s*(?:일렉트릭|ev|전기차)?|ioniq(?:\s*(?:ev|electric))?)" + PARTICLE_LOOKAHEAD, re.IGNORECASE), "아이오닉", BRAND_HYUNDAI),
-    (re.compile(r"(코나\s*(?:일렉트릭|일렉|ev|전기차|electric)|kona\s*(?:ev|electric))", re.IGNORECASE), "코나 EV", BRAND_HYUNDAI),
-    (re.compile(r"(캐스퍼\s*일렉트릭\s*크로스|casper\s*cross)", re.IGNORECASE), "캐스퍼 일렉트릭", BRAND_HYUNDAI),
-    (re.compile(r"(캐스퍼\s*(?:일렉트릭|일렉|ev|전기차|electric)|casper\s*(?:electric|ev))", re.IGNORECASE), "캐스퍼 일렉트릭", BRAND_HYUNDAI),
-    (re.compile(r"(포터\s*(?:일렉트릭|일렉|ev|전기차)|porter\s*ev)", re.IGNORECASE), "포터 EV", BRAND_HYUNDAI),
+    (re.compile(r"(코나\s*(?:일렉트릭|일렉|ev|전기차|electric)|kona\s*(?:ev|electric))(?![a-zA-Z0-9])", re.IGNORECASE), "코나 EV", BRAND_HYUNDAI),
+    (re.compile(r"(캐스퍼\s*일렉트릭\s*크로스|casper\s*cross)(?![a-zA-Z0-9])", re.IGNORECASE), "캐스퍼 일렉트릭", BRAND_HYUNDAI),
+    (re.compile(r"(캐스퍼\s*(?:일렉트릭|일렉|ev|전기차|electric)|casper\s*(?:electric|ev))(?![a-zA-Z0-9])", re.IGNORECASE), "캐스퍼 일렉트릭", BRAND_HYUNDAI),
+    (re.compile(r"(포터\s*(?:일렉트릭|일렉|ev|전기차)|porter\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "포터 EV", BRAND_HYUNDAI),
     (re.compile(r"(?<![a-zA-Z0-9])ST1(?![a-zA-Z0-9])", re.IGNORECASE), "ST1", BRAND_HYUNDAI),
     (re.compile(r"((?:제네시스\s*)?(?:(?:electrified|일렉트리파이드)\s*gv\s*90|gv\s*90))(?![0-9])", re.IGNORECASE), "GV90", BRAND_HYUNDAI),
     (re.compile(r"((?:제네시스\s*)?(?:(?:electrified|일렉트리파이드)\s*gv\s*60|gv\s*60))(?![0-9])", re.IGNORECASE), "GV60", BRAND_HYUNDAI),
@@ -142,15 +142,15 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     (re.compile(r"((?<![a-zA-Z0-9])ev\s*2|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*2)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV2", BRAND_KIA),
     (re.compile(r"((?<![a-zA-Z0-9])ev\s*4|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*4)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV4", BRAND_KIA),
     (re.compile(r"((?<![a-zA-Z0-9])ev\s*5|(?:(?<![가-힣a-zA-Z0-9])|(?<=기아))이[븨브]이?\s*5)" + _COUNTER_UNIT_NEG_LOOKAHEAD, re.IGNORECASE), "EV5", BRAND_KIA),
-    (re.compile(r"(니로\s*(?:일렉트릭|일렉|ev|플러스|전기차)|niro\s*ev)", re.IGNORECASE), "니로 EV", BRAND_KIA),
-    (re.compile(r"(레이\s*(?:ev|전기차)|ray\s*ev)", re.IGNORECASE), "레이 EV", BRAND_KIA),
-    (re.compile(r"(봉고\s*(?:일렉트릭|일렉|ev|전기차)|bongo\s*ev)", re.IGNORECASE), "봉고 EV", BRAND_KIA),
-    (re.compile(r"(쏘울\s*(?:일렉트릭|일렉|ev|전기차)|soul\s*ev)", re.IGNORECASE), "쏘울 EV", BRAND_KIA),
+    (re.compile(r"(니로\s*(?:일렉트릭|일렉|ev|플러스|전기차)|niro\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "니로 EV", BRAND_KIA),
+    (re.compile(r"(레이\s*(?:ev|전기차)|ray\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "레이 EV", BRAND_KIA),
+    (re.compile(r"(봉고\s*(?:일렉트릭|일렉|ev|전기차)|bongo\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "봉고 EV", BRAND_KIA),
+    (re.compile(r"(쏘울\s*(?:일렉트릭|일렉|ev|전기차)|soul\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "쏘울 EV", BRAND_KIA),
 
     # -----------------------------------------------------------------
     # BMW M3 (Precedes Tesla Model 3 to prevent M3 Competition collision)
     # -----------------------------------------------------------------
-    (re.compile(r"((?:bmw|비엠더블유|비엠)\s*(?:의\s*|신형\s*|구형\s*|g80\s*|f80\s*|e92\s*|e46\s*)?m3(?![a-zA-Z0-9])|\bm3\s*(?:컴페티션|투어링|cs)\b)", re.IGNORECASE), "BMW M3", BRAND_OTHER),
+    (re.compile(r"((?:bmw|비엠더블유|비엠)\s*(?:의\s*|신형\s*|구형\s*|g80\s*|f80\s*|e92\s*|e46\s*)?m3(?![a-zA-Z0-9])|(?<![a-zA-Z0-9])m3\s*(?:컴페티션|투어링|cs|competition|touring)(?![a-zA-Z0-9]))", re.IGNORECASE), "BMW M3", BRAND_OTHER),
 
     # -----------------------------------------------------------------
     # Tesla Models & Colloquialisms
@@ -166,7 +166,7 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
         r"(?<![a-zA-Z0-9])m3(?:"
         r"(?=[은는이가을를의에과와도만로랑처조마나한께보부까]|으로|보다|부터|까지|처럼|조차|마저|한테|입|했|하|인|임|일)"
         r"|\s*(?:rwd|awd|lwd|lr|p|롱레인지|롱레|스탠다드|스탠|퍼포먼스|퍼포|차주|오너|출고|인도|계약|단차|결함|승차감|전비|충전|배터리)"
-        r"|(?!\s*(?:맥북|macbook|칩|chip|프로|pro|max|맥스|울트라|ultra|컴페티션|competition))(?=\s|$|[^a-zA-Z0-9가-힣])"
+        r"|(?!\s*(?:맥북|macbook|칩|chip|프로|pro|max|맥스|울트라|ultra|컴페티션|competition|투어링|touring|cs))(?=\s|$|[^a-zA-Z0-9가-힣])"
         r")"
         r")",
         re.IGNORECASE,
@@ -238,7 +238,7 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     # -----------------------------------------------------------------
     # Other Domestic & Imported Models
     # -----------------------------------------------------------------
-    (re.compile(r"(토레스\s*(?:evx|ev|전기차)|torres\s*(?:evx|ev))", re.IGNORECASE), "토레스 EVX", BRAND_OTHER),
+    (re.compile(r"(토레스\s*(?:evx|ev|전기차)|torres\s*(?:evx|ev))(?![a-zA-Z0-9])", re.IGNORECASE), "토레스 EVX", BRAND_OTHER),
     (re.compile(r"(타이칸|taycan)", re.IGNORECASE), "타이칸", BRAND_OTHER),
     (re.compile(r"(폴스타\s*2|polestar\s*2)(?![0-9])", re.IGNORECASE), "폴스타 2", BRAND_OTHER),
     (re.compile(r"(폴스타\s*4|polestar\s*4)(?![0-9])", re.IGNORECASE), "폴스타 4", BRAND_OTHER),
@@ -259,7 +259,7 @@ MODEL_RULES: List[Tuple[Pattern[str], str, str]] = [
     ), "BMW iX", BRAND_OTHER),
     (re.compile(r"(?:bmw\s*|비엠\s*)?(?<![a-zA-Z0-9])(i7|i5|ix1|ix2)(?![a-zA-Z0-9])|(?:bmw\s*|비엠\s*)i\s*시리즈", re.IGNORECASE), "BMW i Series", BRAND_OTHER),
     (re.compile(r"(e-tron|이 트론|이트론|q4\s*e-tron)", re.IGNORECASE), "Audi e-tron", BRAND_OTHER),
-    (re.compile(r"(볼트\s*(?:ev|euv)|bolt\s*ev)", re.IGNORECASE), "볼트 EV", BRAND_OTHER),
+    (re.compile(r"(볼트\s*(?:ev|euv)|bolt\s*ev)(?![a-zA-Z0-9])", re.IGNORECASE), "볼트 EV", BRAND_OTHER),
     (re.compile(r"(?<![a-zA-Z0-9])(ex\s*30|c40|xc40\s*recharge)(?![a-zA-Z0-9])", re.IGNORECASE), "Volvo EV", BRAND_OTHER),
     (re.compile(r"(리비안|rivian|(?<![a-zA-Z0-9])(?:r1t|r1s)(?![a-zA-Z0-9]))", re.IGNORECASE), "Rivian", BRAND_OTHER),
     (re.compile(r"(루시드\s*에어|lucid\s*air|루시드)", re.IGNORECASE), "Lucid Air", BRAND_OTHER),
@@ -484,8 +484,6 @@ def extract_vehicle_info(title: str, content: str = "") -> Tuple[str, str]:
         if res:
             return res
 
-    combined_text = f"{title_str} {content_str}".strip()
-
     # 3. Model not found, search for brand keywords (title takes priority over content)
     _brand_defaults = {
         BRAND_HYUNDAI: "현대 전기차",
@@ -498,9 +496,9 @@ def extract_vehicle_info(title: str, content: str = "") -> Tuple[str, str]:
         for pattern, brand in BRAND_KEYWORDS:
             if pattern.search(title_str):
                 return brand, _brand_defaults.get(brand, "전기차")
-    if combined_text:
+    if content_str:
         for pattern, brand in BRAND_KEYWORDS:
-            if pattern.search(combined_text):
+            if pattern.search(content_str):
                 return brand, _brand_defaults.get(brand, "전기차")
 
     # 4. Fallback

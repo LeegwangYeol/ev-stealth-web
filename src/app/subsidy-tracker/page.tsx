@@ -2,11 +2,13 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { getSubsidyDatabase } from '@/lib/getSubsidyData';
 import SubsidyTrackerClient from './SubsidyTrackerClient';
+import SubsidyTrackerLoading from './loading';
 import JsonLd from '@/components/JsonLd';
+import { resolveSiteUrl } from '@/lib/sanitizeUrl';
 
 export const dynamic = 'force-static';
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ev-stealth-web.vercel.app').replace(/\/+$/, '');
+const SITE_URL = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL);
 
 const subsidyJsonLd = {
   '@context': 'https://schema.org',
@@ -243,21 +245,7 @@ export default function SubsidyTrackerPage() {
   return (
     <>
       <JsonLd data={subsidyJsonLd} />
-      <Suspense
-        fallback={
-          <div role="status" aria-live="polite" className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-8">
-            <div className="text-center space-y-3">
-              <div className="text-4xl animate-bounce motion-reduce:animate-none" aria-hidden="true">⚡</div>
-              <div className="text-base font-bold text-amber-400">
-                전국 지자체별 보조금 소진율 데이터 로딩 중...
-              </div>
-              <p className="text-xs text-slate-300">
-                환경부 및 17개 시도 실시간 쿼터 집계 분석 중입니다.
-              </p>
-            </div>
-          </div>
-        }
-      >
+      <Suspense fallback={<SubsidyTrackerLoading />}>
         <SubsidyTrackerClient initialData={database} />
       </Suspense>
     </>

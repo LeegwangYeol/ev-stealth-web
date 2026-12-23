@@ -20,12 +20,12 @@ const __dirname = path.dirname(__filename);
 // Dynamically patch getRecallData import for Node.js ESM JSON attribute requirement
 let recallSrcPath = path.resolve(__dirname, '../src/lib/getRecallData.ts');
 let jsonImport = "import rawRecallData from '../src/data/ev_recall_database.json' with { type: 'json' };";
-let sanitizeImport = "import { sanitizeSafeUrl } from '../src/lib/sanitizeUrl.ts';";
+let sanitizeImportPath = '../src/lib/sanitizeUrl.ts';
 let typesImport = "from '../src/types/recall.ts';";
 if (!fs.existsSync(recallSrcPath)) {
   recallSrcPath = path.resolve(__dirname, '../ev-stealth-web/src/lib/getRecallData.ts');
   jsonImport = "import rawRecallData from '../ev-stealth-web/src/data/ev_recall_database.json' with { type: 'json' };";
-  sanitizeImport = "import { sanitizeSafeUrl } from '../ev-stealth-web/src/lib/sanitizeUrl.ts';";
+  sanitizeImportPath = '../ev-stealth-web/src/lib/sanitizeUrl.ts';
   typesImport = "from '../ev-stealth-web/src/types/recall.ts';";
 }
 const originalRecallSrc = fs.readFileSync(recallSrcPath, 'utf-8');
@@ -35,8 +35,8 @@ const patchedRecallSrc = originalRecallSrc
     jsonImport
   )
   .replace(
-    /import\s*\{\s*sanitizeSafeUrl\s*\}\s*from\s*['"]\.\/sanitizeUrl(?:\.ts)?['"];?/,
-    sanitizeImport
+    /import\s*\{([^}]+)\}\s*from\s*['"]\.\/sanitizeUrl(?:\.ts)?['"];?/,
+    (_, imports) => `import {${imports}} from '${sanitizeImportPath}';`
   )
   .replace(
     /from\s*['"](?:@\/types\/recall|\.\.\/types\/recall(?:\.ts)?)['"];?/g,

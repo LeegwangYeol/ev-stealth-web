@@ -103,13 +103,18 @@ export const GlobalNavListener = memo(function GlobalNavListener() {
       });
     }
 
-    // Sync --header-height CSS variable with actual header height for sticky sub-bars
+    // Sync --header-height CSS variable with actual header height for sticky sub-bars & #main-content
     const syncHeaderHeight = () => {
       const targetHeader = header ?? document.querySelector('header');
       if (!targetHeader) return;
       const height = Math.ceil(targetHeader.getBoundingClientRect().height);
       if (height > 0) {
         document.documentElement.style.setProperty('--header-height', `${height}px`);
+        const main = document.getElementById('main-content');
+        if (main) {
+          const minOffset = window.innerWidth >= 768 ? 144 : 96;
+          main.style.scrollMarginTop = `${Math.max(height + 16, minOffset)}px`;
+        }
       }
     };
     syncHeaderHeight();
@@ -170,6 +175,7 @@ export const GlobalNavListener = memo(function GlobalNavListener() {
       if (target) {
         const main = document.getElementById('main-content');
         if (main) {
+          e.preventDefault();
           main.focus();
           if (typeof main.scrollIntoView === 'function') {
             main.scrollIntoView({ block: 'start' });

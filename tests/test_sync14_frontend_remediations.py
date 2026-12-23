@@ -36,9 +36,9 @@ class TestSync14FrontendRemediations(unittest.TestCase):
         self.assertIn("announcedUnits", self.subsidy_code)
         self.assertIn("safeAnnounced", self.subsidy_code)
 
-        # Display text must use announcedUnits.toLocaleString(), not safeAnnounced
+        # Display text must use announcedUnits.toLocaleString(['ko-KR']), not safeAnnounced
         display_pattern = re.compile(
-            r"잔여\s*<strong[^>]*>\{safeRemaining\.toLocaleString\(\)\}<\/strong>\s*\/\s*\{announcedUnits\.toLocaleString\(\)\}대"
+            r"잔여\s*<strong[^>]*>\{safeRemaining\.toLocaleString\((?:'ko-KR')?\)\}<\/strong>\s*\/\s*\{announcedUnits\.toLocaleString\((?:'ko-KR')?\)\}대"
         )
         self.assertTrue(
             display_pattern.search(self.subsidy_code),
@@ -46,7 +46,7 @@ class TestSync14FrontendRemediations(unittest.TestCase):
         )
         # Verify safeAnnounced is NOT used in the display span
         leaked_pattern = re.compile(
-            r"잔여\s*<strong[^>]*>\{safeRemaining\.toLocaleString\(\)\}<\/strong>\s*\/\s*\{safeAnnounced\.toLocaleString\(\)\}대"
+            r"잔여\s*<strong[^>]*>\{safeRemaining\.toLocaleString\((?:'ko-KR')?\)\}<\/strong>\s*\/\s*\{safeAnnounced\.toLocaleString\((?:'ko-KR')?\)\}대"
         )
         self.assertFalse(
             leaked_pattern.search(self.subsidy_code),

@@ -54,10 +54,12 @@ def _resolve_leaf_path(path: Union[str, Path]) -> Path:
 
 def _is_leaf_symlink(path: Union[str, Path]) -> bool:
     """Return True if path or its parent-resolved leaf path is a symbolic link."""
-    p = Path(path)
-    if os.path.islink(p):
-        return True
+    if not path or "\x00" in str(path):
+        return False
     try:
+        p = Path(path)
+        if os.path.islink(p):
+            return True
         return os.path.islink(_resolve_leaf_path(p))
     except (OSError, ValueError):
         return False
@@ -73,18 +75,25 @@ def _open_regular_file(path: Union[str, Path], mode: str = "rb", encoding: Optio
     if os.path.islink(leaf):
         raise OSError(errno.ELOOP, f"Refusing to follow symlink file: {leaf}")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if "b" in mode and hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
     fd = os.open(str(leaf), flags)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise IsADirectoryError(f"Path is not a regular file: {leaf}")
-    except Exception:
-        os.close(fd)
-        raise
-    kwargs: Dict[str, Any] = {}
-    if encoding is not None and "b" not in mode:
-        kwargs["encoding"] = encoding
-    with os.fdopen(fd, mode, **kwargs) as f:
+        kwargs: Dict[str, Any] = {}
+        if encoding is not None and "b" not in mode:
+            kwargs["encoding"] = encoding
+        f = os.fdopen(fd, mode, **kwargs)
+        fd = -1
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    with f:
         yield f, st
 
 
@@ -545,6 +554,10 @@ class DefectTracker:
             logger.warning("Refusing to load symlink defect report path: %s", target)
             return {"reports": [], "statistics": {}}
 
+        if target.is_dir():
+            logger.warning("Refusing to load directory as defect report path: %s", target)
+            return {"reports": [], "statistics": {}}
+
         if is_corrupted_or_quarantined_filename(target):
             logger.error("Target defect report file %s is marked as corrupted/quarantined.", target)
             return {"reports": [], "statistics": {}}
@@ -908,14 +921,20 @@ class DefectTracker:
             # Severity filter
             if norm_min_sev is not None:
                 sev = _extract_val(r, "severity_index")
+                sev = getattr(sev, "value", sev)
                 effective_sev: Optional[float] = None
                 if sev is not None and not isinstance(sev, bool):
-                    try:
-                        effective_sev = float(sev)
-                        if math.isnan(effective_sev) or math.isinf(effective_sev):
+                    if isinstance(sev, str):
+                        sev_tier_val = _SEVERITY_TIER_MAP.get(_norm_text(sev).strip().upper())
+                        if sev_tier_val is not None:
+                            effective_sev = sev_tier_val
+                    if effective_sev is None:
+                        try:
+                            effective_sev = float(sev)
+                            if math.isnan(effective_sev) or math.isinf(effective_sev):
+                                effective_sev = None
+                        except (ValueError, TypeError, OverflowError):
                             effective_sev = None
-                    except (ValueError, TypeError, OverflowError):
-                        effective_sev = None
 
                 if effective_sev is None:
                     raw_tier = _extract_first_non_blank(r, "severity", "severity_tier").strip().upper()
@@ -1014,6 +1033,8 @@ class DefectTracker:
                 if raw_cnt is not None:
                     if isinstance(raw_cnt, bool):
                         stat_copy[int_key] = 0
+                    elif isinstance(raw_cnt, int):
+                        stat_copy[int_key] = int(raw_cnt)
                     else:
                         try:
                             f_cnt = float(raw_cnt)
@@ -1101,14 +1122,20 @@ class DefectTracker:
             category_counts[cat] = category_counts.get(cat, 0) + 1
 
             dsi = _extract_val(r, "severity_index")
+            dsi = getattr(dsi, "value", dsi)
             effective_dsi: Optional[float] = None
             if dsi is not None and not isinstance(dsi, bool):
-                try:
-                    f_dsi = float(dsi)
-                    if not (math.isnan(f_dsi) or math.isinf(f_dsi)):
-                        effective_dsi = f_dsi
-                except (ValueError, TypeError, OverflowError):
-                    effective_dsi = None
+                if isinstance(dsi, str):
+                    dsi_tier_val = _SEVERITY_TIER_MAP.get(_norm_text(dsi).strip().upper())
+                    if dsi_tier_val is not None:
+                        effective_dsi = dsi_tier_val
+                if effective_dsi is None:
+                    try:
+                        f_dsi = float(dsi)
+                        if not (math.isnan(f_dsi) or math.isinf(f_dsi)):
+                            effective_dsi = f_dsi
+                    except (ValueError, TypeError, OverflowError):
+                        effective_dsi = None
 
             sev_str = _extract_first_non_blank(r, "severity_tier", "severity").strip().upper()
             is_critical = (
@@ -1129,15 +1156,26 @@ class DefectTracker:
                 except (ValueError, TypeError, OverflowError):
                     pass
 
-        avg_neg = (sum(negativities) / len(negativities)) if negativities else 0.0
-        if math.isnan(avg_neg) or math.isinf(avg_neg):
+        if negativities:
+            n_neg = len(negativities)
+            avg_neg = sum(negativities) / n_neg
+            if math.isnan(avg_neg) or math.isinf(avg_neg):
+                avg_neg = sum(x / n_neg for x in negativities)
+            if math.isnan(avg_neg) or math.isinf(avg_neg):
+                avg_neg = 0.0
+        else:
             avg_neg = 0.0
-        rounded_avg = round(avg_neg, 2)
+        try:
+            rounded_avg = round(avg_neg, 2)
+        except (ValueError, TypeError, OverflowError):
+            rounded_avg = 0.0
+        if math.isnan(rounded_avg) or math.isinf(rounded_avg) or rounded_avg == 0.0:
+            rounded_avg = 0.0
 
         return {
             "total_filtered_defects": total,
             "critical_defect_count": critical_count,
-            "avg_negativity_score": 0.0 if rounded_avg == 0.0 else rounded_avg,
+            "avg_negativity_score": rounded_avg,
             "category_distribution": category_counts,
         }
 
@@ -1287,7 +1325,9 @@ class DefectTracker:
                         )
 
                 known_paths: List[Path] = [p for p in [root_path, web_path, public_path] if p is not None]
-                candidate_paths: List[Path] = [p for p in known_paths if p.exists() and not _is_leaf_symlink(p)]
+                candidate_paths: List[Path] = [
+                    p for p in known_paths if p.exists() and not p.is_dir() and not _is_leaf_symlink(p)
+                ]
 
                 def _safe_mtime(p: Path) -> float:
                     try:
@@ -1316,7 +1356,7 @@ class DefectTracker:
                         if not cand_lock.acquired:
                             logger.warning("Defect report sync skipped candidate %s: failed to acquire file lock.", cand)
                             continue
-                        if not cand.exists() or _is_leaf_symlink(cand):
+                        if not cand.exists() or cand.is_dir() or _is_leaf_symlink(cand):
                             continue
                         if use_builtin_validator:
                             try:
@@ -1399,8 +1439,8 @@ class DefectTracker:
                                     tgt,
                                 )
                                 continue
-                            if _is_leaf_symlink(tgt):
-                                logger.warning("Skipping symlink defect report target path: %s", tgt)
+                            if _is_leaf_symlink(tgt) or tgt.is_dir():
+                                logger.warning("Skipping invalid defect report target path: %s", tgt)
                                 continue
                             if tgt.exists():
                                 if is_corrupted_or_quarantined_filename(tgt):

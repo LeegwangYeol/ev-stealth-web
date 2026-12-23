@@ -265,7 +265,7 @@ export default function Home() {
           prefetch={true}
           aria-labelledby="card-subsidy-title"
           aria-describedby="card-subsidy-badge card-subsidy-desc"
-          className="group block p-6 bg-gradient-to-br from-amber-950 via-slate-900 to-yellow-950 text-white border border-amber-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
+          className="group block min-w-0 p-6 bg-gradient-to-br from-amber-950 via-slate-900 to-yellow-950 text-white border border-amber-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div className="flex flex-wrap items-center gap-2">
               <span id="card-subsidy-badge" className="px-3 py-1 bg-amber-500/30 text-amber-300 border border-amber-400/40 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
@@ -294,7 +294,7 @@ export default function Home() {
           prefetch={true}
           aria-labelledby="card-depreciation-title"
           aria-describedby="card-depreciation-badge card-depreciation-desc"
-          className="group block p-6 bg-gradient-to-br from-emerald-950 via-slate-900 to-teal-950 text-white border border-emerald-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-emerald-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
+          className="group block min-w-0 p-6 bg-gradient-to-br from-emerald-950 via-slate-900 to-teal-950 text-white border border-emerald-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-emerald-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div className="flex flex-wrap items-center gap-2">
               <span id="card-depreciation-badge" className="px-3 py-1 bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 rounded-full text-xs font-bold uppercase tracking-wider">
@@ -322,7 +322,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-reliability-title"
           aria-describedby="card-reliability-badge card-reliability-desc"
-          className="group block p-6 bg-gradient-to-br from-indigo-950 via-slate-900 to-blue-950 text-white border border-indigo-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-indigo-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
+          className="group block min-w-0 p-6 bg-gradient-to-br from-indigo-950 via-slate-900 to-blue-950 text-white border border-indigo-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-indigo-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div className="flex flex-wrap items-center gap-2">
               <span id="card-reliability-badge" className="px-3 py-1 bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 rounded-full text-xs font-bold uppercase tracking-wider">
@@ -344,7 +344,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-recall-title"
           aria-describedby="card-recall-badge card-recall-desc"
-          className="group block p-6 bg-gradient-to-br from-rose-950 via-slate-900 to-amber-950 text-white border border-rose-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-rose-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
+          className="group block min-w-0 p-6 bg-gradient-to-br from-rose-950 via-slate-900 to-amber-950 text-white border border-rose-700/50 rounded-2xl shadow-lg hover:shadow-2xl hover:border-rose-400 transition-all duration-300 md:col-span-2 lg:col-span-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div className="flex flex-wrap items-center gap-2">
               <span id="card-recall-badge" className="px-3 py-1 bg-rose-500/30 text-rose-300 border border-rose-400/40 rounded-full text-xs font-bold uppercase tracking-wider">
@@ -366,7 +366,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-2026-title"
           aria-describedby="card-2026-desc"
-          className="group block p-6 bg-blue-50 border border-blue-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-blue-50 border border-blue-600 hover:border-blue-700 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-2026-title" className="text-2xl font-bold mb-3 text-blue-700 group-hover:text-blue-800">
             <span aria-hidden="true">🔥 </span>2026년식 국내 신차 최신 결함 분석 <span aria-hidden="true">&rarr;</span>
           </h2>
@@ -379,7 +379,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-pdi-title"
           aria-describedby="card-pdi-desc"
-          className="group block p-6 bg-green-50 border border-green-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-green-50 border border-green-700 hover:border-green-800 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-pdi-title" className="text-2xl font-bold mb-3 text-green-800 group-hover:text-green-900">
             <span aria-hidden="true">✅ </span>신차 인수(PDI) 체크리스트 <span aria-hidden="true">&rarr;</span>
           </h2>
@@ -392,7 +392,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-hyundai-kia-title"
           aria-describedby="card-hyundai-kia-desc"
-          className="group block p-6 bg-white border border-gray-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-white border border-slate-500 hover:border-blue-600 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-hyundai-kia-title" className="text-2xl font-bold mb-3 text-slate-900 group-hover:text-blue-700">
             현대/기아 연식별 <span aria-hidden="true">&rarr;</span>
           </h2>
@@ -405,7 +405,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-tesla-title"
           aria-describedby="card-tesla-desc"
-          className="group block p-6 bg-white border border-gray-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-white border border-slate-500 hover:border-blue-600 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-tesla-title" className="text-2xl font-bold mb-3 text-slate-900 group-hover:text-blue-700">
             테슬라 연식별 <span aria-hidden="true">&rarr;</span>
           </h2>
@@ -418,7 +418,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-byd-title"
           aria-describedby="card-byd-desc"
-          className="group block p-6 bg-white border border-gray-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-white border border-slate-500 hover:border-blue-600 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-byd-title" className="text-2xl font-bold mb-3 text-slate-900 group-hover:text-blue-700">
             BYD 연식별 <span aria-hidden="true">&rarr;</span>
           </h2>
@@ -431,7 +431,7 @@ export default function Home() {
           prefetch={false}
           aria-labelledby="card-global-brands-title"
           aria-describedby="card-global-brands-desc"
-          className="group block p-6 bg-white border border-gray-200 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+          className="group block min-w-0 p-6 bg-white border border-slate-500 hover:border-blue-600 rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50">
           <h2 id="card-global-brands-title" className="text-2xl font-bold mb-3 text-slate-900 group-hover:text-blue-700">
             폭스바겐/벤츠/폴스타 <span aria-hidden="true">&rarr;</span>
           </h2>

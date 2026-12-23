@@ -609,9 +609,14 @@ class TestCycle14FrontendSafeguardsAndA11y(unittest.TestCase):
 
         # Must define an explicit display variable for announced units that retains 0
         self.assertIn("announcedUnits", content)
-        # Must render announcedUnits.toLocaleString() in user-facing text, not safeAnnounced
-        self.assertIn("{announcedUnits.toLocaleString()}대", content)
+        # Must render announcedUnits.toLocaleString(['ko-KR']) in user-facing text, not safeAnnounced
+        self.assertTrue(
+            "{announcedUnits.toLocaleString()}대" in content
+            or "{announcedUnits.toLocaleString('ko-KR')}대" in content,
+            "Display text must use announcedUnits.toLocaleString",
+        )
         self.assertNotIn("{safeAnnounced.toLocaleString()}대", content)
+        self.assertNotIn("{safeAnnounced.toLocaleString('ko-KR')}대", content)
 
     def test_depreciation_calculator_empty_state_and_dynamic_tax(self) -> None:
         """DepreciationCalculatorClient.tsx must render an empty state on 0 search matches and compute EV tax dynamically."""

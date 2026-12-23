@@ -538,9 +538,18 @@ def normalize_report_item(item: Dict[str, Any], default_idx: int = 1) -> Dict[st
     if "author" in item and item["author"] is not None:
         normalized["author"] = str(item["author"]).strip()
 
-    # Required: date (string, YYYY-MM-DD)
-    date_val = _first_non_empty_str(item.get("date"), item.get("created_at"))[:10]
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_val):
+    # Required: date (string, valid calendar YYYY-MM-DD)
+    date_val = ""
+    for cand_raw in (item.get("date"), item.get("created_at")):
+        cand_date = _first_non_empty_str(cand_raw)[:10]
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", cand_date):
+            try:
+                datetime.strptime(cand_date, "%Y-%m-%d")
+                date_val = cand_date
+                break
+            except ValueError:
+                continue
+    if not date_val:
         date_val = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     normalized["date"] = date_val
 
@@ -1017,18 +1026,18 @@ def get_default_known_paths(
             repo_root / "ev-stealth-web" / "public" / "data" / "daily_reports.json",
         ]
 
-    # Deduplicate paths preserving order
+    # Deduplicate paths preserving order (without dereferencing leaf symlinks)
     seen: Set[str] = set()
     for base_p in (root_path, web_path):
         try:
-            seen.add(str(base_p.resolve()))
-        except (OSError, RuntimeError):
+            seen.add(str(_resolve_leaf_target(base_p)))
+        except (OSError, RuntimeError, ValueError):
             seen.add(str(base_p.absolute()))
     deduped_additional: List[Path] = []
     for p in additional:
         try:
-            res_str = str(p.resolve())
-        except (OSError, RuntimeError):
+            res_str = str(_resolve_leaf_target(p))
+        except (OSError, RuntimeError, ValueError):
             res_str = str(p.absolute())
         if res_str not in seen:
             seen.add(res_str)
@@ -1422,6 +1431,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         logger.info("Synchronization completed. Updated files: %d", len(written))
         return 0
+    except KeyboardInterrupt:
+        logger.warning("Synchronization cancelled by user.")
+        return 1
     except SystemExit as se:
         if se.code is None:
             return 0

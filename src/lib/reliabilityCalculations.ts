@@ -1927,9 +1927,9 @@ export function calculateModelYearDefectTrajectory(
   modelMeta?: { id?: string; name?: string; brand?: string }
 ): ModelYearTrajectory {
   let evals: YearEvaluation[] = [];
-  let mId = modelMeta?.id || 'unknown_model';
-  let mName = modelMeta?.name || '미확인 차종';
-  let bName = modelMeta?.brand || '';
+  let mId = typeof modelMeta?.id === 'string' && modelMeta.id.trim() ? modelMeta.id : 'unknown_model';
+  let mName = typeof modelMeta?.name === 'string' && modelMeta.name.trim() ? modelMeta.name : '미확인 차종';
+  let bName = typeof modelMeta?.brand === 'string' && modelMeta.brand.trim() ? modelMeta.brand : '';
 
   if (Array.isArray(model)) {
     evals = model;

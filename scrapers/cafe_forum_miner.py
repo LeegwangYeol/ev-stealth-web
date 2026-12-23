@@ -39,6 +39,7 @@ from scrapers.common_utils import (
     extract_tag_attr,
     is_allowed_domain_url,
     load_platform_seed_records,
+    normalize_max_pages,
     normalize_scraper_url,
     polite_delay,
     resolve_timeout_pair,
@@ -157,11 +158,8 @@ class CafeForumMiner:
         self._last_search_failed = False
         results = []
         seen_keys: Set[str] = set()
-        kw_str = str(keyword or "")
-        try:
-            eff_pages = max(1, int(max_pages))
-        except (ValueError, TypeError, OverflowError):
-            eff_pages = 1
+        kw_str = _strip_lone_surrogates(str(keyword or ""))
+        eff_pages = normalize_max_pages(max_pages, default=1)
 
         for page in range(1, eff_pages + 1):
             try:
@@ -172,14 +170,19 @@ class CafeForumMiner:
             search_url = f"{POMPPU_CAR_URL}&search_type=sub_memo&keyword={encoded_kw}&page={page}"
             logger.info(f"Searching Pomppu Car Forum for '{kw_str}' (Page {page})...")
 
-            status, text, raw = self.client.request(
-                search_url,
-                method="GET",
-                referer=f"{POMPPU_BASE_URL}/",
-                encoding=None,
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    search_url,
+                    method="GET",
+                    referer=f"{POMPPU_BASE_URL}/",
+                    encoding=None,
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Pomppu search request error on page {page}: {e}")
+                self._last_search_failed = True
+                break
 
             if status != 200 or not text:
                 self._last_search_failed = True
@@ -212,7 +215,7 @@ class CafeForumMiner:
         items = []
         seen_nos: Set[str] = set()
         pomppu_href_re = re.compile(
-            r"^(?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?.*\bid=car\b",
+            r"^(?:(?:https?:)?//(?:www\.)?ppomppu\.co\.kr)?(?:/zboard/)?view\.php\?.*(?<![\w-])id=car(?![\w-])",
             re.IGNORECASE,
         )
         matches = extract_all_balanced_tag_contents(
@@ -256,25 +259,27 @@ class CafeForumMiner:
         self._last_search_failed = False
         results = []
         seen_keys: Set[str] = set()
-        kw_str = str(keyword or "")
-        try:
-            eff_pages = max(1, int(max_pages))
-        except (ValueError, TypeError, OverflowError):
-            eff_pages = 1
+        kw_str = _strip_lone_surrogates(str(keyword or ""))
+        eff_pages = normalize_max_pages(max_pages, default=1)
 
         for page in range(0, eff_pages):
             encoded_kw = urllib.parse.quote(_strip_lone_surrogates(kw_str), safe="")
             search_url = f"{CLIEN_CAR_URL}?&od=T31&po={page}&sk=title&sv={encoded_kw}"
             logger.info(f"Searching Clien cm_car for '{kw_str}' (Page {page})...")
 
-            status, text, raw = self.client.request(
-                search_url,
-                method="GET",
-                referer=f"{CLIEN_BASE_URL}/",
-                encoding="utf-8",
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    search_url,
+                    method="GET",
+                    referer=f"{CLIEN_BASE_URL}/",
+                    encoding="utf-8",
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Clien search request error on page {page}: {e}")
+                self._last_search_failed = True
+                break
 
             if status != 200 or not text:
                 self._last_search_failed = True
@@ -313,17 +318,23 @@ class CafeForumMiner:
         matches = extract_all_balanced_tag_contents(
             body_html_region,
             "a",
-            lambda attrs: bool(clien_href_re.match(extract_tag_attr(attrs, "href").strip())),
+            lambda attrs: bool(clien_href_re.match(html.unescape(extract_tag_attr(attrs, "href").strip()))),
             include_attrs=True,
             include_unclosed=False,
         )
         for attrs, raw_title in matches:
-            href = extract_tag_attr(attrs, "href").strip()
+            href = html.unescape(extract_tag_attr(attrs, "href").strip())
             attrs_lower = attrs.lower()
+            if "list_reply" in attrs_lower or "reply_symph" in attrs_lower or "#comment" in href.lower():
+                continue
             if "subject_fixed" not in attrs_lower and "subject_fixed" not in raw_title.lower() and "list_subject" not in attrs_lower:
                 continue
             clean_title = clean_html_text(raw_title)
-            if not clean_title or len(clean_title) < 4:
+            if (
+                not clean_title
+                or len(clean_title) < 4
+                or re.match(r"^(?:\[공지\]|공지(?:\s|$|:|-)|\[필독\])", clean_title)
+            ):
                 continue
             full_url = normalize_scraper_url(href, CLIEN_BASE_URL)
             if not full_url or not is_allowed_domain_url(full_url, ("clien.net",)):

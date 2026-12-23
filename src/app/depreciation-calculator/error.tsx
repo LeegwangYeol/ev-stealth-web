@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface DepreciationErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface DepreciationErrorProps {
  */
 export default function DepreciationCalculatorError({ error, reset }: DepreciationErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled Depreciation Calculator route error:', error);
@@ -22,13 +24,14 @@ export default function DepreciationCalculatorError({ error, reset }: Depreciati
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        if (typeof reset === 'function') {
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
           reset();
-        } else if (typeof window !== 'undefined') {
-          window.location.reload();
-        }
-      });
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -51,7 +54,7 @@ export default function DepreciationCalculatorError({ error, reset }: Depreciati
       aria-atomic="true"
       aria-labelledby="depreciation-error-heading"
       aria-describedby="depreciation-error-description"
-      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none"
+      className="min-h-[60vh] flex items-center justify-center px-4 py-12 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 rounded-3xl"
     >
       <div className="max-w-xl w-full bg-white border border-emerald-200 rounded-3xl p-8 sm:p-10 shadow-xl text-center space-y-6">
         <div

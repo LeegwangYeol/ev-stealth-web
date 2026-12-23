@@ -188,8 +188,10 @@ _SEVERITY_TIER_MAP: Dict[str, float] = {
 def _safe_sev(record: Any) -> float:
     """Safely extract and map defect severity score, mapping string tiers to numeric DSI values."""
     raw = _get_field(record, "severity_index")
+    raw = getattr(raw, "value", raw)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         raw = _get_field(record, "severity")
+        raw = getattr(raw, "value", raw)
     if raw is None:
         return 0.0
     if isinstance(raw, str):
@@ -292,7 +294,10 @@ def format_percentage(val: Any, decimals: int = 1) -> str:
     """Safely format percentage value with specified decimal precision."""
     f = _safe_float_val(val, 0.0)
     dec = min(15, max(0, _safe_int_val(decimals, 1)))
-    rounded = round(f, dec)
+    try:
+        rounded = round(f, dec)
+    except (ValueError, TypeError, OverflowError):
+        rounded = 0.0
     if math.isnan(rounded) or math.isinf(rounded):
         rounded = 0.0
     if rounded == 0.0:
@@ -337,13 +342,20 @@ class ReportGenerator:
             cats = _get_field(region, "categories", None)
             if isinstance(cats, Mapping):
                 p_cat = cats.get("passenger")
+                if p_cat is None:
+                    for k, v in cats.items():
+                        if _norm_text(k).strip().lower() == "passenger":
+                            p_cat = v
+                            break
                 if p_cat is not None:
-                    return max(0, _safe_int_val(_metric_val(p_cat, "remaining_units", 0)))
+                    rem_val = _first_non_blank_raw(p_cat, "remaining_units", "remaining")
+                    return max(0, _safe_int_val(rem_val if rem_val is not None else 0))
             elif isinstance(cats, (list, tuple)):
                 for c in cats:
                     c_name = _norm_text(_get_field(c, "category", "") or _get_field(c, "name", "")).strip().lower()
                     if c_name == "passenger":
-                        return max(0, _safe_int_val(_metric_val(c, "remaining_units", 0)))
+                        rem_val = _first_non_blank_raw(c, "remaining_units", "remaining")
+                        return max(0, _safe_int_val(rem_val if rem_val is not None else 0))
             return 0
 
         regions_list = _get_field(payload, "regions", []) or []
@@ -571,7 +583,19 @@ class ReportGenerator:
             critical_count = parsed_crit
 
         raw_avg_neg = _get_field(stats, "avg_negativity_score")
-        if raw_avg_neg is None or (isinstance(raw_avg_neg, str) and not raw_avg_neg.strip()):
+        parsed_avg_neg: Optional[float] = None
+        if raw_avg_neg is not None and not isinstance(raw_avg_neg, bool) and not (isinstance(raw_avg_neg, str) and not raw_avg_neg.strip()):
+            try:
+                cleaned_avg = raw_avg_neg.strip().replace(",", "") if isinstance(raw_avg_neg, str) else raw_avg_neg
+                f_avg = float(cleaned_avg)
+                if math.isfinite(f_avg):
+                    parsed_avg_neg = max(0.0, f_avg)
+                    if parsed_avg_neg == 0.0:
+                        parsed_avg_neg = 0.0
+            except (ValueError, TypeError, OverflowError):
+                parsed_avg_neg = None
+
+        if parsed_avg_neg is None:
             neg_scores: List[float] = []
             for r in reports:
                 ns = _first_non_blank_raw(r, "negativity_score", "sentiment_score")
@@ -600,9 +624,7 @@ class ReportGenerator:
             else:
                 avg_negativity = 0.0
         else:
-            avg_negativity = max(0.0, _safe_float_val(raw_avg_neg, 0.0))
-            if avg_negativity == 0.0:
-                avg_negativity = 0.0
+            avg_negativity = parsed_avg_neg
 
         # Category aggregation
         category_counts: Dict[str, int] = {}
@@ -697,6 +719,7 @@ class ReportGenerator:
 
             parsed_dsi: Optional[float] = None
             dsi = _get_field(rec, "severity_index")
+            dsi = getattr(dsi, "value", dsi)
             if dsi is not None and not isinstance(dsi, bool) and not (isinstance(dsi, str) and not dsi.strip()):
                 if isinstance(dsi, str):
                     dsi_upper = dsi.strip().upper()
@@ -713,6 +736,7 @@ class ReportGenerator:
 
             if parsed_dsi is None:
                 sev_raw = _get_field(rec, "severity")
+                sev_raw = getattr(sev_raw, "value", sev_raw)
                 if sev_raw is not None and not isinstance(sev_raw, bool) and not (isinstance(sev_raw, str) and not sev_raw.strip()):
                     sev_str = str(sev_raw).strip().upper()
                     if sev_str in _SEVERITY_TIER_MAP:
@@ -739,8 +763,11 @@ class ReportGenerator:
             stat_dsi = _first_non_blank_raw(stats, "avg_dsi", "mean_dsi")
             avg_dsi = _safe_float_val(stat_dsi, 0.0) if stat_dsi is not None else 0.0
         avg_dsi = max(0.0, avg_dsi)
-        if abs(round(avg_dsi, 2)) == 0.0:
-            avg_dsi = 0.0
+        try:
+            if abs(round(avg_dsi, 2)) == 0.0:
+                avg_dsi = 0.0
+        except (ValueError, TypeError, OverflowError):
+            pass
 
         lines = [
             "# EV 결함 및 품질 빅데이터 통계 분석 보고서",

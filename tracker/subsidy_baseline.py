@@ -87,9 +87,19 @@ DEFAULT_ALERT_THRESHOLDS: Dict[str, AlertThresholdConfig] = {
 
 
 _RE_PLAIN_INT = re.compile(r"^[+-]?\d+$")
+_RE_FIXED_DECIMAL = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)$")
 _DEC_ZERO = Decimal(0)
 _DEC_TIER_1 = Decimal(55_000_000)
 _DEC_TIER_2 = Decimal(85_000_000)
+
+
+def _round_half_even_ratio(numerator: int, denominator: int) -> int:
+    """Compute round_half_even(numerator / denominator) using exact integer arithmetic."""
+    q, rem = divmod(numerator, denominator)
+    twice_rem = 2 * rem
+    if twice_rem > denominator or (twice_rem == denominator and (q & 1)):
+        q += 1
+    return q
 
 
 def _safe_int_val(val: Any, default: int = 0) -> int:
@@ -113,6 +123,14 @@ def _safe_int_val(val: Any, default: int = 0) -> int:
             try:
                 return int(val)
             except (ValueError, OverflowError):
+                return default
+        if _RE_FIXED_DECIMAL.match(val):
+            try:
+                d = Decimal(val)
+                if not d.is_finite() or d.adjusted() > 4300:
+                    return default
+                return int(d)
+            except (InvalidOperation, ValueError, TypeError, OverflowError):
                 return default
     try:
         f = float(val)
@@ -199,6 +217,11 @@ def _coerce_non_negative_int(v: Any) -> int:
             if _RE_PLAIN_INT.match(v):
                 iv = int(v)
                 return iv if iv > 0 else 0
+            if _RE_FIXED_DECIMAL.match(v):
+                d = Decimal(v)
+                if not d.is_finite() or d <= _DEC_ZERO or d.adjusted() > 4300:
+                    return 0
+                return int(d)
         f = float(v)
         if math.isnan(f) or math.isinf(f) or f <= 0.0:
             return 0
@@ -231,23 +254,19 @@ def calculate_net_subsidy(
 
     if ratio == 1.0:
         effective_national = safe_model_nat
-    elif safe_model_nat < (1 << 52):
-        effective_national = int(round(safe_model_nat * ratio))
     else:
-        effective_national = round(Fraction(safe_model_nat, 2))
+        effective_national = _round_half_even_ratio(safe_model_nat, 2)
 
     if safe_max_nat > 0 and safe_model_nat > 0:
         if safe_model_nat >= safe_max_nat:
             if ratio == 1.0:
                 effective_local = safe_max_loc
-            elif safe_max_loc < (1 << 52):
-                effective_local = int(round(safe_max_loc * ratio))
             else:
-                effective_local = round(Fraction(safe_max_loc, 2))
+                effective_local = _round_half_even_ratio(safe_max_loc, 2)
         else:
             prod = safe_max_loc * safe_model_nat
             denom = safe_max_nat * 2 if ratio == 0.5 else safe_max_nat
-            effective_local = round(Fraction(prod, denom))
+            effective_local = _round_half_even_ratio(prod, denom)
     else:
         effective_local = 0
     total_subsidy = effective_national + effective_local
@@ -734,11 +753,14 @@ def _calc_model_regional_samples(base_price: int, national_sub: int) -> Dict[str
     }
 
     samples = {}
-    ratio = min(1.0, max(0.0, national_sub / PASSENGER_NATIONAL_CAP_KRW)) if PASSENGER_NATIONAL_CAP_KRW > 0 else 0.0
+    if PASSENGER_NATIONAL_CAP_KRW > 0 and national_sub > 0:
+        ratio = min(Fraction(1), Fraction(national_sub, PASSENGER_NATIONAL_CAP_KRW))
+    else:
+        ratio = Fraction(0)
 
     for reg_key, max_local in regional_max_caps.items():
         # Local subsidy scales proportionally with national subsidy / national cap
-        local_sub = int(round(max_local * ratio, -4))
+        local_sub = int(round((Fraction(max_local) * ratio) / 10_000)) * 10_000
         tot_sub = national_sub + local_sub
         net_price = max(0, base_price - tot_sub)
         samples[reg_key] = {

@@ -26,6 +26,9 @@ import SubsidyErrorBoundary from '@/components/subsidy/SubsidyErrorBoundary';
 import SubsidyBadge from '@/components/subsidy/SubsidyBadge';
 import SubsidyProgressBar from '@/components/subsidy/SubsidyProgressBar';
 
+// Pure Helper: Isomorphic layout effect to avoid SSR React warnings while preserving client-side caret sync
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 // Pure Helper: Safe own-property lookup to prevent prototype pollution / prototype chain lookups
 const hasOwn = (obj: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
@@ -598,17 +601,21 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
     initialData?.regions?.[0]?.region_id || 'KR-11'
   );
 
-  // Sync selectedModelId and selectedRegionId on query param navigation
+  // Sync selectedModelId and selectedRegionId on query param navigation (only when matched in catalog)
   useEffect(() => {
     if (urlModel) {
       const matchedModel = getModelByIdFromList(initialData?.popular_models_matrix, urlModel);
       const canonical = matchedModel?.model_id || matchedModel?.name_ko;
-      setSelectedModelId(canonical || urlModel);
+      if (canonical) {
+        setSelectedModelId(canonical);
+      }
     }
     if (urlRegion) {
       const matchedRegion = getRegionByIdFromList(initialData?.regions, urlRegion);
       const canonical = matchedRegion?.region_id || matchedRegion?.iso_code || matchedRegion?.name_ko;
-      setSelectedRegionId(canonical || urlRegion);
+      if (canonical) {
+        setSelectedRegionId(canonical);
+      }
     }
   }, [urlModel, urlRegion, initialData?.popular_models_matrix, initialData?.regions]);
 
@@ -882,7 +889,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
       {/* Skip Navigation for Keyboard Accessibility */}
       <a
         href="#subsidy-calculator"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2.5 focus:min-h-[44px] focus:inline-flex focus:items-center focus:bg-amber-400 focus:text-slate-950 focus:font-bold focus:rounded-xl focus:shadow-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 transition"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[60] focus:px-4 focus:py-2.5 focus:min-h-[44px] focus:inline-flex focus:items-center focus:bg-amber-400 focus:text-slate-950 focus:font-bold focus:rounded-xl focus:shadow-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 transition"
       >
         보조금 계산기로 건너뛰기
       </a>
@@ -908,7 +915,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
         <h2 id="filter-controls-heading" className="sr-only">지자체 검색 및 정렬 제어판</h2>
         <div className="flex flex-wrap items-center justify-between gap-4">
           {/* Vehicle Category Selector */}
-          <div role="tablist" aria-label="차종 카테고리 선택" className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 text-xs sm:text-sm font-semibold">
+          <div role="tablist" aria-label="차종 카테고리 선택" className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-500 text-xs sm:text-sm font-semibold">
             {CATEGORY_TABS.map((cat, idx) => {
               const isSelected = selectedCategory === cat.id;
               return (
@@ -1021,7 +1028,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
                 }
               }}
               aria-label="지자체 정렬 방식"
-              className="py-2.5 px-3 min-h-[44px] rounded-xl bg-slate-950 border border-slate-500 text-slate-200 text-xs sm:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer font-medium"
+              className="w-full md:w-auto max-w-full py-2.5 px-3 min-h-[44px] rounded-xl bg-slate-950 border border-slate-500 text-slate-200 text-xs sm:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 cursor-pointer font-medium"
             >
               <option value="DEPLETION_DESC">소진율 높은 순 (마감임박)</option>
               <option value="DEPLETION_ASC">소진율 낮은 순 (신청여유)</option>
@@ -1078,7 +1085,7 @@ export default function SubsidyTrackerClient({ initialData }: SubsidyTrackerClie
             <div
               role="group"
               aria-label="지역 데이터 보기 방식 선택"
-              className="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs"
+              className="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-500 text-xs"
             >
               <button
                 type="button"
@@ -1392,7 +1399,7 @@ const RegionCard = React.memo(function RegionCard({
             showDetails={true}
           />
           <div className="sr-only">
-            잔여 <strong>{safeRemaining.toLocaleString()}</strong> / {announcedUnits.toLocaleString()}대 (출고 대기: {pendingUnits.toLocaleString('ko-KR')}대)
+            잔여 <strong>{safeRemaining.toLocaleString('ko-KR')}</strong> / {announcedUnits.toLocaleString('ko-KR')}대 (출고 대기: {pendingUnits.toLocaleString('ko-KR')}대)
           </div>
         </div>
 
@@ -1724,7 +1731,7 @@ const SubsidyCalculator = React.memo(function SubsidyCalculator({
     [customMsrpInput, parsedCustomMsrp]
   );
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const targetDigits = pendingMsrpCaretDigitsRef.current;
     if (targetDigits === null) return;
     pendingMsrpCaretDigitsRef.current = null;

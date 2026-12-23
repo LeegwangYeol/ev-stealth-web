@@ -102,12 +102,20 @@ function ClientTimestampBase({
     if (!effectiveIso) {
       return { formattedText: safeFallback, validIso: undefined };
     }
+    const parseCandidate = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(effectiveIso)
+      ? effectiveIso.replace(/\s+/, 'T')
+      : effectiveIso;
+    const hasExplicitTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(parseCandidate);
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(parseCandidate);
     try {
-      const date = new Date(effectiveIso);
+      const date = new Date(parseCandidate);
       if (!isNaN(date.getTime())) {
         const iso = date.toISOString();
         if (!mounted) {
-          return { formattedText: fallbackText, validIso: iso };
+          return {
+            formattedText: fallbackText,
+            validIso: hasExplicitTimezone || isDateOnly ? iso : undefined,
+          };
         }
         try {
           if (format === 'date') {
@@ -132,7 +140,7 @@ function ClientTimestampBase({
   return (
     <time
       dateTime={validIso || undefined}
-      title={displayText}
+      title={displayText || undefined}
       className={className}
       suppressHydrationWarning
     >

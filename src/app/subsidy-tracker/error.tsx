@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, startTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface SubsidyErrorProps {
   error: Error & { digest?: string };
@@ -14,6 +15,7 @@ interface SubsidyErrorProps {
  */
 export default function SubsidyTrackerError({ error, reset }: SubsidyErrorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     console.error('Unhandled Subsidy Tracker route error:', error);
@@ -22,9 +24,14 @@ export default function SubsidyTrackerError({ error, reset }: SubsidyErrorProps)
 
   const handleRetry = () => {
     try {
-      startTransition(() => {
-        reset();
-      });
+      if (typeof reset === 'function') {
+        startTransition(() => {
+          router.refresh();
+          reset();
+        });
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
     } catch {
       if (typeof window !== 'undefined') {
         window.location.reload();
@@ -71,9 +78,9 @@ export default function SubsidyTrackerError({ error, reset }: SubsidyErrorProps)
             17개 광역시도 지자체 보조금 접수 데이터 동기화 과정에서 일시적인 지연이나 오류가 발생했습니다.
             저장된 기준 데이터로 안전하게 다시 로드할 수 있습니다.
           </p>
-          {error?.digest && (
+          {typeof error?.digest === 'string' && error.digest.trim().length > 0 && (
             <p className="text-xs text-slate-300 font-mono pt-1">
-              오류 참조 코드: <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-700">{error.digest}</span>
+              오류 참조 코드: <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-700 break-all">{error.digest}</span>
             </p>
           )}
         </div>
@@ -105,7 +112,7 @@ export default function SubsidyTrackerError({ error, reset }: SubsidyErrorProps)
           </Link>
         </div>
 
-        <div className="pt-4 border-t border-slate-800/80 text-xs text-slate-300 flex flex-wrap justify-center gap-3">
+        <nav aria-label="주요 서비스 바로가기" className="pt-4 border-t border-slate-800/80 text-xs text-slate-300 flex flex-wrap justify-center gap-3">
           <Link
             href="/depreciation-calculator"
             prefetch={true}
@@ -127,7 +134,7 @@ export default function SubsidyTrackerError({ error, reset }: SubsidyErrorProps)
           >
             <span aria-hidden="true">🚨</span> 통합 리콜 현황
           </Link>
-        </div>
+        </nav>
       </div>
     </div>
   );

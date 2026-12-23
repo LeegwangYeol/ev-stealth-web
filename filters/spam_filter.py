@@ -117,7 +117,7 @@ _RE_BOUNDED_CATEGORY_KEYWORDS: Dict[str, re.Pattern[str]] = {
     "v2l": re.compile(r"(?<![a-zA-Z0-9])v2l(?![a-zA-Z])", re.IGNORECASE),
     "12v": re.compile(r"(?<![a-zA-Z0-9])12v(?![a-zA-Z0-9])", re.IGNORECASE),
 }
-_RE_DEFECT_HAJA: re.Pattern[str] = re.compile(r"(?<![가-힣])하자(?!마자|고|면)")
+_RE_DEFECT_HAJA: re.Pattern[str] = re.compile(r"(?<![가-힣])하자(?!마자|고|면|는데|니까|며|면서|더라|던|더니|니(?![가-힣]))")
 _RE_GLASS_KEYWORD: re.Pattern[str] = re.compile(r"(?<![불자])유리(?!하|한|할|해|함|히)")
 _BOUNDED_FINANCIAL_REGEXES: Dict[str, re.Pattern[str]] = {
     "주가": re.compile(r"(?<![가-힣])주가|(?:(?<=[가-힣]{2})차|(?![차입거자])[가-힣])주가"),
@@ -242,7 +242,7 @@ COMMERCIAL_SPAM_KEYWORDS: Tuple[str, ...] = (
 
 # Affiliate / referral codes and links
 AFFILIATE_REGEXES: List[re.Pattern[str]] = [
-    re.compile(r"(?:리퍼럴|레퍼럴|추천인|초대)\s*(?:코드|링크|아이디|프로모션|주소|입력|혜택)\b", re.IGNORECASE),
+    re.compile(r"(?:리퍼럴|레퍼럴|추천인|초대)\s*(?:코드|링크|아이디|프로모션|주소|입력|혜택)(?![a-zA-Z0-9])", re.IGNORECASE),
     re.compile(r"(?:할인|프로모션|쿠폰)\s*(?:코드|번호)\s*(?:[:：]\s*)?[A-Za-z0-9_\-]{4,}", re.IGNORECASE),
     re.compile(r"\b(?:ts\.la|coupa\.ng)/[a-zA-Z0-9_\-]+", re.IGNORECASE),
     re.compile(r"\blink\.coupang\.com\b", re.IGNORECASE),
@@ -573,14 +573,20 @@ class SpamFilter:
             if spam_term in text_str or spam_term.lower() in text_lower:
                 return True, f"Commercial advertisement spam detected: {spam_term}"
 
+        has_hard_illicit: Optional[bool] = None
         for pattern in self.commercial_spam_regexes:
             m = pattern.search(text_str) or (pattern.search(url_str) if url_str else None)
             if m:
                 matched_expr = m.group(0)
-                is_hard_illicit = (pattern in self.hard_illicit_regex_set) or any(
-                    regex.search(text_str) or (regex.search(url_str) if url_str else None)
-                    for regex in HARD_ILLICIT_REGEXES
-                )
+                if pattern in self.hard_illicit_regex_set:
+                    is_hard_illicit = True
+                else:
+                    if has_hard_illicit is None:
+                        has_hard_illicit = any(
+                            regex.search(text_str) or (regex.search(url_str) if url_str else None)
+                            for regex in HARD_ILLICIT_REGEXES
+                        )
+                    is_hard_illicit = has_hard_illicit
                 if not is_hard_illicit and is_owner_complaint:
                     # Protect genuine owner complaint from promotional broker regex false positive
                     continue

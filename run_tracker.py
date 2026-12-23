@@ -558,16 +558,16 @@ def sync_defect_reports(
 
             target_paths: List[Path] = []
             try:
-                source_resolved = str(Path(source_path).resolve())
-            except (OSError, RuntimeError):
+                source_resolved = str(_resolve_leaf_target(Path(source_path)))
+            except (OSError, RuntimeError, ValueError):
                 source_resolved = str(Path(source_path).absolute())
             seen_target_abs: Set[str] = {source_resolved}
             for p in known_paths:
                 if external_web_only and p == root_reports_path:
                     continue
                 try:
-                    resolved_p = str(Path(p).resolve())
-                except (OSError, RuntimeError):
+                    resolved_p = str(_resolve_leaf_target(Path(p)))
+                except (OSError, RuntimeError, ValueError):
                     resolved_p = str(Path(p).absolute())
                 is_explicit_web_target = (web_dir is not None and p == web_reports_path)
                 is_explicit_root_target = (root_dir is not None and p == root_reports_path)
@@ -828,6 +828,9 @@ def auto_heal_mirrored_parity(repo_root: Optional[Union[str, Path]] = None) -> L
                         d = fp.parent
                         if _is_leaf_symlink(fp):
                             logger.warning("Auto-heal parity skipping symlink target: %s", fp)
+                            continue
+                        if fp.exists() and not fp.is_file():
+                            logger.warning("Auto-heal parity skipping non-regular target: %s", fp)
                             continue
                         if not fp.exists() or hashes.get(fp) != auth_hash:
                             temp_name: Optional[str] = None

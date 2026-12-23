@@ -222,9 +222,10 @@ class TestSubsidyModelsAndReportGeneratorAudit(unittest.TestCase):
         # Region lookups
         self.assertEqual(snapshot.get_region("KR-11"), r_seoul)
         self.assertEqual(snapshot.get_region("서울특별시"), r_seoul)
-        self.assertEqual(snapshot.get_region("seoul"), None)
+        self.assertEqual(snapshot.get_region("seoul"), r_seoul)
         self.assertEqual(snapshot.get_region("KR-27"), r_daegu)
         self.assertIsNone(snapshot.get_region("KR-99"))
+        self.assertIsNone(snapshot.get_region("unknown-city"))
 
         # Model lookups
         self.assertEqual(snapshot.get_model("ioniq5_std"), m_ioniq5)

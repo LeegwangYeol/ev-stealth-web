@@ -105,7 +105,7 @@ const FaqItemRow = memo(function FaqItemRow({
   onKeyDown,
 }: FaqItemRowProps) {
   return (
-    <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 overflow-hidden transition">
+    <div className="rounded-2xl border border-slate-500 bg-slate-900 overflow-hidden transition">
       <h3>
         <button
           id={`faq-btn-${item.id}`}
@@ -139,7 +139,7 @@ const FaqItemRow = memo(function FaqItemRow({
         role="region"
         aria-labelledby={`faq-btn-${item.id}`}
         hidden={!isOpen}
-        className={`${!isOpen ? 'hidden' : ''} px-4 sm:px-5 pb-4 pt-1 border-t border-slate-800/60 bg-slate-950/40`}
+        className={`${!isOpen ? 'hidden' : ''} px-4 sm:px-5 pb-4 pt-1 border-t border-slate-700 bg-slate-950/80`}
       >
         {item.answer}
       </div>

@@ -795,8 +795,9 @@ export function calculateKPIs(
       topModelName = model;
     }
   });
+  const safeTopModelName = maskSensitiveData(topModelName) || '미상 모델';
   const topModelDisplay = totalFiltered > 0 && maxModelCount > 0
-    ? `${topModelName} (${maxModelCount}건)`
+    ? `${safeTopModelName} (${maxModelCount}건)`
     : '해당 없음 (0건)';
 
   // Calculate top community platform with prototype-safe Map
@@ -830,8 +831,9 @@ export function calculateKPIs(
               : topPlatformKey.includes('reddit')
                 ? '레딧'
                 : topPlatformKey;
+  const safePlatformName = maskSensitiveData(platformNameKo) || '기타';
   const topPlatformDisplay = totalFiltered > 0
-    ? `${platformNameKo} (${platformRatio}%)`
+    ? `${safePlatformName} (${platformRatio}%)`
     : '해당 없음 (0%)';
 
   const totalScraped = existingStats?.total_scraped ?? (totalFiltered * 7);
