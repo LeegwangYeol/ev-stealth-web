@@ -644,6 +644,7 @@ export default function DepreciationCalculatorClient({
 
   // Keyboard navigation for Brand Tabs (WAI-ARIA APG pattern)
   const handleBrandTabKeyDown = useCallback((e: React.KeyboardEvent, currentIndex: number) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const count = brands.length;
     if (count === 0) return;
     let nextIndex = -1;
@@ -678,6 +679,7 @@ export default function DepreciationCalculatorClient({
       pageStep: number,
       setter: (val: number) => void
     ) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       let nextVal = currentVal;
       if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
         e.preventDefault();

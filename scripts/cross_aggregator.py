@@ -621,7 +621,11 @@ class CrossAggregator:
                 "chi2_statistic": chi2_plat,
                 "degrees_of_freedom": dof_plat,
                 "p_value": p_val_plat,
-                "interpretation": "플랫폼 간 감성 분포의 통계적 이질성(Heterogeneity)이 유의수준 5%에서 검정됨.",
+                "interpretation": (
+                    "플랫폼 간 감성 분포의 통계적 이질성(Heterogeneity)이 유의수준 5%에서 검정됨."
+                    if p_val_plat <= 0.05
+                    else "플랫폼 간 감성 분포의 차이가 유의수준 5%에서 통계적으로 유의하지 않음 (p > 0.05)."
+                ),
             },
             "category_segment": {
                 "categories": categories,
@@ -630,7 +634,11 @@ class CrossAggregator:
                 "chi2_statistic": chi2_cat,
                 "degrees_of_freedom": dof_cat,
                 "p_value": p_val_cat,
-                "interpretation": "승용 vs 상용 차종별 결함 카테고리 집중도 차이가 통계적으로 유의미함.",
+                "interpretation": (
+                    "승용 vs 상용 차종별 결함 카테고리 집중도 차이가 통계적으로 유의미함."
+                    if p_val_cat <= 0.05
+                    else "승용 vs 상용 차종별 결함 카테고리 집중도 차이가 유의수준 5%에서 통계적으로 유의하지 않음 (p > 0.05)."
+                ),
             },
             "brand_category": {
                 "brand_families": brand_families,
@@ -639,7 +647,11 @@ class CrossAggregator:
                 "chi2_statistic": chi2_brand_cat,
                 "degrees_of_freedom": dof_brand_cat,
                 "p_value": p_val_brand_cat,
-                "interpretation": "브랜드별 결함 발생 유형(주차, 충전, 우천주행, 등판)의 통계적 고유성이 입증됨.",
+                "interpretation": (
+                    "브랜드별 결함 발생 유형(주차, 충전, 우천주행, 등판)의 통계적 고유성이 입증됨."
+                    if p_val_brand_cat <= 0.05
+                    else "브랜드별 결함 발생 유형 분포 차이가 유의수준 5%에서 통계적으로 유의하지 않음 (p > 0.05)."
+                ),
             },
             "brand_sentiment": {
                 "brand_families": brand_families,
@@ -648,7 +660,11 @@ class CrossAggregator:
                 "chi2_statistic": chi2_brand_sent,
                 "degrees_of_freedom": dof_brand_sent,
                 "p_value": p_val_brand_sent,
-                "interpretation": "브랜드 패밀리 간 유저 감성 독성(Toxicity) 및 극단 부정 비율의 유의미한 편차 확인.",
+                "interpretation": (
+                    "브랜드 패밀리 간 유저 감성 독성(Toxicity) 및 극단 부정 비율의 유의미한 편차 확인."
+                    if p_val_brand_sent <= 0.05
+                    else "브랜드 패밀리 간 유저 감성 분포 편차가 유의수준 5%에서 통계적으로 유의하지 않음 (p > 0.05)."
+                ),
             }
         }
 
@@ -712,15 +728,48 @@ class CrossAggregator:
 
         dof = (num_rows - 1) * (num_cols - 1)
 
-        # Standard approximation for p-value based on critical values
-        if chi2_stat > 20.0:
-            p_val = 0.001
-        elif chi2_stat > 10.0:
-            p_val = 0.01
-        elif chi2_stat > 5.99:
-            p_val = 0.05
+        # Compute exact upper-tail p-value Q(dof / 2, chi2_stat / 2) via regularized incomplete gamma
+        if chi2_stat <= 0.0 or dof <= 0:
+            p_val = 1.0
         else:
-            p_val = 0.20
+            a = dof / 2.0
+            x = chi2_stat / 2.0
+            log_prefactor = -x + a * math.log(x) - math.lgamma(a)
+            if x < a + 1.0:
+                ap = a
+                summ = 1.0 / a
+                delta = summ
+                for _ in range(1000):
+                    ap += 1.0
+                    delta *= x / ap
+                    summ += delta
+                    if abs(delta) <= abs(summ) * 1e-15:
+                        break
+                p_lower = summ * math.exp(log_prefactor)
+                q_val = 1.0 - p_lower
+            else:
+                tiny = 1e-300
+                b = x + 1.0 - a
+                c = 1.0 / tiny
+                d = 1.0 / b if abs(b) > tiny else 1.0 / tiny
+                h = d
+                for i in range(1, 1000):
+                    an = -i * (i - a)
+                    b += 2.0
+                    d = an * d + b
+                    if abs(d) < tiny:
+                        d = tiny
+                    c = b + an / c
+                    if abs(c) < tiny:
+                        c = tiny
+                    d = 1.0 / d
+                    delta = d * c
+                    h *= delta
+                    if abs(delta - 1.0) <= 1e-15:
+                        break
+                q_val = h * math.exp(log_prefactor)
+            q_clamped = max(0.0, min(1.0, q_val))
+            p_val = (round(q_clamped, 6) + 0.0) if (q_clamped == 0.0 or q_clamped >= 1e-6) else float(f"{q_clamped:.3e}")
 
         return (round(chi2_stat, 3) + 0.0), dof, p_val
 

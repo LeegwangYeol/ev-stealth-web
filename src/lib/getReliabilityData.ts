@@ -253,6 +253,44 @@ export function getReliabilityTrendsData(): ReliabilityTrendsDatabase {
                     .filter((m): m is ModelReliability => isPlainRecord(m))
                     .map((m) => {
                       const modelBrandId = typeof m.brand_id === 'string' ? m.brand_id.trim() : '';
+                      const yearEvaluations = Array.isArray(m.year_evaluations)
+                        ? m.year_evaluations
+                            .filter((y): y is YearEvaluation => isPlainRecord(y))
+                            .map((y) => {
+                              const parsedYear = parseFiniteNumber(y.year);
+                              const parsedIncident = parseFiniteNumber(y.incident_rate);
+                              return {
+                                ...copySafeOwnFields(y),
+                                year: parsedYear !== null ? Math.floor(parsedYear) + 0 : 0,
+                                verdict: sanitizeVerdict(y.verdict),
+                                dsi_score: normalizeReliabilityScore(y.dsi_score, 50.0),
+                                incident_rate:
+                                  parsedIncident !== null
+                                    ? Math.max(0, Math.min(100, parsedIncident)) + 0
+                                    : 0,
+                                primary_defect:
+                                  typeof y.primary_defect === 'string' ? y.primary_defect : '',
+                                estimated_repair_cost:
+                                  typeof y.estimated_repair_cost === 'string'
+                                    ? y.estimated_repair_cost
+                                    : '',
+                                chronic_symptoms: Array.isArray(y.chronic_symptoms)
+                                  ? y.chronic_symptoms.filter(
+                                      (s): s is string => typeof s === 'string'
+                                    )
+                                  : [],
+                                raw_quote: typeof y.raw_quote === 'string' ? y.raw_quote : '',
+                              };
+                            })
+                        : [];
+                      const avgDsi =
+                        yearEvaluations.length > 0
+                          ? normalizeReliabilityScore(
+                              yearEvaluations.reduce((sum, y) => sum + y.dsi_score, 0) /
+                                yearEvaluations.length,
+                              50.0
+                            )
+                          : normalizeReliabilityScore(m.avg_dsi, 50.0);
                       return {
                         ...copySafeOwnFields(m),
                         id: typeof m.id === 'string' ? m.id : '',
@@ -260,38 +298,9 @@ export function getReliabilityTrendsData(): ReliabilityTrendsDatabase {
                         segment: typeof m.segment === 'string' ? m.segment : '',
                         brand_id: modelBrandId ? modelBrandId : safeBrandId,
                         overall_grade: sanitizeGrade(m.overall_grade),
-                        avg_dsi: normalizeReliabilityScore(m.avg_dsi, 50.0),
+                        avg_dsi: avgDsi,
                         top_category: sanitizeCategoryKey(m.top_category),
-                        year_evaluations: Array.isArray(m.year_evaluations)
-                          ? m.year_evaluations
-                              .filter((y): y is YearEvaluation => isPlainRecord(y))
-                              .map((y) => {
-                                const parsedYear = parseFiniteNumber(y.year);
-                                const parsedIncident = parseFiniteNumber(y.incident_rate);
-                                return {
-                                  ...copySafeOwnFields(y),
-                                  year: parsedYear !== null ? Math.floor(parsedYear) + 0 : 0,
-                                  verdict: sanitizeVerdict(y.verdict),
-                                  dsi_score: normalizeReliabilityScore(y.dsi_score, 50.0),
-                                  incident_rate:
-                                    parsedIncident !== null
-                                      ? Math.max(0, Math.min(100, parsedIncident)) + 0
-                                      : 0,
-                                  primary_defect:
-                                    typeof y.primary_defect === 'string' ? y.primary_defect : '',
-                                  estimated_repair_cost:
-                                    typeof y.estimated_repair_cost === 'string'
-                                      ? y.estimated_repair_cost
-                                      : '',
-                                  chronic_symptoms: Array.isArray(y.chronic_symptoms)
-                                    ? y.chronic_symptoms.filter(
-                                        (s): s is string => typeof s === 'string'
-                                      )
-                                    : [],
-                                  raw_quote: typeof y.raw_quote === 'string' ? y.raw_quote : '',
-                                };
-                              })
-                          : [],
+                        year_evaluations: yearEvaluations,
                       };
                     })
                 : [],
@@ -312,23 +321,23 @@ export function getReliabilityTrendsData(): ReliabilityTrendsDatabase {
       return Number.isFinite(next) ? next : Number.MAX_VALUE;
     }, 0);
     const total_records_analyzed =
-      rawTotal !== null && rawTotal >= 0
-        ? Math.floor(rawTotal)
-        : brandReportsSum > 0
-          ? brandReportsSum
+      brands.length > 0 && brandReportsSum > 0
+        ? brandReportsSum
+        : rawTotal !== null && rawTotal >= 0
+          ? Math.floor(rawTotal)
           : 1280;
 
     const rawAvgDsi = parseFiniteNumber(rawMetaObj?.avg_industry_dsi);
     let avg_industry_dsi = 64.2;
-    if (rawAvgDsi !== null) {
-      avg_industry_dsi = normalizeReliabilityScore(rawAvgDsi, 64.2);
-    } else if (brands.length > 0) {
+    if (brands.length > 0) {
       const computedKpis = calculateReliabilityKPIsPure({
         metadata: { version: '1.0.0' },
         repair_cost_matrix: [],
         brands,
       });
       avg_industry_dsi = computedKpis.industryAvgDsi;
+    } else if (rawAvgDsi !== null) {
+      avg_industry_dsi = normalizeReliabilityScore(rawAvgDsi, 64.2);
     }
 
     const updatedAt =
@@ -353,16 +362,25 @@ export function getReliabilityTrendsData(): ReliabilityTrendsDatabase {
       : Array.isArray(data.defect_categories)
         ? data.defect_categories
         : [];
+    const aggregatedBrandCategories = brands.length > 0 ? aggregateCategoryComplaintCounts(brands) : {};
+    const hasBrandCategoryCounts = Object.values(aggregatedBrandCategories).some(
+      (entry) => entry && entry.count > 0
+    );
     const validCategories = rawCategories
       .filter(
         (c): c is DefectCategoryMetadata =>
           isPlainRecord(c) && typeof c.code === 'string' && c.code.trim().length > 0
       )
       .map((c) => {
-        const share = parseFiniteNumber(c.industry_share_pct);
+        const sanitizedCode = sanitizeCategoryKey(c.code);
+        const computedShare =
+          hasBrandCategoryCounts && Object.prototype.hasOwnProperty.call(aggregatedBrandCategories, sanitizedCode)
+            ? aggregatedBrandCategories[sanitizedCode].percentage
+            : undefined;
+        const share = computedShare !== undefined ? computedShare : parseFiniteNumber(c.industry_share_pct);
         return {
           ...copySafeOwnFields(c),
-          code: sanitizeCategoryKey(c.code),
+          code: sanitizedCode,
           label_ko: typeof c.label_ko === 'string' ? c.label_ko : '',
           description: typeof c.description === 'string' ? c.description : '',
           icon_name: typeof c.icon_name === 'string' ? c.icon_name : 'AlertCircle',

@@ -17,6 +17,7 @@ import {
   verifyVinChecksum,
   getDistinctBrands,
   getModelsForBrand,
+  isModelMatchForCampaign,
   normalizeManufacturer,
   DEFAULT_RECALL_METADATA,
   sortRecallsByDate,
@@ -79,7 +80,7 @@ const REMEDY_METHOD_FILTERS = Object.freeze([
 ]);
 
 // Model year dropdown selection options (frozen module scope)
-const MODEL_YEAR_OPTIONS = Object.freeze([2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018]);
+const MODEL_YEAR_OPTIONS = Object.freeze([2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017]);
 
 // Frozen fallback collections (Zero-GC)
 const EMPTY_BATTERY_PROFILES: BatterySafetyProfile[] = Object.freeze([]) as unknown as BatterySafetyProfile[];
@@ -255,6 +256,42 @@ function resolveModelAndBrand(
       }
     }
 
+    const passesModelCollisionGuard = (queryVariant: string, candidateModel: string): boolean => {
+      if (typeof isModelMatchForCampaign === 'function') {
+        return isModelMatchForCampaign(queryVariant, candidateModel);
+      }
+      // Inline fallback when resolveModelAndBrand is extracted standalone in unit tests
+      const extractNums = (s: string) =>
+        s
+          .replace(/\b(?:19|20)\d{2}(?:my)?\b/gi, '')
+          .replace(/\b[24]wd\b/gi, '')
+          .replace(/(?<![0-9])\d+\s*세대(?![0-9])/g, '')
+          .replace(/\b\d+(?:\.\d+)?\s*kwh\b/gi, '')
+          .match(/\d+/g) || [];
+      const qNums = extractNums(queryVariant);
+      const cNums = extractNums(candidateModel);
+      if (qNums.length > 0 && cNums.length > 0 && qNums.join(',') !== cNums.join(',')) {
+        return false;
+      }
+      const tokensQ = queryVariant.toLowerCase().split(/[^a-z0-9가-힣]+/).filter(Boolean);
+      const tokensC = candidateModel.toLowerCase().split(/[^a-z0-9가-힣]+/).filter(Boolean);
+      for (const bare of tokensQ) {
+        if (!/^[a-z가-힣]+$/.test(bare)) continue;
+        for (const tok of tokensC) {
+          const m = tok.match(/^([a-z가-힣]+)(\d+)$/);
+          if (m && m[1] === bare) return false;
+        }
+      }
+      for (const bare of tokensC) {
+        if (!/^[a-z가-힣]+$/.test(bare)) continue;
+        for (const tok of tokensQ) {
+          const m = tok.match(/^([a-z가-힣]+)(\d+)$/);
+          if (m && m[1] === bare) return false;
+        }
+      }
+      return true;
+    };
+
     // 2. StartsWith match on model variant
     if (!matchedCandidate) {
       for (const v of variants) {
@@ -265,7 +302,11 @@ function resolveModelAndBrand(
             !resolvedBrand ||
             c.brand === resolvedBrand ||
             normalizeManufacturer(c.brand) === resolvedBrand;
-          return brandMatch && (cLower.startsWith(v) || v.startsWith(cLower));
+          return (
+            brandMatch &&
+            (cLower.startsWith(v) || v.startsWith(cLower)) &&
+            passesModelCollisionGuard(v, c.model)
+          );
         });
         if (matchedCandidate) break;
       }
@@ -281,7 +322,11 @@ function resolveModelAndBrand(
             !resolvedBrand ||
             c.brand === resolvedBrand ||
             normalizeManufacturer(c.brand) === resolvedBrand;
-          return brandMatch && (cLower.includes(v) || v.includes(cLower));
+          return (
+            brandMatch &&
+            (cLower.includes(v) || v.includes(cLower)) &&
+            passesModelCollisionGuard(v, c.model)
+          );
         });
         if (matchedCandidate) break;
       }
@@ -315,12 +360,15 @@ function resolveModelAndBrand(
       brandModels.find((m) => {
         if (!m || typeof m !== 'string') return false;
         const mLower = m.toLowerCase();
-        return (
+        const matchesPartial =
           mLower.startsWith(targetModelLower) ||
           targetModelLower.startsWith(mLower) ||
           mLower.includes(targetModelLower) ||
-          targetModelLower.includes(mLower)
-        );
+          targetModelLower.includes(mLower);
+        if (!matchesPartial) return false;
+        return typeof isModelMatchForCampaign === 'function'
+          ? isModelMatchForCampaign(resolvedModel!, m)
+          : true;
       });
     if (matchedBrandModel) {
       resolvedModel = matchedBrandModel;
@@ -355,7 +403,7 @@ function resolveAlignedBrandAndModel(
 }
 
 interface SearchParamsWatcherProps {
-  onSelectBrandModel: (brand: string, model: string, year?: number) => void;
+  onSelectBrandModel: (brand: string, model: string, year?: number, isCatalogued?: boolean) => void;
   onSelectVin?: (vin: string) => void;
   initialDatabase: RecallDatabase;
   availableBrands: string[];
@@ -405,18 +453,28 @@ function SearchParamsWatcher({
       availableBrands
     );
 
+    const cleanYearParam = yearParam ? yearParam.trim() : '';
+    const parsedYear = /^\d{4}$/.test(cleanYearParam) ? parseInt(cleanYearParam, 10) : undefined;
+    const validYear =
+      typeof parsedYear === 'number' && !isNaN(parsedYear) && MODEL_YEAR_OPTIONS.includes(parsedYear)
+        ? parsedYear
+        : undefined;
+
     if (resolved) {
-      const cleanYearParam = yearParam ? yearParam.trim() : '';
-      const parsedYear = /^\d{4}$/.test(cleanYearParam) ? parseInt(cleanYearParam, 10) : undefined;
-      const validYear =
-        typeof parsedYear === 'number' && !isNaN(parsedYear) && MODEL_YEAR_OPTIONS.includes(parsedYear)
-          ? parsedYear
-          : undefined;
+      const brandModels = getModelsForBrand(resolved.brand, initialDatabase);
+      const isCatalogued = brandModels.includes(resolved.model);
       onSelectBrandModel(
         resolved.brand,
         resolved.model,
-        validYear
+        validYear,
+        isCatalogued
       );
+    } else if (modelParam && /[a-zA-Z0-9가-힣]/.test(modelParam)) {
+      const cleanFallbackModel = modelParam.trim().slice(0, 200);
+      const fallbackBrand =
+        (brandParam ? resolveBrand(brandParam, availableBrands) || brandParam.trim().slice(0, 100) : '') ||
+        '미확인 브랜드';
+      onSelectBrandModel(fallbackBrand, cleanFallbackModel, validYear, false);
     }
   }, [searchParams, initialDatabase, availableBrands, onSelectBrandModel, onSelectVin]);
 
@@ -588,14 +646,16 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
 
   // Handler for query parameter auto-selection (?model=..., ?brand=...)
   const handleSelectFromParams = useCallback(
-    (brand: string, model: string, year?: number) => {
+    (brand: string, model: string, year?: number, isCatalogued = true) => {
       cancelPendingVinSearch();
       const aligned = resolveAlignedBrandAndModel(brand, model, availableBrands, initialDatabase);
       setSelectedBrand(aligned.brand);
       setSelectedModel(aligned.model);
       setSelectedYear(typeof year === 'number' && Number.isFinite(year) ? year : '');
       setActiveCheckerMode('MODEL');
-      const result = checkRecallsByModel(aligned.brand, aligned.model, year, initialDatabase);
+      const result = isCatalogued
+        ? checkRecallsByModel(aligned.brand, aligned.model, year, initialDatabase)
+        : checkRecallsByModel(brand || '미확인 브랜드', model, year, initialDatabase);
       setCheckResult(result);
       focusResultSection();
     },
@@ -1626,6 +1686,17 @@ export default function RecallPortalClient({ initialDatabase }: RecallPortalClie
                                 : 'ℹ️ 차대번호(VIN) 기준 제조사는 식별되었으나 세부 모델 정보가 데이터베이스에 매핑되지 않았습니다.'}
                             </span>
                           )}
+                          {checkResult.mode === 'MODEL' &&
+                            checkResult.decodedModel &&
+                            (!checkResult.decodedBrand ||
+                              !availableBrands.includes(checkResult.decodedBrand) ||
+                              !getModelsForBrand(checkResult.decodedBrand, initialDatabase).includes(
+                                checkResult.decodedModel
+                              )) && (
+                              <span className="block text-sky-200 text-xs font-semibold mb-1">
+                                ℹ️ 조회하신 차종({checkResult.decodedModel})은 리콜·배터리 데이터베이스에 등록된 결함 이력이 없는 미등록(0건) 차종입니다.
+                              </span>
+                            )}
                           {checkResult.hasFireRisk
                             ? '배터리 열폭주 화재 위험 또는 정부 특별 안전점검 대상 모델입니다. 즉시 완충 한도 설정 및 공식 서비스센터 점검을 완료하십시오.'
                             : checkResult.hasPowerLoss

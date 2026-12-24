@@ -306,8 +306,11 @@ export function loadChecklistFromStorage(defaultItems: ChecklistItem[]): Checkli
             // Ignore cleanup errors
           }
         } else {
+          lastStorageError = null;
           return parseParsedChecklistState(parsedSession, defaultItems);
         }
+      } else if (lastStorageError === 'unavailable') {
+        lastStorageError = null;
       }
     }
   } catch (e) {

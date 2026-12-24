@@ -21,7 +21,7 @@ from __future__ import annotations
 from bisect import bisect_right
 import math
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 import unicodedata
 
 from filters.slang_lexicon import (
@@ -962,8 +962,17 @@ class DefectClassifier:
         delims = raw_split[1::2][:499]
         expanded_clauses: List[str] = []
         preceded_by_comma: List[bool] = []
+        truncated = len(RE_CLAUSE_SPLIT.split(text_str, maxsplit=501)) > 500
         for c_idx, raw_c in enumerate(clauses):
-            sub_clauses = self._expand_clauses([raw_c])
+            if not str(raw_c or "").strip():
+                continue
+            remaining_cap = 1000 - len(expanded_clauses)
+            if remaining_cap <= 0:
+                truncated = True
+                break
+            sub_clauses, sub_trunc = self._expand_clauses_with_truncation([raw_c], max_clauses=remaining_cap)
+            if sub_trunc:
+                truncated = True
             if not sub_clauses:
                 continue
             is_comma_bound = (
@@ -972,11 +981,9 @@ class DefectClassifier:
                 and delims[c_idx - 1].strip() == ","
             )
             for s_idx, sub_c in enumerate(sub_clauses):
-                if len(expanded_clauses) >= 1000:
-                    break
                 expanded_clauses.append(sub_c)
                 preceded_by_comma.append(is_comma_bound and s_idx == 0)
-            if len(expanded_clauses) >= 1000:
+            if sub_trunc:
                 break
 
         is_sarcastic = self._detect_sarcasm(text_str, _pre_sanitized=True)
@@ -991,22 +998,30 @@ class DefectClassifier:
         unique_token_budget = 5000
         clause_cache: Dict[str, Tuple[Set[str], Set[str]]] = {}
         evaluated_clauses: List[str] = []
-        truncated = len(RE_CLAUSE_SPLIT.split(text_str, maxsplit=501)) > 500
         for clause in expanded_clauses:
             cached_res = clause_cache.get(clause)
             if cached_res is not None:
                 c_neg, c_aff = cached_res
+                evaluated_clause_text = clause
             else:
                 clause_tokens = RE_TOKENS.findall(clause)
                 if unique_token_budget <= 0:
                     truncated = True
                     break
-                if len(clause_tokens) > unique_token_budget:
+                clause_trimmed = len(clause_tokens) > unique_token_budget
+                if clause_trimmed:
                     clause_tokens = clause_tokens[:unique_token_budget]
+                    truncated = True
+                    evaluated_clause_text = " ".join(clause_tokens)
+                else:
+                    evaluated_clause_text = clause
                 unique_token_budget -= len(clause_tokens)
-                c_neg, c_aff = self._detect_negated_defects_in_clause(clause_tokens, text_str=clause)
-                clause_cache[clause] = (c_neg, c_aff)
-            evaluated_clauses.append(clause)
+                c_neg, c_aff = self._detect_negated_defects_in_clause(
+                    clause_tokens, text_str=evaluated_clause_text
+                )
+                if not clause_trimmed:
+                    clause_cache[clause] = (c_neg, c_aff)
+            evaluated_clauses.append(evaluated_clause_text)
             clause_negated_list.append(set(c_neg))
             clause_affirmed_list.append(set(c_aff))
             for dw in c_neg:
@@ -1354,7 +1369,7 @@ class DefectClassifier:
                         break
 
             if ji_stem:
-                if self._is_defect_negating_ji_stem(
+                if not _is_hearsay_token(w_strip) and self._is_defect_negating_ji_stem(
                     ji_stem,
                     window[:j],
                     allow_emission_negation=allow_emission_negation,
@@ -1663,7 +1678,7 @@ class DefectClassifier:
             saw_affirmed = False
             for i, tok_lower in enumerate(tokens_lower):
                 if dw_lower == "하자":
-                    if not tok_lower.startswith("하자") or tok_lower.startswith(("하자마자", "하자고", "하자면")):
+                    if _RE_DEFECT_HAJA.search(tok_lower) is None:
                         continue
                 elif dw_lower == "고장":
                     if _RE_DEFECT_GOJANG.search(tok_lower) is None:
@@ -1673,6 +1688,19 @@ class DefectClassifier:
                         continue
                 elif dw_lower == "티캠":
                     if _RE_TCAM_KO.search(tok_lower) is None:
+                        continue
+                elif dw_lower == "iccu":
+                    if _RE_BOUNDED_ICCU.search(tok_lower) is None:
+                        continue
+                elif dw_lower == "메기":
+                    if _RE_MEGI.search(tok_lower) is None:
+                        continue
+                elif dw_lower == "밥솥":
+                    if "밥솥" not in tok_lower:
+                        continue
+                    if _RE_RICE_COOKER_APP.search(text_str) is not None and not any(
+                        cue in text_str for cue in _RICE_COOKER_ACOUSTIC_CUES
+                    ):
                         continue
                 elif dw_lower == "이음":
                     if "이음새" in tok_lower or not (dw_lower in tok_lower or tok_lower.startswith(dw_lower)):
@@ -1840,7 +1868,7 @@ class DefectClassifier:
                     and not tok.endswith(_persistent_ji_stems)
                     and (
                         nxt in ("안", "아님")
-                        or nxt.startswith("않")
+                        or (nxt.startswith("않") and not _is_hearsay_token(nxt))
                         or DefectClassifier._is_copula_negator_token(nxt)
                     )
                 ):
@@ -1849,6 +1877,7 @@ class DefectClassifier:
                     nxt.endswith(("지", "질", "진", "지는", "지도"))
                     and idx + 2 < n_toks
                     and clause_tokens[idx + 2].startswith(("않", "못"))
+                    and not _is_hearsay_token(clause_tokens[idx + 2])
                 ):
                     ji_stem = ""
                     for suf in ("지는", "지도", "지", "질", "진"):
@@ -1861,7 +1890,7 @@ class DefectClassifier:
                         allow_emission_negation=(neg_word in _SYMPTOM_EMISSION_DEFECTS),
                     ):
                         tok_negated = True
-                elif any(marker in nxt for marker in ("지않", "질않", "진않")):
+                elif any(marker in nxt for marker in ("지않", "질않", "진않")) and not _is_hearsay_token(nxt):
                     ji_stem = ""
                     for marker in ("지않", "질않", "진않"):
                         m_idx = nxt.find(marker)
@@ -1982,20 +2011,24 @@ class DefectClassifier:
                         return True
         return False
 
-    def _expand_clauses(self, clauses: List[str]) -> List[str]:
-        """Split clauses at mid-clause concessive connectives when trailing text exists."""
+    def _expand_clauses_with_truncation(
+        self, clauses: List[str], max_clauses: int = 1000
+    ) -> Tuple[List[str], bool]:
+        """Split clauses at mid-clause concessive connectives and report whether max_clauses capped expansion."""
         expanded_clauses: List[str] = []
+        was_truncated = False
         sorted_concs = (
             self._sorted_concessives
             if len(self.concessives) == len(self._sorted_concessives)
             else tuple(sorted(self.concessives, key=len, reverse=True))
         )
-        for raw_c in clauses:
+        for c_idx, raw_c in enumerate(clauses):
             c = str(raw_c or "").strip()
             if not c:
                 continue
             while c:
-                if len(expanded_clauses) >= 1000:
+                if len(expanded_clauses) >= max_clauses:
+                    was_truncated = True
                     break
                 best_end_idx = -1
                 best_pos = len(c) + 1
@@ -2027,9 +2060,16 @@ class DefectClassifier:
                 else:
                     expanded_clauses.append(c)
                     break
-            if len(expanded_clauses) >= 1000:
+            if len(expanded_clauses) >= max_clauses:
+                if not was_truncated and any(str(rc or "").strip() for rc in clauses[c_idx + 1 :]):
+                    was_truncated = True
                 break
-        return expanded_clauses
+        return expanded_clauses, was_truncated
+
+    def _expand_clauses(self, clauses: List[str]) -> List[str]:
+        """Split clauses at mid-clause concessive connectives when trailing text exists."""
+        expanded, _ = self._expand_clauses_with_truncation(clauses, max_clauses=1000)
+        return expanded
 
     def _calculate_polarity(
         self,
@@ -2270,6 +2310,26 @@ class DefectClassifier:
                 return True
         return False
 
+    _CATEGORY_SYMPTOM_KEYWORDS: FrozenSet[str] = frozenset({
+        "방전", "열폭주", "화재",
+        "급발진", "피쉬테일", "롤백", "밀림", "거북이", "고래소리", "회생제동 멀미",
+        "단차", "누수", "잡소리", "찌걱", "풍절음", "소음",
+        "블랙아웃", "먹통", "재부팅",
+        "전손", "통교체", "감가", "감가상각", "손해",
+    })
+    _NEUTRAL_COMPONENT_COMPOUNDS: FrozenSet[str] = frozenset({
+        "iccu", "bms", "tcam", "티캠", "전원공급장치",
+    })
+
+    @staticmethod
+    def _has_unnegated_operational_malfunction(text_str: str) -> bool:
+        """Return True if text_str contains an operational malfunction predicate not followed by '-지 않다'."""
+        for m in _RE_OPERATIONAL_MALFUNCTION.finditer(text_str):
+            tail = text_str[m.end():m.end() + 8]
+            if not re.match(r"^(?:지|질|진|지는|지도)\s*않", tail):
+                return True
+        return False
+
     def _category_has_unnegated_defect(
         self,
         text_str: str,
@@ -2286,12 +2346,32 @@ class DefectClassifier:
                 _matches_negated_defect_term(dw, e.term) for dw in neg_list
             ):
                 return True
+
+        has_op_malfunction = self._has_unnegated_operational_malfunction(text_str) if neg_list else False
+        covered_starts: List[int] = []
+        covered_ends: List[int] = []
         for phrase in _SORTED_COMPOUND_RULES.get(category, ()):
-            if _matches_compound_phrase(phrase, text_lower) and not self._is_phrase_negated(phrase, neg_list):
+            spans = _find_compound_match_spans(phrase, text_lower)
+            if not spans:
+                continue
+            if not _record_fresh_compound_spans(spans, covered_starts, covered_ends):
+                continue
+            if neg_list and phrase in self._NEUTRAL_COMPONENT_COMPOUNDS and not has_op_malfunction:
+                continue
+            if not self._is_phrase_negated(phrase, neg_list):
                 return True
+
+        has_neutral_kw = False
         for kw in CATEGORY_KEYWORD_MAP.get(category, ()):
-            if matches_category_keyword(category, kw, text_lower) and not self._is_phrase_negated(kw, neg_list):
+            if not matches_category_keyword(category, kw, text_lower):
+                continue
+            if self._is_phrase_negated(kw, neg_list):
+                continue
+            if not neg_list or kw.lower() in self._CATEGORY_SYMPTOM_KEYWORDS:
                 return True
+            has_neutral_kw = True
+        if has_neutral_kw and has_op_malfunction:
+            return True
         return False
 
     # -----------------------------------------------------------------

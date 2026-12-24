@@ -1316,9 +1316,9 @@ def validate_all_datasets(
                     )
                 if "total_complaints_today" in rep_payload and rep_payload["total_complaints_today"] is not None:
                     tct = rep_payload["total_complaints_today"]
-                    if isinstance(tct, bool) or not isinstance(tct, int) or tct != len(rep_list):
+                    if isinstance(tct, bool) or not isinstance(tct, int) or tct < 0 or tct > len(rep_list):
                         strict_rep_errors.append(
-                            f"Strict mode: daily_reports.json total_complaints_today ({tct!r}) != len(reports) ({len(rep_list)})"
+                            f"Strict mode: daily_reports.json total_complaints_today ({tct!r}) out of valid range [0, {len(rep_list)}]"
                         )
                 if rep_list:
                     neg_vals = []

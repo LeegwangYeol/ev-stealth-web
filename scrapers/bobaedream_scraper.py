@@ -197,7 +197,7 @@ class BobaedreamScraper:
                 encoded_kw = urllib.parse.quote(kw_str.encode("cp949", errors="replace"), safe="")
 
             search_url = f"{BOBAE_LIST_URL}?code={safe_code}&s_cate=&s_key={safe_s_key}&search={encoded_kw}&page={page}"
-            logger.info(f"Searching Bobaedream [{board_code}] for '{kw_str}' (Page {page})...")
+            logger.info(f"Searching Bobaedream [{clean_code}] for '{kw_str}' (Page {page})...")
 
             try:
                 status, text, raw = self.client.request(
@@ -209,28 +209,28 @@ class BobaedreamScraper:
                     read_timeout=self.read_timeout,
                 )
             except Exception as e:
-                logger.warning(f"Board search request error for [{board_code}] keyword '{keyword}' on page {page}: {e}")
+                logger.warning(f"Board search request error for [{clean_code}] keyword '{keyword}' on page {page}: {e}")
                 self._last_search_failed = True
                 break
 
             if status != 200 or not text:
-                logger.warning(f"Board search request failed for [{board_code}] keyword '{keyword}' on page {page}")
+                logger.warning(f"Board search request failed for [{clean_code}] keyword '{keyword}' on page {page}")
                 self._last_search_failed = True
                 break
 
-            items = self.parse_board_list(text, board_code)
+            items = self.parse_board_list(text, clean_code)
             if not items:
-                logger.info(f"No more items in [{board_code}] for '{keyword}' on page {page}")
+                logger.info(f"No more items in [{clean_code}] for '{keyword}' on page {page}")
                 break
 
             new_items = [it for it in items if not it.get("post_no") or it["post_no"] not in seen_nos]
             if not new_items:
-                logger.info(f"Page {page} of [{board_code}] repeated previously seen items. Halting loop.")
+                logger.info(f"Page {page} of [{clean_code}] repeated previously seen items. Halting loop.")
                 break
             seen_nos.update(it["post_no"] for it in new_items if it.get("post_no"))
             results.extend(new_items)
 
-        logger.info(f"Found {len(results)} items in Bobaedream [{board_code}] for '{keyword}'.")
+        logger.info(f"Found {len(results)} items in Bobaedream [{clean_code}] for '{keyword}'.")
         return results
 
     def parse_board_list(self, html_content: str, board_code: str) -> List[Dict[str, Any]]:
@@ -669,19 +669,58 @@ class BobaedreamScraper:
         if not comment_region:
             comment_region = body_html_region
 
-        unclosed_dd_mode = "</dd>" not in comment_region.lower()
-        if unclosed_dd_mode:
+        def _is_comment_dd(attrs: str) -> bool:
+            return bool(cmt_cls_re.search(attrs) or cmt_id_re.search(attrs))
+
+        dd_token_re = re.compile(r"<(/?)dd(?=[\s>/])", re.IGNORECASE)
+        dd_stack: List[Tuple[int, int, str, bool]] = []
+        closed_matches: List[Tuple[int, int, str]] = []
+        target_depth = 0
+        pos = 0
+        region_len = len(comment_region)
+        while pos < region_len:
+            dm = dd_token_re.search(comment_region, pos)
+            if not dm:
+                break
+            gt_idx = _find_tag_end(comment_region, dm.end())
+            if gt_idx == -1:
+                break
+            pos = gt_idx + 1
+            if dm.group(1):
+                if dd_stack:
+                    t_start, b_start, _t_attrs, is_target = dd_stack.pop()
+                    if is_target:
+                        target_depth = max(0, target_depth - 1)
+                        closed_matches.append((t_start, gt_idx + 1, comment_region[b_start : dm.start()]))
+            else:
+                attrs = comment_region[dm.end() : gt_idx]
+                if _is_self_closing_attrs(attrs):
+                    continue
+                is_target = _is_comment_dd(attrs) if target_depth == 0 else False
+                if is_target:
+                    target_depth += 1
+                dd_stack.append((dm.start(), gt_idx + 1, attrs, is_target))
+
+        has_unclosed_target_dd = any(entry[3] for entry in dd_stack)
+        if not has_unclosed_target_dd:
+            comment_matches = [inner for _, _, inner in closed_matches]
+        else:
+            closed_spans = [(cs, ce) for cs, ce, _ in closed_matches]
+            closed_starts = {cs for cs, _ in closed_spans}
             dd_dt_boundary_re = re.compile(
-                r"<(dd|dt)(?=[\s>/])|</dl\s*>|<footer(?=[\s>/])",
+                r"<(dd|dt)(?=[\s>/])|</(?:dd|dl)\s*>|<footer(?=[\s>/])",
                 re.IGNORECASE,
             )
             boundaries: List[Tuple[int, str, int, str]] = []
             pos = 0
-            region_len = len(comment_region)
             while pos < region_len:
                 bm = dd_dt_boundary_re.search(comment_region, pos)
                 if not bm:
                     break
+                if any(cs < bm.start() < ce for cs, ce in closed_spans):
+                    gt_skip = _find_tag_end(comment_region, bm.end())
+                    pos = (gt_skip + 1) if gt_skip != -1 else bm.end()
+                    continue
                 if bm.group(1) is None:
                     boundaries.append((bm.start(), "stop", bm.end(), ""))
                     pos = bm.end()
@@ -693,21 +732,20 @@ class BobaedreamScraper:
                 boundaries.append((bm.start(), bm.group(1).lower(), gt_idx + 1, attrs))
                 pos = gt_idx + 1
 
-            comment_matches = []
-            for idx, (_t_start, tag_kind, b_start, attrs) in enumerate(boundaries):
+            combined_matches: List[Tuple[int, str]] = [
+                (cs, inner) for cs, _, inner in closed_matches
+            ]
+            for idx, (t_start, tag_kind, b_start, attrs) in enumerate(boundaries):
+                if t_start in closed_starts:
+                    continue
                 if tag_kind != "dd" or _is_self_closing_attrs(attrs):
                     continue
-                if not (cmt_cls_re.search(attrs) or cmt_id_re.search(attrs)):
+                if not _is_comment_dd(attrs):
                     continue
                 end_idx = boundaries[idx + 1][0] if idx + 1 < len(boundaries) else region_len
-                comment_matches.append(comment_region[b_start:end_idx])
-        else:
-            comment_matches = extract_all_balanced_tag_contents(
-                comment_region,
-                "dd",
-                lambda attrs: bool(cmt_cls_re.search(attrs) or cmt_id_re.search(attrs)),
-                close_unclosed_at_next=False,
-            )
+                combined_matches.append((t_start, comment_region[b_start:end_idx]))
+            combined_matches.sort(key=lambda item: item[0])
+            comment_matches = [inner for _, inner in combined_matches]
 
         if not comment_matches and scoped_comments:
             comment_matches = extract_all_balanced_tag_contents(

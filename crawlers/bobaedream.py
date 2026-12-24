@@ -1506,13 +1506,22 @@ class BobaeDreamCrawler(BaseCrawler):
     def crawl_posts_by_keyword(
         self,
         keyword: str,
-        boards: Optional[List[str]] = None,
+        boards: Optional[Any] = None,
         max_pages: int = 1,
         limit: Optional[int] = None,
+        **kwargs: Any,
     ) -> List[Dict[str, Any]]:
         """
         Search across target boards (national, import, electric) for a given keyword.
         """
+        if isinstance(boards, (int, float)) and not isinstance(boards, bool):
+            if limit is None:
+                limit = int(boards)
+            boards = None
+
+        raw_pages = kwargs.get("pages")
+        eff_pages = raw_pages if (max_pages == 1 and raw_pages is not None) else max_pages
+
         eff_limit = _normalize_limit(limit)
         if eff_limit is not None and eff_limit <= 0:
             return []
@@ -1520,17 +1529,29 @@ class BobaeDreamCrawler(BaseCrawler):
         if isinstance(boards, str):
             target_boards = [boards]
         elif boards is not None:
-            target_boards = list(boards)
+            try:
+                target_boards = list(boards)
+            except TypeError:
+                target_boards = ["national", "import", "electric"]
         else:
             target_boards = ["national", "import", "electric"]
         all_posts: List[Dict[str, Any]] = []
         seen_keys: Set[Tuple[str, str]] = set()
+        search_kwargs: Dict[str, Any] = {}
+        if "s_key" in kwargs and isinstance(kwargs["s_key"], str):
+            search_kwargs["s_key"] = kwargs["s_key"]
 
         for board in target_boards:
             if not isinstance(board, str) or not board.strip():
                 continue
             remaining_limit = (eff_limit - len(all_posts)) if eff_limit is not None else None
-            board_posts = self.search_board(board, keyword, pages=max_pages, limit=remaining_limit)
+            board_posts = self.search_board(
+                board,
+                keyword,
+                pages=eff_pages,
+                limit=remaining_limit,
+                **search_kwargs,
+            )
             for p in board_posts:
                 pid = str(p.get("post_id") or "")
                 bcode = str(p.get("board_code") or board)

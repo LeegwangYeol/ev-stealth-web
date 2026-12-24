@@ -120,7 +120,10 @@ _RE_BOUNDED_CATEGORY_KEYWORDS: Dict[str, re.Pattern[str]] = {
 _RE_DEFECT_HAJA: re.Pattern[str] = re.compile(r"(?<![가-힣])하자(?!마자|고|면|는데|니까|며|면서|더라|던|더니|니(?![가-힣]))")
 _RE_GLASS_KEYWORD: re.Pattern[str] = re.compile(r"(?<![불자])유리(?!하|한|할|해|함|히)")
 _BOUNDED_FINANCIAL_REGEXES: Dict[str, re.Pattern[str]] = {
-    "주가": re.compile(r"(?<![가-힣])주가|(?:(?<=[가-힣]{2})차|(?![차입거자])[가-힣])주가"),
+    "주가": re.compile(
+        r"(?<![가-힣])주가"
+        r"|(?:(?<!전기)(?<!수소)(?<!내연)(?<!국산)(?<!수입)(?<!외제)(?<!중고)(?<!승용)(?<!화물)(?<!렌트)(?<!리스)(?<!영업)(?<!일반)(?<!소형)(?<!중형)(?<!대형)(?<!하이브리드)(?<!내연기관)(?<=[가-힣]{2})차|(?![차입거자])[가-힣])주가"
+    ),
     "매도": re.compile(r"(?<![가-힣])매도|풀매도"),
     "매수": re.compile(r"(?<![가-힣])매수|풀매수"),
     "실적": re.compile(r"(?<![현사])실적"),
@@ -142,6 +145,55 @@ def _matches_financial_term(term: str, text_str: str) -> bool:
     if pat is not None:
         return pat.search(text_str) is not None
     return term in text_str
+
+
+def _find_term_match_spans(
+    term: str,
+    text_str: str,
+    bounded_regexes: Optional[Dict[str, re.Pattern[str]]] = None,
+) -> List[Tuple[int, int]]:
+    """Return all (start, end) match spans for a dictionary term in text_str."""
+    if not term or not text_str:
+        return []
+    pat = bounded_regexes.get(term) if bounded_regexes is not None else None
+    if pat is not None:
+        return [m.span() for m in pat.finditer(text_str)]
+    spans: List[Tuple[int, int]] = []
+    tlen = len(term)
+    pos = 0
+    while True:
+        idx = text_str.find(term, pos)
+        if idx == -1:
+            break
+        spans.append((idx, idx + tlen))
+        pos = idx + tlen
+    return spans
+
+
+def _filter_non_subsumed_terms(
+    terms: Union[Tuple[str, ...], List[str]],
+    text_str: str,
+    bounded_regexes: Optional[Dict[str, re.Pattern[str]]] = None,
+) -> List[str]:
+    """Return matched terms while dropping shorter dictionary entries fully subsumed by longer matches."""
+    term_spans: List[Tuple[str, List[Tuple[int, int]]]] = []
+    for term in terms:
+        if not term:
+            continue
+        spans = _find_term_match_spans(term, text_str, bounded_regexes=bounded_regexes)
+        if spans:
+            term_spans.append((term, spans))
+    if len(term_spans) <= 1:
+        return [term for term, _ in term_spans]
+
+    covered: List[Tuple[int, int]] = []
+    kept: Set[str] = set()
+    for term, spans in sorted(term_spans, key=lambda item: len(item[0]), reverse=True):
+        fresh = [(s, e) for s, e in spans if not any(cs <= s and e <= ce for cs, ce in covered)]
+        if fresh:
+            kept.add(term)
+            covered.extend(fresh)
+    return [term for term, _ in term_spans if term in kept]
 
 
 def matches_category_keyword(category: str, keyword: str, text_lower: str) -> bool:
@@ -262,10 +314,10 @@ DEALER_PROMO_REGEXES: List[re.Pattern[str]] = [
 
 # Contact solicitation & direct messaging channels
 CONTACT_SPAM_REGEXES: List[re.Pattern[str]] = [
-    re.compile(r"(?:https?://)?open\.kakao\.com/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
-    re.compile(r"(?:https?://)?pf\.kakao\.com/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
-    re.compile(r"(?:https?://)?t\.me/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
-    re.compile(r"(?:https?://)?(?:bit\.ly|tinyurl\.com|me2\.do)/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
+    re.compile(r"(?:https?://|(?<![a-zA-Z0-9.-]))(?:www\.)?open\.kakao\.com/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
+    re.compile(r"(?:https?://|(?<![a-zA-Z0-9.-]))(?:www\.)?pf\.kakao\.com/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
+    re.compile(r"(?:https?://|(?<![a-zA-Z0-9.-]))(?:www\.)?t\.me/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
+    re.compile(r"(?:https?://|(?<![a-zA-Z0-9.-]))(?:www\.)?(?:bit\.ly|tinyurl\.com|me2\.do)/[a-zA-Z0-9_\-\./]+", re.IGNORECASE),
     re.compile(r"(?:카톡|텔레|라인|톡)\s*(?:아이디|ID|문의|상담|연락|주세요)\s*(?:[:：]\s*)?@?[a-zA-Z0-9_]{3,}", re.IGNORECASE),
     re.compile(r"010[-.\s]?\d{4}[-.\s]?\d{4}\s*(?:로\s*)?(?:문의|상담|연락|문자)\s*(?:주세요|바랍니다|환영|신청|대기|부탁|남겨|요망|가능)", re.IGNORECASE),
     re.compile(r"(?:문의|상담|연락처|상담처)\s*[:：]\s*010[-.\s]?\d{4}[-.\s]?\d{4}", re.IGNORECASE),
@@ -640,9 +692,11 @@ class SpamFilter:
         # -----------------------------------------------------------------
         # 4. Financial / Stock Market & Crypto Speculation
         # -----------------------------------------------------------------
-        matched_stock_terms = [
-            term for term in self.financial_terms if term and _matches_financial_term(term, text_str)
-        ]
+        matched_stock_terms = _filter_non_subsumed_terms(
+            self.financial_terms,
+            text_str,
+            bounded_regexes=_BOUNDED_FINANCIAL_REGEXES,
+        )
         if len(matched_stock_terms) >= 2:
             if is_owner_complaint:
                 pure_trading_terms = [
@@ -657,7 +711,7 @@ class SpamFilter:
         # -----------------------------------------------------------------
         # 5. Unrelated Political Discussions
         # -----------------------------------------------------------------
-        matched_political = [term for term in self.political_terms if term and term in text_str]
+        matched_political = _filter_non_subsumed_terms(self.political_terms, text_str)
         if len(matched_political) >= 2:
             if is_owner_complaint:
                 partisan_insults = [

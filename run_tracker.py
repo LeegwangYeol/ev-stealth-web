@@ -1039,18 +1039,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         logger.info("Initializing Autonomous EV Subsidy Tracker...")
         logger.info("Configuration: dry_run=%s, sync_web=%s, output=%s", args.dry_run, args.sync_web, args.output)
+        effective_quarantine = bool(getattr(args, "quarantine_corrupted", True) and not args.dry_run)
         tracker = SubsidyTracker(
             endpoint_url=args.endpoint,
             timeout_seconds=5.0,
             cache_fallback_path=args.output,
             validate_cache=args.validate_cache,
-            quarantine_corrupted=getattr(args, "quarantine_corrupted", True),
+            quarantine_corrupted=effective_quarantine,
         )
 
         payload, fallback_used = tracker.execute_tracking_cycle(
             mock_network_failure=args.mock_network,
             validate_cache=args.validate_cache,
-            quarantine_corrupted=getattr(args, "quarantine_corrupted", True),
+            quarantine_corrupted=effective_quarantine,
         )
 
         if not payload or not getattr(payload, "regions", None) or len(payload.regions) < 17:

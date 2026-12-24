@@ -1310,8 +1310,9 @@ class DefectTracker:
                         res = self.pipeline.run(
                             sources="all",
                             limit=10,
+                            output_path=str(root_path),
                             sync_web=True,
-                            web_dir=web_dir,
+                            web_dir=str(web_path.parent),
                             dry_run=dry_run,
                         )
                         if isinstance(res, dict):

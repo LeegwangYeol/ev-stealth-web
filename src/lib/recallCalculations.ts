@@ -526,9 +526,18 @@ export function validateRecallDatabaseSchema(raw: unknown): {
               return Number.isFinite(next) ? next : Number.MAX_VALUE;
             }, 0),
       active_fire_campaigns:
-        typeof rawMeta?.active_fire_campaigns === 'number' && Number.isFinite(rawMeta.active_fire_campaigns) && rawMeta.active_fire_campaigns >= 0
-          ? rawMeta.active_fire_campaigns + 0
-          : validRecalls.filter((r) => r.risk_level === 'FIRE_HAZARD' && r.status === 'ACTIVE').length,
+        validRecalls.length > 0
+          ? validRecalls.filter(
+              (r) =>
+                r.risk_level === 'FIRE_HAZARD' &&
+                typeof r.status === 'string' &&
+                r.status.trim().toUpperCase() === 'ACTIVE'
+            ).length
+          : typeof rawMeta?.active_fire_campaigns === 'number' &&
+              Number.isFinite(rawMeta.active_fire_campaigns) &&
+              rawMeta.active_fire_campaigns >= 0
+            ? rawMeta.active_fire_campaigns + 0
+            : 0,
       ota_remedy_rate_pct:
         typeof rawMeta?.ota_remedy_rate_pct === 'number' &&
         Number.isFinite(rawMeta.ota_remedy_rate_pct) &&
@@ -733,6 +742,29 @@ function hasAttachedDigitTokenCollision(a: string, b: string): boolean {
   return checkPair(tokensA, tokensB) || checkPair(tokensB, tokensA);
 }
 
+function isTrimPrefixMatch(
+  shorterStr: string,
+  shorterNums: string[],
+  longerStr: string,
+  longerNums: string[]
+): boolean {
+  if (shorterNums.length === 0 || shorterNums.length >= longerNums.length) {
+    return false;
+  }
+  for (let i = 0; i < shorterNums.length; i++) {
+    if (shorterNums[i] !== longerNums[i]) {
+      return false;
+    }
+  }
+  const shorterClean = stripNonModelNumericTokens(shorterStr).trim().replace(/\s+/g, ' ').toLowerCase();
+  const longerClean = stripNonModelNumericTokens(longerStr).trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!shorterClean || !longerClean.startsWith(shorterClean)) {
+    return false;
+  }
+  const remainder = longerClean.slice(shorterClean.length);
+  return remainder.length > 0 && /^[\s\-_/]/.test(remainder);
+}
+
 /**
  * Checks whether a vehicle model name matches any model in a campaign's comma-separated target_model string.
  * Prevents false-positive collisions across distinct models (e.g. "아이오닉 5" vs "아이오닉 EV", "모델 Y" vs "모델 3").
@@ -765,7 +797,12 @@ export function isModelMatchForCampaign(queryModel: string, campaignTargetModel:
     targetNums: string[]
   ): boolean => {
     // 1. Number collision check: e.g. "아이오닉 5" vs "아이오닉 6", "EV6" vs "EV9"
-    if (candidateNums.length > 0 && targetNums.length > 0 && candidateNums.join(',') !== targetNums.join(',')) {
+    // Allow base model with digits (e.g. "i4") to match trim-qualified variants ("i4 eDrive40", "i4 M50")
+    const numsMatch =
+      candidateNums.join(',') === targetNums.join(',') ||
+      isTrimPrefixMatch(candidate, candidateNums, target, targetNums) ||
+      isTrimPrefixMatch(target, targetNums, candidate, candidateNums);
+    if (candidateNums.length > 0 && targetNums.length > 0 && !numsMatch) {
       return false;
     }
 
@@ -1504,6 +1541,69 @@ function deduplicateRecallsById(recalls: OfficialRecallCampaign[]): OfficialReca
   return deduped;
 }
 
+function extractParentheticalTrimTokens(str: string): string[] {
+  const tokens: string[] = [];
+  for (const match of str.matchAll(/\(([^)]+)\)/g)) {
+    const inner = match[1].toLowerCase();
+    for (const tok of inner.split(/[/,\s]+/)) {
+      const clean = tok.trim();
+      if (clean) tokens.push(clean);
+    }
+  }
+  return tokens;
+}
+
+function scoreBatteryProfileMatch(bpModelName: string, queryModel: string): number {
+  const bpLower = bpModelName.trim().toLowerCase();
+  const qLower = queryModel.trim().toLowerCase();
+  if (!bpLower || !qLower) return 0;
+  if (bpLower === qLower) return 3;
+
+  const qParenTokens = extractParentheticalTrimTokens(qLower);
+  if (qParenTokens.length === 0) return 0;
+
+  const bpParenTokens = extractParentheticalTrimTokens(bpLower);
+  if (bpParenTokens.length > 0 && qParenTokens.some((tok) => bpParenTokens.includes(tok))) {
+    return 2;
+  }
+
+  const bpWordTokens = bpLower.split(/[/,\s()]+/).map((t) => t.trim()).filter(Boolean);
+  if (qParenTokens.some((tok) => bpWordTokens.includes(tok))) {
+    return 1;
+  }
+
+  return 0;
+}
+
+function selectBestBatteryProfile(
+  matches: BatterySafetyProfile[],
+  modelQuery: string,
+  year?: number
+): BatterySafetyProfile | undefined {
+  if (matches.length === 0) return undefined;
+  const pickHighestScored = (candidates: BatterySafetyProfile[]): BatterySafetyProfile => {
+    let best = candidates[0];
+    let bestScore = scoreBatteryProfileMatch(best.model_name, modelQuery);
+    for (let i = 1; i < candidates.length; i++) {
+      const score = scoreBatteryProfileMatch(candidates[i].model_name, modelQuery);
+      if (score > bestScore) {
+        best = candidates[i];
+        bestScore = score;
+      }
+    }
+    return best;
+  };
+  if (year !== undefined) {
+    const yearMatches = matches.filter(
+      (bp) => typeof bp.years === 'string' && bp.years.trim() && isYearMatchForCampaign(year, bp.years)
+    );
+    if (yearMatches.length > 0) {
+      return pickHighestScored(yearMatches);
+    }
+  }
+  return pickHighestScored(matches);
+}
+
 /**
  * Pure decoder: Decodes 17-digit VIN and cross-references government recall campaigns and battery safety profiles.
  * Requires `db` parameter to eliminate static JSON bundling from client components.
@@ -1592,10 +1692,7 @@ export function decodeVinAndCheckRecalls(rawVin: string, db?: RecallDatabase): V
       return isModelMatchForCampaign(decodedModel, bp.model_name);
     });
     if (modelMatches.length > 0) {
-      matchedBatteryProfile =
-        (decodedYear !== undefined
-          ? modelMatches.find((bp) => typeof bp.years === 'string' && bp.years.trim() && isYearMatchForCampaign(decodedYear, bp.years))
-          : undefined) || modelMatches[0];
+      matchedBatteryProfile = selectBestBatteryProfile(modelMatches, decodedModel, decodedYear);
     }
   }
 
@@ -1738,10 +1835,7 @@ export function checkRecallsByModel(
       isModelMatchForCampaign(cleanModel, bp.model_name)
     );
   });
-  const matchedBatteryProfile =
-    (validYear !== undefined
-      ? batteryProfileMatches.find((bp) => typeof bp.years === 'string' && bp.years.trim() && isYearMatchForCampaign(validYear, bp.years))
-      : undefined) || batteryProfileMatches[0];
+  const matchedBatteryProfile = selectBestBatteryProfile(batteryProfileMatches, cleanModel, validYear);
 
   const matchingRecalls = deduplicateRecallsById(recalls.filter((campaign) => {
     if (!campaign || typeof campaign.brand !== 'string' || typeof campaign.target_model !== 'string') return false;
@@ -1919,12 +2013,16 @@ export function getModelsForBrand(brand: string, db?: RecallDatabase): string[] 
         cleanModelBase(r.target_model).split(',').forEach((tm) => {
           const cleanModel = tm.trim();
           if (cleanModel) {
+            const isGenesisModel = /제네시스|genesis/i.test(cleanModel) || /^g(?:v|70|80|90)/i.test(cleanModel);
             if (canonicalBrand === '제네시스') {
-              if (directBrandMatch || cleanModel.includes('제네시스') || /^g(?:v|70|80|90)/i.test(cleanModel)) {
-                const stripped = cleanModel.replace(/^제네시스\s*/, '').trim();
+              if (directBrandMatch || isGenesisModel) {
+                const stripped = cleanModel.replace(/^제네시스\s*/i, '').trim();
                 if (stripped) models.add(stripped);
                 models.add(cleanModel);
               }
+            } else if (canonicalBrand === '현대자동차' && isGenesisModel) {
+              // Keep Genesis-designated models under '제네시스' rather than polluting Hyundai's list
+              return;
             } else {
               models.add(cleanModel);
             }

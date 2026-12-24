@@ -698,10 +698,10 @@ class DCInsideScraper:
             )
             if nick_html:
                 author_badge = clean_html_text(nick_html)
-            if not author_badge:
-                data_nick = extract_tag_attr(w_attrs, "data-nick").strip()
-                if data_nick:
-                    author_badge = clean_html_text(data_nick)
+        if not author_badge and w_attrs:
+            data_nick = extract_tag_attr(w_attrs, "data-nick").strip()
+            if data_nick:
+                author_badge = clean_html_text(data_nick)
         ip_search_region = writer_region if writer_open else body_html_region.split("writing_view_box", 1)[0]
         ip_inner = extract_first_balanced_tag(
             ip_search_region,

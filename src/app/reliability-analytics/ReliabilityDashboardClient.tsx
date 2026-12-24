@@ -1598,7 +1598,7 @@ export default function ReliabilityDashboardClient({ initialData }: ReliabilityD
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Link
-                      href={`/recall-portal?model=${encodeURIComponent(hoveredCell.modelName || '')}`}
+                      href={`/recall-portal?model=${encodeURIComponent(hoveredCell.modelName || '')}&brand=${encodeURIComponent(hoveredCell.brandName || '')}`}
                       prefetch={false}
                       className="px-3 py-1.5 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 inline-flex items-center gap-1"
                     >
@@ -3200,7 +3200,7 @@ const ModelCardItem = React.memo(function ModelCardItem({ model }: ModelCardItem
       {/* Card Action Link */}
       <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
         <Link
-          href={`/recall-portal?model=${encodeURIComponent(model.name || '')}`}
+          href={`/recall-portal?model=${encodeURIComponent(model.name || '')}&brand=${encodeURIComponent(model.brand_name_ko || '')}`}
           prefetch={false}
           className="text-xs font-bold text-blue-800 hover:text-blue-950 min-h-[44px] flex items-center gap-1.5 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
         >

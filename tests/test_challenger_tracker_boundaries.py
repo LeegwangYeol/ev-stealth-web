@@ -659,12 +659,63 @@ class TestCliFlagsAdversarial(unittest.TestCase):
             self.assertEqual(len(data["regions"]), 17)
 
     def test_cli_quarantine_corrupted_flags(self):
-        """Verify --quarantine-corrupted and --no-quarantine-corrupted CLI flags."""
+        """Verify --quarantine-corrupted, --no-quarantine-corrupted, and --dry-run CLI flags."""
         with tempfile.TemporaryDirectory() as td:
             corrupt_file = Path(td) / "bad.json"
             corrupt_file.write_text("invalid json", encoding="utf-8")
 
-            # 1. With --quarantine-corrupted (default)
+            # 1. With --quarantine-corrupted (default, non-dry-run): quarantines corrupt file and writes valid output
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(RUN_TRACKER_SCRIPT),
+                    "--output",
+                    str(corrupt_file),
+                    "--mock-network",
+                    "--quarantine-corrupted",
+                    "--no-sync-defects",
+                ],
+                cwd=str(PROJECT_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0)
+            quarantined = list(Path(td).glob("*.corrupt_*"))
+            self.assertEqual(len(quarantined), 1)
+            self.assertEqual(quarantined[0].read_text(encoding="utf-8"), "invalid json")
+            self.assertTrue(corrupt_file.exists())
+
+        with tempfile.TemporaryDirectory() as td:
+            corrupt_file = Path(td) / "bad.json"
+            corrupt_file.write_text("invalid json", encoding="utf-8")
+
+            # 2. With --no-quarantine-corrupted (non-dry-run): does not create quarantine file
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(RUN_TRACKER_SCRIPT),
+                    "--output",
+                    str(corrupt_file),
+                    "--mock-network",
+                    "--no-quarantine-corrupted",
+                    "--no-sync-defects",
+                ],
+                cwd=str(PROJECT_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0)
+            self.assertTrue(corrupt_file.exists(), "Original target path must still exist after recovery")
+            quarantined = list(Path(td).glob("*.corrupt_*"))
+            self.assertEqual(len(quarantined), 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            corrupt_file = Path(td) / "bad.json"
+            corrupt_file.write_text("invalid json", encoding="utf-8")
+
+            # 3. With --dry-run (even if --quarantine-corrupted is passed): leaves disk untouched
             res = subprocess.run(
                 [
                     sys.executable,
@@ -681,32 +732,8 @@ class TestCliFlagsAdversarial(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(res.returncode, 0)
-            self.assertFalse(corrupt_file.exists())
-            quarantined = list(Path(td).glob("*.corrupt_*"))
-            self.assertEqual(len(quarantined), 1)
-
-        with tempfile.TemporaryDirectory() as td:
-            corrupt_file = Path(td) / "bad.json"
-            corrupt_file.write_text("invalid json", encoding="utf-8")
-
-            # 2. With --no-quarantine-corrupted
-            res = subprocess.run(
-                [
-                    sys.executable,
-                    str(RUN_TRACKER_SCRIPT),
-                    "--output",
-                    str(corrupt_file),
-                    "--mock-network",
-                    "--no-quarantine-corrupted",
-                    "--dry-run",
-                ],
-                cwd=str(PROJECT_ROOT),
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(res.returncode, 0)
-            self.assertTrue(corrupt_file.exists(), "Original file must be kept when quarantine is disabled")
+            self.assertTrue(corrupt_file.exists(), "--dry-run must leave target file untouched on disk")
+            self.assertEqual(corrupt_file.read_text(encoding="utf-8"), "invalid json")
             quarantined = list(Path(td).glob("*.corrupt_*"))
             self.assertEqual(len(quarantined), 0)
 
