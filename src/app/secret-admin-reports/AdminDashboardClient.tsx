@@ -430,18 +430,19 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isFirstSearchEffectRef = useRef(true);
+  const syncedSearchRef = useRef('');
 
   // Debounce search query input (150ms debounce) for buttery smooth typing and low CPU usage
   useEffect(() => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
-    if (isFirstSearchEffectRef.current) {
-      isFirstSearchEffectRef.current = false;
+    if (searchQuery === syncedSearchRef.current) {
       return;
     }
     debounceTimerRef.current = setTimeout(() => {
+      syncedSearchRef.current = searchQuery;
       setDebouncedQuery(searchQuery);
       setCurrentPage(1);
     }, 150);
@@ -449,6 +450,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
       }
     };
   }, [searchQuery]);
@@ -644,7 +646,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
 
   const reports = useMemo<DefectReportWithTimestamp[]>(() => {
     return dedupedReports
-      .filter((r): r is AdminDefectReportItem => Boolean(r && typeof r === 'object'))
+      .filter((r): r is AdminDefectReportItem => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
       .map((r, idx) => {
         const rawCreatedAt = typeof r.created_at === 'string' ? r.created_at : '';
         const rawDateField = typeof r.date === 'string' ? r.date : '';
@@ -692,7 +694,10 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         const maskedTitle = maskReportPii(r.title) || '전기차 결함 제보';
         const maskedSummary = maskReportPii(r.summary) || '결함 상세 내용 요약';
         const maskedQuote = maskReportPii(r.verbatim_quote) || '원문 없음';
-        const maskedAuthor = r.author ? maskAuthor(stripHtmlTags(r.author)).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******') : '익명 제보자';
+        const maskedAuthor =
+          typeof r.author === 'string' && r.author.trim()
+            ? maskAuthor(stripHtmlTags(r.author)).replace(/\b\d{6}-[1-4]\d{6}\b/g, '******-*******')
+            : '익명 제보자';
         const cleanModel = maskReportPii(r.vehicle_model) || '미상 모델';
         const maskedBrand = maskReportPii(r.vehicle_brand);
         const normBrand = normalizeBrand(maskedBrand);
@@ -777,6 +782,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
       : Math.max(0, reports.length * 7);
 
     const totalFiltered =
+      reports.length > 0 &&
       !hasClientDedup &&
       typeof rawStats?.total_filtered_defects === 'number' &&
       Number.isFinite(rawStats.total_filtered_defects)
@@ -784,6 +790,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
         : reports.length;
 
     const criticalCount =
+      reports.length > 0 &&
       !hasClientDedup &&
       typeof rawStats?.critical_defect_count === 'number' &&
       Number.isFinite(rawStats.critical_defect_count)
@@ -1078,7 +1085,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   }, [filteredReports, validCurrentPage, pageSize]);
 
   const handleResetFilters = useCallback(() => {
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    syncedSearchRef.current = '';
     setSearchQuery('');
     setDebouncedQuery('');
     setSelectedCategory('ALL');
@@ -1091,7 +1102,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   }, []);
 
   const handleClearSearch = useCallback(() => {
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    syncedSearchRef.current = '';
     setSearchQuery('');
     setDebouncedQuery('');
     setCurrentPage(1);
@@ -1101,7 +1116,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
   const handleTagClick = useCallback((tag: unknown) => {
     if (typeof tag !== 'string') return;
     const clean = tag.replace(/^[#\s]+/, '').trim().slice(0, 50);
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    syncedSearchRef.current = clean;
     setSearchQuery(clean);
     setDebouncedQuery(clean);
     setCurrentPage(1);

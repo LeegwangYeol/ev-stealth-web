@@ -209,14 +209,18 @@ class BlindScraper:
         for page in range(1, eff_pages + 1):
             topic_url = base_topic_url if page == 1 else f"{base_topic_url}?page={page}"
             logger.info(f"Fetching Blind topic feed (page {page}/{eff_pages}): {topic_url}")
-            status, text, raw = self.client.request(
-                topic_url,
-                method="GET",
-                referer=BLIND_KR_URL,
-                encoding="utf-8",
-                connect_timeout=self.connect_timeout,
-                read_timeout=self.read_timeout,
-            )
+            try:
+                status, text, raw = self.client.request(
+                    topic_url,
+                    method="GET",
+                    referer=BLIND_KR_URL,
+                    encoding="utf-8",
+                    connect_timeout=self.connect_timeout,
+                    read_timeout=self.read_timeout,
+                )
+            except Exception as e:
+                logger.warning(f"Error fetching Blind topic feed '{clean_topic}' (page {page}): {e}")
+                break
 
             if status != 200 or not text:
                 break
@@ -400,14 +404,21 @@ class BlindScraper:
             logger.warning(f"Invalid or off-domain Blind post_url provided: {post_url!r}")
             return {}
         self.ensure_warm_up()
-        status, text, raw = self.client.request(
-            norm_url,
-            method="GET",
-            referer=f"{BLIND_KR_URL}/topics/{urllib.parse.quote('자동차', safe='')}",
-            encoding="utf-8",
-            connect_timeout=self.connect_timeout,
-            read_timeout=self.read_timeout,
-        )
+        try:
+            status, text, raw = self.client.request(
+                norm_url,
+                method="GET",
+                referer=f"{BLIND_KR_URL}/topics/{urllib.parse.quote('자동차', safe='')}",
+                encoding="utf-8",
+                connect_timeout=self.connect_timeout,
+                read_timeout=self.read_timeout,
+            )
+        except Exception as e:
+            logger.warning(f"Network error fetching Blind post detail ({norm_url}): {e}")
+            if norm_url in self.post_cache:
+                logger.warning(f"Falling back to cached post for {norm_url} after request error.")
+                return self.post_cache[norm_url]
+            return {}
 
         if status != 200 or not text:
             if norm_url in self.post_cache:
@@ -571,12 +582,15 @@ class BlindScraper:
             title = extract_meta_content(html_content, "og:title")
 
         company = "블라인드 인증유저"
+        comp_clean = ""
         company_html = extract_first_balanced_tag(
             body_html_region,
             "span",
             lambda attrs: attrs_has_class(attrs, "company"),
         )
-        if not company_html:
+        if company_html:
+            comp_clean = clean_html_text(company_html)
+        if not comp_clean:
             author_info_html = extract_first_balanced_tag(
                 body_html_region,
                 "div",
@@ -588,10 +602,10 @@ class BlindScraper:
                     "span",
                     lambda _attrs: True,
                 )
-        if company_html:
-            comp_clean = clean_html_text(company_html)
-            if comp_clean:
-                company = comp_clean
+                if company_html:
+                    comp_clean = clean_html_text(company_html)
+        if comp_clean:
+            company = comp_clean
 
         body = ""
         has_dom_body = False
@@ -715,15 +729,16 @@ class BlindScraper:
         if not post_data or not isinstance(post_data, dict):
             return []
         records = []
-        url = str(post_data.get("url") or "").strip()
-        title = str(post_data.get("title") or "").strip()
-        body = str(post_data.get("body") or "").strip()
+        url = _strip_lone_surrogates(str(post_data.get("url") or "").strip())
+        title = _strip_lone_surrogates(str(post_data.get("title") or "").strip())
+        body = _strip_lone_surrogates(str(post_data.get("body") or "").strip())
         if not url or not title:
             return []
         raw_comments = post_data.get("comments")
         comments = raw_comments if isinstance(raw_comments, list) else []
-        company = str(post_data.get("company") or "").strip() or "블라인드 재직자"
-        published_at = str(post_data.get("published_at") or "")
+        b_name = _strip_lone_surrogates(str(board_name or "").strip()) or "블라인드 자동차"
+        company = _strip_lone_surrogates(str(post_data.get("company") or "").strip()) or "블라인드 재직자"
+        published_at = _strip_lone_surrogates(str(post_data.get("published_at") or ""))
 
         # Check post body
         combined_post = f"{title}\n{body}"
@@ -736,7 +751,7 @@ class BlindScraper:
             rec = ComplaintRecord(
                 id=rec_id,
                 platform="blind",
-                board_name=board_name,
+                board_name=b_name,
                 post_url=url,
                 post_title=title,
                 target_vehicle=veh,
@@ -762,7 +777,7 @@ class BlindScraper:
         for idx, comment in enumerate(comments):
             if not isinstance(comment, str):
                 continue
-            comment_clean = comment.strip()
+            comment_clean = _strip_lone_surrogates(comment.strip())
             # Extract commenter company badge first e.g. [LG에너지솔루션]
             c_comp_match = re.match(r"^\[([^\]]+)\]\s*(.*)", comment_clean, re.DOTALL)
             if c_comp_match:
@@ -783,7 +798,7 @@ class BlindScraper:
                 rec = ComplaintRecord(
                     id=rec_id,
                     platform="blind",
-                    board_name=board_name,
+                    board_name=b_name,
                     post_url=url,
                     post_title=f"[댓글] {title}",
                     target_vehicle=c_veh if c_veh != "BYD EV General" else veh,

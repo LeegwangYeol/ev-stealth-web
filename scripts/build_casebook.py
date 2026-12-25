@@ -62,6 +62,8 @@ def _sanitize_md_url(val: Any) -> str:
 
 def load_json_file(file_path: Path) -> Any:
     """Load and parse JSON file."""
+    if file_path is None:
+        raise ValueError("Invalid JSON file path")
     raw = str(file_path)
     if not raw.strip() or "\x00" in raw:
         raise ValueError("Invalid JSON file path")
@@ -130,7 +132,7 @@ def build_slang_dictionary_section(slang_dict: Dict[str, Any]) -> str:
             if not isinstance(data, dict):
                 continue
             safe_term = _escape_md_cell(term)
-            category = _escape_md_cell(data.get("category") or "")
+            category = _escape_code_cell(data.get("category") or "")
             meaning = _escape_md_cell(data.get("meaning") or "")
             context = _escape_md_cell(data.get("context") or "")
             example = _escape_md_cell(data.get("example") or "")
@@ -185,7 +187,7 @@ def build_case_studies_section(category_key: str, category_title: str, complaint
         "repair_as": """수리/AS 및 감가상각 결함은 경미한 하부 접촉 또는 외판 손상에도 모듈·부분 수리 대신 수천만 원대 배터리 팩 통교체나 일체형 차체(기가캐스팅) 전손 판정으로 이어지는 구조적 문제, 고전압 정비 인력 부족으로 인한 직영 서비스센터 수개월 대기('하이테크 유배'), 그리고 화재 포비아와 부품 수급 지연에 따른 중고차 감가폭탄에 집중되어 있습니다.""",
     }
 
-    intro_text = category_intros.get(category_key, "")
+    intro_text = category_intros.get(norm_key, "")
 
     lines = [
         f"## {category_title}",
@@ -223,7 +225,10 @@ def build_case_studies_section(category_key: str, category_title: str, complaint
 
         safe_url = _sanitize_md_url(post_url)
         display_url = (
-            _escape_md_cell(post_url).replace("[", "\\[").replace("]", "\\]")
+            _escape_md_cell(post_url)
+            .replace("\\", "\\\\")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
             if safe_url != "#"
             else "#"
         )
@@ -281,7 +286,7 @@ def build_source_index_section(
 
     valid_complaints = [c for c in (complaints or []) if isinstance(c, dict)]
     for c in valid_complaints:
-        p = str(c.get("platform") or "unknown")
+        p = str(c.get("platform") or "").strip() or "unknown"
         v = str(c.get("target_vehicle") or "").strip() or "Unknown EV"
         cat = str(c.get("category") or "unknown").strip().lower() or "unknown"
         platform_counts[p] = platform_counts.get(p, 0) + 1
@@ -306,7 +311,7 @@ def build_source_index_section(
     total_complaints = total_cases or 1
     for p, cnt in sorted(platform_counts.items(), key=lambda x: x[1], reverse=True):
         ratio = (cnt / total_complaints) * 100
-        lines.append(f"| `{_escape_md_cell(p)}` | {cnt}건 | {ratio:.1f}% | 보배드림 국산차/수입차/자유, 디시 전기차갤, 네이버 카페 등 |")
+        lines.append(f"| `{_escape_code_cell(p)}` | {cnt}건 | {ratio:.1f}% | 보배드림 국산차/수입차/자유, 디시 전기차갤, 네이버 카페 등 |")
 
     lines.extend([
         "",

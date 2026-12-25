@@ -1081,10 +1081,11 @@ class ScraperPipeline:
                 seen_inspect_keys.add(mp)
 
         if not is_custom_web_dir:
+            mirror_web_arg: Optional[Union[str, Path]] = web_dir if sync_web else ""
             repo_mirror_candidates = [
-                _resolve_web_reports_path(web_dir),
+                _resolve_web_reports_path(mirror_web_arg),
                 _resolve_root_reports_path(),
-                _resolve_public_reports_path(web_dir),
+                _resolve_public_reports_path(mirror_web_arg if sync_web else None),
                 REPO_ROOT / "ev-stealth-web" / "data" / "daily_reports.json",
                 REPO_ROOT / "public" / "data" / "daily_reports.json",
                 Path(DEFAULT_OUTPUT_PATH),

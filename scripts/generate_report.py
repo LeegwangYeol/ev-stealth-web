@@ -171,7 +171,7 @@ def generate_statistical_report_content(
     )
 
     for plat_key, pdata in sorted(platforms.items(), key=lambda x: _safe_int(x[1].get("total_cases"), 0), reverse=True):
-        pname = _escape_md_cell(pdata.get("platform_name", plat_key))
+        pname = _escape_md_cell(pdata.get("platform_name") or plat_key)
         cases = _safe_int(pdata.get("total_cases"), 0)
         share = _safe_float(pdata.get("volume_share_pct"), 0.0)
         tok_cnt = platform_tokens.get(
@@ -207,7 +207,7 @@ def generate_statistical_report_content(
                 continue
             rank_idx = _safe_int(row.get("rank"), 0)
             kw = _escape_code_cell(row.get("keyword", ""))
-            cat = _escape_md_cell(row.get("category", "General Defect"))
+            cat = _escape_md_cell(row.get("category") or "General Defect")
             tf = _safe_int(row.get("raw_count"), 0)
             share = _safe_float(row.get("share_pct"), 0.0)
             tfidf = _safe_float(row.get("tfidf"), 0.0)
@@ -317,7 +317,7 @@ def generate_statistical_report_content(
         "|---|---|---|---|---|---|---|---|",
     ])
     for _plat_key, pdata in sorted(platforms.items(), key=lambda x: _safe_int(x[1].get("total_cases"), 0), reverse=True):
-        pname = _escape_md_cell(pdata.get("platform_name", _plat_key))
+        pname = _escape_md_cell(pdata.get("platform_name") or _plat_key)
         sp = pdata.get("sentiment_pct", {}) if isinstance(pdata.get("sentiment_pct"), dict) else {}
         pos_pct = _safe_float(sp.get("POSITIVE"), 0.0)
         neu_pct = _safe_float(sp.get("NEUTRAL"), 0.0)
@@ -331,8 +331,8 @@ def generate_statistical_report_content(
         )
 
     ps_cont = contingency.get("platform_sentiment", {}) if isinstance(contingency, dict) else {}
-    ps_plats = ps_cont.get("platforms", [])
-    ps_matrix = ps_cont.get("matrix", [])
+    ps_plats = ps_cont.get("platforms") or []
+    ps_matrix = ps_cont.get("matrix") or []
     chi2_val = _safe_float(ps_cont.get("chi2_statistic"), 0.0)
     dof_val = _safe_int(ps_cont.get("degrees_of_freedom"), 0)
     p_val = _safe_float(ps_cont.get("p_value"), 1.0)
@@ -384,7 +384,7 @@ def generate_statistical_report_content(
         "|---|---|---|---|---|---|---|",
     ])
     for bkey, bdata in brands.items():
-        bfam = _escape_md_cell(bdata.get("brand_family", bkey))
+        bfam = _escape_md_cell(bdata.get("brand_family") or bkey)
         bcnt = _safe_int(bdata.get("total_cases"), 0)
         bshare = _safe_float(bdata.get("volume_share_pct"), 0.0)
         bdsi = max(0.0, min(10.0, _safe_float(bdata.get("mean_dsi"), 0.0)))
@@ -505,11 +505,10 @@ def main():
     args = parser.parse_args()
 
     # Load dataset
-    if not args.input.exists():
-        print(f"[ERROR] Input dataset not found: {args.input}")
-        sys.exit(1)
-
     try:
+        if not args.input.exists():
+            print(f"[ERROR] Input dataset not found: {args.input}")
+            sys.exit(1)
         with open(args.input, "r", encoding="utf-8-sig") as f:
             records = json.load(f, parse_constant=_reject_json_constant)
     except (OSError, json.JSONDecodeError, ValueError) as exc:

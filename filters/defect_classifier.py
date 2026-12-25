@@ -199,7 +199,8 @@ NEGATIVE_LEXICON: Dict[str, float] = {
 }
 
 # Pre-compiled regular expressions for tokenization, boundary matching and ReDoS avoidance
-RE_CLAUSE_SPLIT: re.Pattern[str] = re.compile(r"[,;.\n]+")
+RE_CLAUSE_SPLIT: re.Pattern[str] = re.compile(r"[,;.\n!！]+")
+_RE_CLAUSE_SPLIT_CAPTURE: re.Pattern[str] = re.compile(r"([,;.\n!！]+)")
 RE_TOKENS: re.Pattern[str] = re.compile(r"[aA]/[sS]|[\w가-힣]+")
 RE_HANGUL: re.Pattern[str] = re.compile(r"[가-힣]")
 RE_AS_KEYWORD: re.Pattern[str] = re.compile(r"(?<![a-zA-Z0-9])(?:as|a/s)(?![a-zA-Z0-9])", re.IGNORECASE)
@@ -583,11 +584,24 @@ _ATTACHED_AFFIRMATIVE_SUFFIXES: Tuple[str, ...] = (
 
 def _matches_negated_defect_term(negated_term: str, target_term: str) -> bool:
     """Match a negated defect term against a slang/lexicon term without cross-compound substring bleeding."""
-    if negated_term == target_term:
+    neg_low = negated_term.lower()
+    tgt_low = target_term.lower()
+    if neg_low == tgt_low:
         return True
-    if negated_term != "이상" and " " in (negated_term + target_term):
-        return negated_term.replace(" ", "") == target_term.replace(" ", "")
+    if neg_low != "이상" and " " in (neg_low + tgt_low):
+        return neg_low.replace(" ", "") == tgt_low.replace(" ", "")
     return False
+
+
+_NOUN_ONLY_NEGATIVE_LEXICON: FrozenSet[str] = frozenset({
+    "고장", "결함", "불량", "사고", "스트레스", "최악", "문제", "하자",
+    "소음", "이음", "진동", "경고등", "오작동", "방전", "에러", "버그",
+    "블랙아웃", "불통",
+})
+_NOUN_CASE_PARTICLES: Tuple[str, ...] = (
+    "이나", "이랑", "으로", "에서", "까지", "부터",
+    "이", "가", "은", "는", "을", "를", "의", "에", "로", "도", "만", "나", "랑", "와", "과",
+)
 
 
 _EOPDA_HEARSAY_CONTRASTIVE_PREFIXES: Tuple[str, ...] = (
@@ -957,7 +971,7 @@ class DefectClassifier:
             }
 
         # Split into sentences or clauses using pre-compiled regex and mid-clause concessives
-        raw_split = re.split(r"([,;.\n]+)", text_str, maxsplit=500)
+        raw_split = _RE_CLAUSE_SPLIT_CAPTURE.split(text_str, maxsplit=500)
         clauses = raw_split[0::2][:500]
         delims = raw_split[1::2][:499]
         expanded_clauses: List[str] = []
@@ -1155,6 +1169,62 @@ class DefectClassifier:
 
         return has_defect_word and has_praise_word and has_laughing
 
+    @staticmethod
+    def _is_acoustic_emission_context(
+        window: List[str],
+        subj_end: int,
+        verb_part: str,
+        allow_emission_negation: bool,
+    ) -> bool:
+        """Return True if an acoustic defect or auditory verb ('들리-') allows '소리가' as its subject."""
+        return bool(
+            allow_emission_negation
+            and (
+                any(
+                    ac in tok.lower()
+                    for tok in window[:subj_end]
+                    for ac in _ACOUSTIC_EMISSION_DEFECTS
+                )
+                or verb_part.startswith(("들리", "들려", "들렸", "들림", "들음", "들린", "들립"))
+            )
+        )
+
+    @staticmethod
+    def _has_causal_or_other_subject(
+        window: List[str],
+        an_idx: int,
+        subj_end: int,
+        is_acoustic_defect: bool,
+    ) -> bool:
+        """Return True if a causal marker or intervening subject separates the defect from '안'."""
+        return any(
+            any(cm in prev for cm in _CAUSAL_CONSEQUENCE_MARKERS)
+            for prev in window[:an_idx]
+        ) or any(
+            prev.endswith(("이", "가"))
+            and prev not in ("많이", "같이", "없이")
+            and not (is_acoustic_defect and prev in ("소리가", "소리도"))
+            and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
+            for prev in window[subj_end:an_idx]
+        )
+
+    @staticmethod
+    def _can_negate_emission_verb(
+        window: List[str],
+        an_idx: int,
+        subj_end: int,
+        allow_emission_negation: bool,
+        is_acoustic_defect: bool,
+    ) -> bool:
+        """Return True if an emission verb ('나오다/나다') negates the defect rather than expected output."""
+        if not allow_emission_negation:
+            return False
+        return not any(
+            noun in prev and not (is_acoustic_defect and noun == "소리")
+            for prev in window[subj_end:an_idx]
+            for noun in _EXPECTED_OUTPUT_NOUNS
+        )
+
     def _is_negator_in_window(
         self,
         window: List[str],
@@ -1194,37 +1264,15 @@ class DefectClassifier:
                     nxt = window[j + 1]
                     if any(nxt.startswith(pp) for pp in _POSITIVE_PREDICATE_PREFIXES):
                         continue
-                    is_acoustic_defect = bool(
-                        allow_emission_negation
-                        and (
-                            any(
-                                ac in tok.lower()
-                                for tok in window[:subj_end]
-                                for ac in _ACOUSTIC_EMISSION_DEFECTS
-                            )
-                            or nxt.startswith(("들리", "들려", "들렸", "들림", "들음", "들린", "들립"))
-                        )
+                    is_acoustic_defect = self._is_acoustic_emission_context(
+                        window, subj_end, nxt, allow_emission_negation
                     )
-                    has_causal_or_other_subject = any(
-                        any(cm in prev for cm in _CAUSAL_CONSEQUENCE_MARKERS)
-                        for prev in window[:j]
-                    ) or any(
-                        prev.endswith(("이", "가"))
-                        and prev not in ("많이", "같이", "없이")
-                        and not (is_acoustic_defect and prev in ("소리가", "소리도"))
-                        and not any(dn in prev.lower() for dn in _PURE_DEFECT_NOUNS)
-                        for prev in window[subj_end:j]
-                    )
-                    if has_causal_or_other_subject:
+                    if self._has_causal_or_other_subject(window, j, subj_end, is_acoustic_defect):
                         continue
                     if nxt.startswith(_EMISSION_NA_PREFIXES) or nxt == "남":
-                        blocked_by_expected_output = any(
-                            noun in prev
-                            and not (is_acoustic_defect and noun == "소리")
-                            for prev in window[subj_end:j]
-                            for noun in _EXPECTED_OUTPUT_NOUNS
-                        )
-                        if allow_emission_negation and not blocked_by_expected_output:
+                        if self._can_negate_emission_verb(
+                            window, j, subj_end, allow_emission_negation, is_acoustic_defect
+                        ):
                             return True
                         continue
                     if nxt.startswith(_BECOME_VERBS):
@@ -1339,6 +1387,17 @@ class DefectClassifier:
                     or w_strip.startswith(_UNSPACED_AN_NA_PERCEPTION)
                 )
             ):
+                is_acoustic_defect = self._is_acoustic_emission_context(
+                    window, subj_end, w_strip[1:], allow_emission_negation
+                )
+                if self._has_causal_or_other_subject(window, j, subj_end, is_acoustic_defect):
+                    continue
+                if w_strip.startswith(_UNSPACED_AN_NA_PERCEPTION):
+                    if self._can_negate_emission_verb(
+                        window, j, subj_end, allow_emission_negation, is_acoustic_defect
+                    ):
+                        return True
+                    continue
                 return True
 
             # 2. Perception-only negation for standalone '못' (avoid inverting functional failures like '문 못 열고')
@@ -1844,7 +1903,8 @@ class DefectClassifier:
                         and not suf.startswith(("없어지", "없어져", "없어졌", "없어진"))
                         and not any(p in suf for p in ("없지않", "없진않", "없질않", "없지는않", "없지도않"))
                     ):
-                        nxt_after = clause_tokens[idx + 1] if idx + 1 < n_toks else ""
+                        eop_after_idx = _skip_npi_adverbs(clause_tokens, idx + 1)
+                        nxt_after = clause_tokens[eop_after_idx] if eop_after_idx < n_toks else ""
                         if not (
                             suf.endswith(("없지", "없지는", "없진", "없지도", "없질"))
                             and nxt_after.startswith(("않", "못"))
@@ -1854,6 +1914,10 @@ class DefectClassifier:
                 not tok_negated
                 and idx > 0
                 and clause_tokens[idx - 1] == "안"
+                and not (
+                    (tok == neg_word and neg_word in _NOUN_ONLY_NEGATIVE_LEXICON)
+                    or any(tok == neg_word + p for p in _NOUN_CASE_PARTICLES)
+                )
             ):
                 tok_negated = True
             if not tok_negated and idx + 1 < n_toks:
@@ -1912,6 +1976,7 @@ class DefectClassifier:
                 elif (
                     cand == "안"
                     and cand_after
+                    and _double_negation_span_end(clause_tokens, check_pos) is None
                     and not tok.endswith(("해서", "하고", "하니", "니까", "는데", "은데", "지만", "이라"))
                     and not any(cm in tok for cm in _CAUSAL_CONSEQUENCE_MARKERS)
                     and not cand_after.startswith(("나가", "나감", "나간", "나갔"))

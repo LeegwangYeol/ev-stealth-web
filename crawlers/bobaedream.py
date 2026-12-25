@@ -1516,7 +1516,7 @@ class BobaeDreamCrawler(BaseCrawler):
         """
         if isinstance(boards, (int, float)) and not isinstance(boards, bool):
             if limit is None:
-                limit = int(boards)
+                limit = boards
             boards = None
 
         raw_pages = kwargs.get("pages")

@@ -152,7 +152,7 @@ _RE_TS_FULL_DATE = re.compile(
     re.IGNORECASE,
 )
 _RE_TS_YYMMDD_DATE = re.compile(
-    r"^(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+    r"^(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})\.?(?:(?:[\sT]*\([월화수목금토일A-Za-z]+\))?[\sT]*(?:(오전|오후|AM|PM)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
     re.IGNORECASE,
 )
 _RE_TS_AMPM_TIME = re.compile(r"^(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$", re.IGNORECASE)
@@ -1281,8 +1281,8 @@ class DCInsideCrawler(BaseCrawler):
             ):
                 info_text = clean_html_text(info_block)
                 for pat in (
-                    r"(?<!\d)((\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
-                    r"(?<!\d)((\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
+                    r"(?<![\d.\-/])((\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?!\d)(?![.\-/]\d)(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
+                    r"(?<![\d.\-/])((\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?!\d)(?![.\-/]\d)(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?)",
                 ):
                     for m_full in re.finditer(pat, info_text):
                         mo = int(m_full.group(3))
@@ -1736,13 +1736,22 @@ class DCInsideCrawler(BaseCrawler):
     def crawl_posts_by_keyword(
         self,
         keyword: str,
-        galleries: Optional[List[str]] = None,
+        galleries: Optional[Any] = None,
         max_pages: int = 1,
         limit: Optional[int] = None,
+        **kwargs: Any,
     ) -> List[Dict[str, Any]]:
         """
         Search across target galleries (car_new1, electriccar) for a given keyword.
         """
+        if isinstance(galleries, (int, float)) and not isinstance(galleries, bool):
+            if limit is None:
+                limit = galleries
+            galleries = None
+
+        raw_pages = kwargs.get("pages")
+        eff_pages = raw_pages if (max_pages == 1 and raw_pages is not None) else max_pages
+
         eff_limit = _normalize_limit(limit)
         if eff_limit is not None and eff_limit <= 0:
             return []
@@ -1750,7 +1759,10 @@ class DCInsideCrawler(BaseCrawler):
         if isinstance(galleries, str):
             target_galleries = [galleries]
         elif galleries is not None:
-            target_galleries = list(galleries)
+            try:
+                target_galleries = list(galleries)
+            except TypeError:
+                target_galleries = ["car_new1", "electriccar"]
         else:
             target_galleries = ["car_new1", "electriccar"]
         all_posts: List[Dict[str, Any]] = []
@@ -1760,7 +1772,7 @@ class DCInsideCrawler(BaseCrawler):
             if not isinstance(gall, str) or not gall.strip():
                 continue
             remaining_limit = (eff_limit - len(all_posts)) if eff_limit is not None else None
-            gall_posts = self.search_gallery(gall, keyword, pages=max_pages, limit=remaining_limit)
+            gall_posts = self.search_gallery(gall, keyword, pages=eff_pages, limit=remaining_limit)
             for p in gall_posts:
                 pid = str(p.get("post_id") or "")
                 gid = str(p.get("gallery_id") or gall)
