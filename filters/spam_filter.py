@@ -18,6 +18,7 @@ Authoritative specifications:
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
@@ -188,12 +189,29 @@ def _filter_non_subsumed_terms(
         return [term for term, _ in term_spans]
 
     covered: List[Tuple[int, int]] = []
+    covered_starts: List[int] = []
+    prefix_max_ce: List[int] = []
     kept: Set[str] = set()
     for term, spans in sorted(term_spans, key=lambda item: len(item[0]), reverse=True):
-        fresh = [(s, e) for s, e in spans if not any(cs <= s and e <= ce for cs, ce in covered)]
+        if covered_starts:
+            fresh = [
+                (s, e)
+                for s, e in spans
+                if (idx := bisect_right(covered_starts, s) - 1) < 0 or prefix_max_ce[idx] < e
+            ]
+        else:
+            fresh = list(spans)
         if fresh:
             kept.add(term)
             covered.extend(fresh)
+            covered.sort()
+            covered_starts = [cs for cs, _ in covered]
+            prefix_max_ce = []
+            max_ce = -1
+            for _, ce in covered:
+                if ce > max_ce:
+                    max_ce = ce
+                prefix_max_ce.append(max_ce)
     return [term for term, _ in term_spans if term in kept]
 
 

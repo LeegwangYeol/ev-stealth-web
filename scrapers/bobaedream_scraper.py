@@ -718,8 +718,11 @@ class BobaedreamScraper:
                 if not bm:
                     break
                 if any(cs < bm.start() < ce for cs, ce in closed_spans):
-                    gt_skip = _find_tag_end(comment_region, bm.end())
-                    pos = (gt_skip + 1) if gt_skip != -1 else bm.end()
+                    if bm.group(1) is None and not bm.group(0).lower().startswith("<footer"):
+                        pos = bm.end()
+                    else:
+                        gt_skip = _find_tag_end(comment_region, bm.end())
+                        pos = (gt_skip + 1) if gt_skip != -1 else bm.end()
                     continue
                 if bm.group(1) is None:
                     boundaries.append((bm.start(), "stop", bm.end(), ""))

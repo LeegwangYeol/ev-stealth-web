@@ -1981,13 +1981,13 @@ class SafeHttpClient:
             payload_bytes: Optional[bytes] = None
             if data is not None:
                 if isinstance(data, dict):
-                    payload_bytes = urllib.parse.urlencode(data).encode("utf-8")
+                    payload_bytes = urllib.parse.urlencode(data, errors="replace").encode("utf-8", errors="replace")
                     if not any(k.lower() == "content-type" for k in req_headers):
                         req_headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
                 elif isinstance(data, bytes):
                     payload_bytes = data
                 elif isinstance(data, str):
-                    payload_bytes = data.encode("utf-8")
+                    payload_bytes = _strip_lone_surrogates(data).encode("utf-8", errors="replace")
 
             # Resolve explicit connect and read timeouts for this specific request
             eff_connect_timeout, eff_read_timeout = _resolve_timeouts(

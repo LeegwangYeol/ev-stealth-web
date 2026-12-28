@@ -432,7 +432,7 @@ def build_casebook(data_path: Path, slang_path: Path, output_path: Path) -> None
     )
 
     print(f"[SUCCESS] CASEBOOK.md successfully generated at: {out_p}")
-    print(f"Total Bytes: {len(casebook_content.encode('utf-8')):,} bytes")
+    print(f"Total Bytes: {len(casebook_content.encode('utf-8', errors='replace')):,} bytes")
 
 
 def main():

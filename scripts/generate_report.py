@@ -540,7 +540,7 @@ def main():
         print(f"[ERROR] Failed to write statistical report {args.output}: {exc}")
         sys.exit(1)
 
-    print(f"[SUCCESS] STATISTICAL_REPORT.md generated: {args.output} ({len(report_content.encode('utf-8')):,} bytes)")
+    print(f"[SUCCESS] STATISTICAL_REPORT.md generated: {args.output} ({len(report_content.encode('utf-8', errors='replace')):,} bytes)")
 
     # Update Casebook
     try:
