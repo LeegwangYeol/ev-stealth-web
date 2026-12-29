@@ -576,10 +576,46 @@ class TestEmpiricalChallengerFindingsAndVulnerabilities(unittest.TestCase):
                 datetime.datetime.fromisoformat(res_b)
                 datetime.datetime.fromisoformat(res_d)
 
+    @staticmethod
+    def _run_ts_snippet(ts_test_script: str) -> "subprocess.CompletedProcess[str]":
+        import subprocess
+        import tempfile
+
+        sucrase_reg = WEB_ROOT / "node_modules" / "sucrase" / "register"
+        if sucrase_reg.exists():
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    dir=str(WEB_ROOT), prefix=".tmp_ts_eval_", suffix=".ts", mode="w", encoding="utf-8", delete=False
+                ) as tf:
+                    tf.write(ts_test_script)
+                    tmp_path = Path(tf.name)
+                runner = (
+                    "const Module = require('module');"
+                    "const path = require('path');"
+                    f"const srcDir = path.resolve({json.dumps(str(WEB_ROOT / 'src'))});"
+                    "const origResolve = Module._resolveFilename;"
+                    "Module._resolveFilename = function(request, parent, isMain, options) {"
+                    "  if (request.startsWith('@/')) { request = path.join(srcDir, request.slice(2)); }"
+                    "  return origResolve.call(this, request, parent, isMain, options);"
+                    "};"
+                    f"require({json.dumps(str(sucrase_reg))});"
+                    f"require({json.dumps(str(tmp_path))});"
+                )
+                return subprocess.run(["node", "-e", runner], cwd=str(WEB_ROOT), capture_output=True, text=True)
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+
+        local_tsx = WEB_ROOT / "node_modules" / ".bin" / "tsx"
+        cmd = [str(local_tsx), "-e", ts_test_script] if local_tsx.exists() else ["npx", "--no-install", "tsx", "-e", ts_test_script]
+        return subprocess.run(cmd, cwd=str(WEB_ROOT), capture_output=True, text=True)
+
     def test_05_ts_get_region_by_id_prototype_collision_guard(self) -> None:
         """TypeScript getRegionById safely returns undefined for Object.prototype property names."""
-        import subprocess
-
         ts_test_script = (
             "import * as m from './src/lib/getSubsidyData';"
             "const props = ['constructor', 'toString', 'valueOf', '__proto__', '__defineGetter__'];"
@@ -587,22 +623,18 @@ class TestEmpiricalChallengerFindingsAndVulnerabilities(unittest.TestCase):
             "const safe = results.every(r => r === undefined);"
             "if (!safe) throw new Error('Unsafe prototype collision: ' + JSON.stringify(results));"
         )
-        cmd = ["npx", "tsx", "-e", ts_test_script]
-        proc = subprocess.run(cmd, cwd=str(WEB_ROOT), capture_output=True, text=True)
+        proc = self._run_ts_snippet(ts_test_script)
         self.assertEqual(proc.returncode, 0, f"TypeScript prototype guard failed: {proc.stderr}")
 
     def test_06_ts_get_price_subsidy_ratio_parity_with_backend(self) -> None:
         """TypeScript getPriceSubsidyRatio exhibits 100% parity with Python calculate_price_cap_ratio on non-positive/invalid inputs."""
-        import subprocess
-
         ts_test_script = (
             "import * as m from './src/lib/getSubsidyData';"
             "const cases = [-1, -50000000, 0, NaN, Infinity, -Infinity];"
             "const results = cases.map(c => m.getPriceSubsidyRatio(c));"
             "console.log(JSON.stringify(results));"
         )
-        cmd = ["npx", "tsx", "-e", ts_test_script]
-        proc = subprocess.run(cmd, cwd=str(WEB_ROOT), capture_output=True, text=True)
+        proc = self._run_ts_snippet(ts_test_script)
         self.assertEqual(proc.returncode, 0, f"TypeScript parity run failed: {proc.stderr}")
         ts_results = json.loads(proc.stdout.strip())
 

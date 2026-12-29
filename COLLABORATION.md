@@ -2040,4 +2040,33 @@
 - **Mirror Parity**:
   - Synced all 9 modified/added backend, script, and test files plus `COLLABORATION.md` from `ev-stealth-web/` to `/Users/a7890/src/my-e-car/` (`0644`), and verified byte-for-byte parity (`diff` + `pytest tests/ -k "mirrored" -ra`).
 
+## Automated Swarm Sync & Audit (2026-12-30)
+- **Sync Metrics**:
+  - `python3 run_tracker.py --sync-web --verbose`: **SUCCESS** (exit 0, `sync_mode: FALLBACK_BASELINE` Resilient, `generated_at: 2026-11-29T19:01:55.079626+00:00`). Atomically wrote 15 JSON files across 5 directories (`ev_subsidy_data.json`, `subsidy_depletion_data.json`, `models_subsidy_matrix.json`) and skipped 4 redundant `daily_reports.json` syncs (SHA-256 match) with no pipeline warnings or errors.
+  - **Validation & Adversarial Check**: `validate_status` **PASS** (100% schema compliance and bitwise parity across 5 copies); `adversarial_status` **PASS** (MSRP Failures: 0 | Budget Failures: 0 | Cache Crashes: 0 | Recovery Failures: 0).
+  - **National Subsidy Summary**: **89.4%** depletion (**148,510** announced / **132,766** applied / **122,515** delivered / **15,744** remaining; Total Budget **2,105.1 billion KRW** (`2,105,140,000,000 KRW`) / Disbursed Budget **1,893.4 billion KRW** (`1,893,379,300,000 KRW`)).
+  - **>=95% Depletion Regions (4 시도) & Municipalities (15 시군구)**:
+    - Regions: 대구광역시 (96.4%, remaining: 242, CRITICAL), 울산광역시 (96.5%, remaining: 134, CRITICAL), 경상북도 (97.3%, remaining: 273, CRITICAL), 제주특별자치도 (99.0%, remaining: 55, CRITICAL).
+    - Municipalities: 경기도 수원시 (96.0%, 112, CRITICAL), 경기도 성남시 (97.0%, 66, CRITICAL), 경기도 용인시 (97.0%, 78, CRITICAL), 대구광역시 수성구 (98.0%, 26, CRITICAL), 대구광역시 달서구 (96.0%, 56, CRITICAL), 대구광역시 북구 (96.0%, 38, CRITICAL), 울산광역시 남구 (96.9%, 29, CRITICAL), 울산광역시 북구 (현대차공장) (98.0%, 18, CRITICAL), 경상북도 포항시 (99.0%, 22, CRITICAL), 경상북도 구미시 (98.0%, 34, CRITICAL), 경상북도 경주시 (96.0%, 40, CRITICAL), 경상북도 안동시 (95.0%, 35, CRITICAL), 경상북도 울릉군 (100.0%, 0, DEPLETED), 제주특별자치도 제주시 (99.0%, 27, CRITICAL), 제주특별자치도 서귀포시 (99.0%, 13, CRITICAL).
+  - **Critical Defects (Highlighted CRITICAL Reports)**:
+    - 현대 아이오닉5 (`dcinside`, CRITICAL): 주행 중 갑작스러운 경고등 점등과 함께 ICCU 고장으로 차량 동력 상실 및 갓길 긴급 견인 ("전기차 ICCU 터져서 고속도로에서 멈춤 ㅅㅂ", `https://gall.dcinside.com/mgallery/board/view/?id=car_new1&no=1284920`).
+    - 테슬라 모델 Y (`dcinside`, CRITICAL): 차량 펌웨어 OTA 배포 설치 중 MCU 통신 오류로 인한 센터 디스플레이 완전 암전 및 운행 불가 ("테슬라 모델Y OTA 최신 업데이트 받고 계기판 블랙아웃 벽돌됨", `https://gall.dcinside.com/mgallery/board/view/?id=car_new1&no=1284550`).
+    - 기아 EV3 (`bobaedream`, CRITICAL): 우천 고속 주행 시 리어 토션빔 접지력 상실 및 회생제동 개입으로 인한 피쉬테일 현상 발생 ("기아 EV3 빗길 주행하다가 뒤 털려서 가드레일 박을 뻔했습니다", `https://www.bobaedream.co.kr/view?code=national&No=2291045`).
+    - 현대 아이오닉5 (`bobaedream`, CRITICAL): HDA2 고속도로 주행 중 터널 진입 음영 구간에서 그림자를 장애물로 오인식하여 급감속(팬텀 브레이킹) 발생 ("고속도로 주행보조 켜고 가는데 터널 입구에서 팬텀 브레이킹", `https://www.bobaedream.co.kr/view?code=national&No=2289410`).
+- **Phase 3 Fixes (`NO_EDITS_NEEDED` across all 5 fixers)**:
+  - `fix-be-pipeline`: No audit findings assigned; verified `py_compile` across `crawlers/*.py`, `scrapers/*.py`, `utils/*.py`, and ran `pytest tests/test_swarm_20261229_pipeline.py -q` (2 passed), 10-file crawler/scraper/http/pipeline batch (190 passed, exit 0), and 7-file pipeline/scraper/crawler batch (49 passed in 6.43s) with 0 errors and 0 regressions.
+  - `fix-be-filters`: No audit findings assigned; ran `tests/test_swarm_20261229_filters.py` (3 passed in 0.33s) and filter test suites (all passed, exit 0).
+  - `fix-be-tracker-scripts`: No audit findings assigned; ran `pytest tests/test_swarm_20261229_tracker.py -q` (2 passed) and broader tracker domain suite across 8 test files (121 passed, 0 failures).
+  - `fix-fe-libs`: Verified `npm run typecheck` (`tsc --noEmit`, exit 0), `npx eslint src/lib src/types` (exit 0), and all 25 existing domain test suites in `tests/` (0 failures, 0 regressions).
+  - `fix-fe-ui`: No audit findings assigned; verified `npm run typecheck` (0 errors), `npm run lint` (0 warnings/errors), and 8 existing FE/UI test suites (all passed, 0 failures).
+- **Phase 4 QA Gate Results**:
+  - `npm run typecheck` (`tsc --noEmit`): **PASS** (exit 0, 0 errors).
+  - `npm run lint` (`next lint`): **PASS** (exit 0, `✔ No ESLint warnings or errors`).
+  - `npm run build` (`next build`, Next.js 14.2.35): **PASS** (exit 0, 19/19 static pages generated).
+  - `scripts/validate_data.py --strict --dry-run`: **PASS** (exit 0; Total Cases 264, Slang Terms 393, Vehicle Models 40; 17/17 1st-Tier Regions, 73 Tracked Municipalities, 10 Popular Models, 89.4% Nationwide Depletion Rate; 18 Vehicle Models in 2026 matrix; 22 Filtered Daily Reports (7 Critical); 7 JSON datasets verified across 5 copies each, `PARITY OK`).
+  - `scripts/verify_tracker_adversarial.py`: **PASS** (exit 0; 47/47 checks passed — MSRP Failures: 0 (21 PASS) | Budget Failures: 0 (14 PASS) | Cache Crashes: 0 (10 PASS) | Recovery Failures: 0 (2 PASS)).
+  - `tests/*.mjs`: **PASS** (exit 0; 67/67 `tests/*.mjs` files passed via `node`, 0 failed).
+  - `pytest -q`: **PASS** (exit 0; 3,002 tests: 2,982 passed, 20 skipped (`Next.js dev server not running on http://localhost:3000`), 0 failed).
+- **Mirror Parity**:
+  - Synced `COLLABORATION.md` and verified byte-for-byte parity of all mirrored backend, script, data, and test files between `ev-stealth-web/` and `/Users/a7890/src/my-e-car/` (`0644`), verified via `diff` and `pytest tests/ -k "mirrored" -ra`.
 

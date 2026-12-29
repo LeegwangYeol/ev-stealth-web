@@ -114,14 +114,55 @@ from tracker.subsidy_tracker import (
 
 
 def _eval_ts_node(script: str, timeout_sec: int = 30) -> Any:
-    """Execute a Node.js snippet using tsx or jiti to resolve TypeScript modules."""
+    """Execute a Node.js snippet using local sucrase, tsx, or jiti to resolve TypeScript modules."""
     if not shutil.which("node"):
         raise unittest.SkipTest("Node.js runtime not installed on host environment.")
 
-    # Try tsx first
+    sucrase_reg = WEB_ROOT / "node_modules" / "sucrase" / "register"
+    if sucrase_reg.exists():
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=str(WEB_ROOT), prefix=".tmp_ts_eval_", suffix=".ts", mode="w", encoding="utf-8", delete=False
+            ) as tf:
+                tf.write(script)
+                tmp_path = Path(tf.name)
+            runner = (
+                "const Module = require('module');"
+                "const path = require('path');"
+                f"const srcDir = path.resolve({json.dumps(str(SRC_DIR))});"
+                "const origResolve = Module._resolveFilename;"
+                "Module._resolveFilename = function(request, parent, isMain, options) {"
+                "  if (request.startsWith('@/')) { request = path.join(srcDir, request.slice(2)); }"
+                "  return origResolve.call(this, request, parent, isMain, options);"
+                "};"
+                f"require({json.dumps(str(sucrase_reg))});"
+                f"require({json.dumps(str(tmp_path))});"
+            )
+            proc = subprocess.run(
+                ["node", "-e", runner],
+                cwd=str(WEB_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return json.loads(proc.stdout.strip())
+        except Exception:
+            pass
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+    # Fallback to local or cached tsx
+    local_tsx = WEB_ROOT / "node_modules" / ".bin" / "tsx"
+    tsx_cmd = [str(local_tsx), "-e", script] if local_tsx.exists() else ["npx", "--no-install", "tsx", "-e", script]
     try:
         proc = subprocess.run(
-            ["npx", "--no-install", "tsx", "-e", script],
+            tsx_cmd,
             cwd=str(WEB_ROOT),
             capture_output=True,
             text=True,
@@ -132,38 +173,53 @@ def _eval_ts_node(script: str, timeout_sec: int = 30) -> Any:
     except Exception:
         pass
 
-    # Fallback to jiti via Node.js
+    # Fallback to jiti via Node.js with temporary .ts file
     jiti_path = WEB_ROOT / "node_modules" / "jiti"
     pkg_path = WEB_ROOT / "package.json"
 
     if not jiti_path.exists():
         raise unittest.SkipTest(f"tsx and jiti not found at {jiti_path}")
 
-    node_wrapper = f"""
-    const Module = require('module');
-    const path = require('path');
-    const origResolve = Module._resolveFilename;
-    Module._resolveFilename = function(request, parent, isMain, options) {{
-        if (request.startsWith('@/')) {{
-            request = request.replace('@/', path.resolve({json.dumps(str(SRC_DIR))}) + '/');
-        }}
-        return origResolve.call(this, request, parent, isMain, options);
-    }};
-    const createJITI = require({json.dumps(str(jiti_path))});
-    const jiti = createJITI({json.dumps(str(pkg_path))});
-
-    {script}
-    """
-    proc = subprocess.run(
-        ["node", "-e", node_wrapper],
-        cwd=str(WEB_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"TypeScript evaluation failed: {proc.stderr}\nCode:\n{script}")
-    return json.loads(proc.stdout.strip())
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(WEB_ROOT), prefix=".tmp_ts_jiti_", suffix=".ts", mode="w", encoding="utf-8", delete=False
+        ) as tf:
+            tf.write(script)
+            tmp_path = Path(tf.name)
+        node_wrapper = f"""
+        const Module = require('module');
+        const path = require('path');
+        const origResolve = Module._resolveFilename;
+        Module._resolveFilename = function(request, parent, isMain, options) {{
+            if (request.startsWith('@/')) {{
+                request = request.replace('@/', path.resolve({json.dumps(str(SRC_DIR))}) + '/');
+            }}
+            return origResolve.call(this, request, parent, isMain, options);
+        }};
+        const createJITI = require({json.dumps(str(jiti_path))});
+        const jiti = createJITI({json.dumps(str(pkg_path))}, {{
+            interopDefault: true,
+            extensions: ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.json'],
+        }});
+        jiti({json.dumps(str(tmp_path))});
+        """
+        proc = subprocess.run(
+            ["node", "-e", node_wrapper],
+            cwd=str(WEB_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"TypeScript evaluation failed: {proc.stderr}\nCode:\n{script}")
+        return json.loads(proc.stdout.strip())
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 # ===========================================================================

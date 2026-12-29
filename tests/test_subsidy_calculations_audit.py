@@ -35,12 +35,57 @@ WEB_ROOT = PROJECT_ROOT / "ev-stealth-web"
 
 
 def _eval_ts_node(script: str, timeout_sec: int = 30) -> Any:
-    """Execute a Node.js snippet using tsx in WEB_ROOT."""
+    """Execute a Node.js snippet using local sucrase or tsx in WEB_ROOT."""
     if not shutil.which("node"):
         raise unittest.SkipTest("Node.js runtime not installed on host environment.")
 
+    import tempfile
+
+    src_dir = WEB_ROOT / "src"
+    sucrase_reg = WEB_ROOT / "node_modules" / "sucrase" / "register"
+    if sucrase_reg.exists():
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=str(WEB_ROOT), prefix=".tmp_ts_eval_", suffix=".ts", mode="w", encoding="utf-8", delete=False
+            ) as tf:
+                tf.write(script)
+                tmp_path = Path(tf.name)
+            runner = (
+                "const Module = require('module');"
+                "const path = require('path');"
+                f"const srcDir = path.resolve({json.dumps(str(src_dir))});"
+                "const origResolve = Module._resolveFilename;"
+                "Module._resolveFilename = function(request, parent, isMain, options) {"
+                "  if (request.startsWith('@/')) { request = path.join(srcDir, request.slice(2)); }"
+                "  return origResolve.call(this, request, parent, isMain, options);"
+                "};"
+                f"require({json.dumps(str(sucrase_reg))});"
+                f"require({json.dumps(str(tmp_path))});"
+            )
+            proc = subprocess.run(
+                ["node", "-e", runner],
+                cwd=str(WEB_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            if proc.returncode == 0:
+                stdout = proc.stdout.strip()
+                return json.loads(stdout) if stdout else None
+        except Exception:
+            pass
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+    local_tsx = WEB_ROOT / "node_modules" / ".bin" / "tsx"
+    tsx_cmd = [str(local_tsx), "-e", script] if local_tsx.exists() else ["npx", "--no-install", "tsx", "-e", script]
     proc = subprocess.run(
-        ["npx", "--no-install", "tsx", "-e", script],
+        tsx_cmd,
         cwd=str(WEB_ROOT),
         capture_output=True,
         text=True,

@@ -326,8 +326,12 @@ class TestCycle23AdversarialSecurityFuzzer(unittest.TestCase):
         fuzz_script = PROJECT_ROOT / "tests" / "adversarial_security_fuzz_cycle23.mjs"
         self.assertTrue(fuzz_script.exists(), f"Fuzz script missing at {fuzz_script}")
 
+        local_tsx = PROJECT_ROOT / "node_modules" / ".bin" / "tsx"
+        if not local_tsx.exists():
+            local_tsx = PROJECT_ROOT / "ev-stealth-web" / "node_modules" / ".bin" / "tsx"
+        cmd = [str(local_tsx), str(fuzz_script)] if local_tsx.exists() else ["node", str(fuzz_script)]
         proc = subprocess.run(
-            ["npx", "tsx", str(fuzz_script)],
+            cmd,
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,
